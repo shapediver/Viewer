@@ -132,7 +132,16 @@ export class RenderingManager implements IManager {
 	 * The countdown only sends BEAUTY_RENDERING_FINISHED when it ends.
 	 */
 	private _settledOnScreen = false;
-	private _stats: any;
+	/**
+	 * SS-10681: the Stats.js panels, created the first time the statistics are
+	 * shown. While they are hidden nothing is drawn into their canvases.
+	 */
+	private _stats?: {
+		stats: InstanceType<typeof Stats.default>[];
+		begin: () => void;
+		end: () => void;
+	};
+	private _statsDisplayed = false;
 	private _usingSwiftShader: boolean = false;
 	private _width: number = 0;
 	private _accumulator?: StillFrameAccumulator;
@@ -835,6 +844,9 @@ export class RenderingManager implements IManager {
 	public dispose(): void {
 		this._accumulator?.dispose();
 		this._accumulator = undefined;
+		this._stats?.stats.forEach((stats) => stats.dom.remove());
+		this._stats = undefined;
+		this._statsDisplayed = false;
 	}
 
 	public init(): void {
@@ -878,42 +890,42 @@ export class RenderingManager implements IManager {
 			this._renderingEngine.canvas.parentElement!.onresize = () => {
 				this.render();
 			};
-
-			const stats1 = new Stats.default();
-			stats1.showPanel(0); // Panel 0 = fps
-			stats1.dom.style.cssText =
-				"position:absolute;top:0px;left:0px;display:none;";
-			this._renderingEngine.canvas.parentElement!.appendChild(stats1.dom);
-
-			const stats2 = new Stats.default();
-			stats2.showPanel(1); // Panel 1 = ms
-			stats2.dom.style.cssText =
-				"position:absolute;top:0px;left:80px;display:none;";
-			this._renderingEngine.canvas.parentElement!.appendChild(stats2.dom);
-
-			const stats3 = new Stats.default();
-			stats3.showPanel(2); // Panel 2 = ms
-			stats3.dom.style.cssText =
-				"position:absolute;top:0px;left:160px;display:none;";
-			this._renderingEngine.canvas.parentElement!.appendChild(stats3.dom);
-
-			this._stats = {
-				stats: [stats1, stats2, stats3],
-				begin: () => {
-					stats1.begin();
-					stats2.begin();
-					stats3.begin();
-				},
-				end: () => {
-					stats1.end();
-					stats2.end();
-					stats3.end();
-				},
-			};
 		} catch (e) {
 			this._noWebGL = true;
 			throw e;
 		}
+	}
+
+	/**
+	 * SS-10681: creates the three Stats.js panels (hidden until shown). Called
+	 * the first time the statistics are shown, so a viewport that never shows
+	 * them creates no panels and draws nothing into their 2D canvases.
+	 */
+	private createStats() {
+		const parent = this._renderingEngine.canvas.parentElement!;
+		const create = (panel: number, left: number) => {
+			const stats = new Stats.default();
+			stats.showPanel(panel);
+			stats.dom.style.cssText = `position:absolute;top:0px;left:${left}px;display:none;`;
+			parent.appendChild(stats.dom);
+			return stats;
+		};
+		const stats1 = create(0, 0); // Panel 0 = fps
+		const stats2 = create(1, 80); // Panel 1 = ms
+		const stats3 = create(2, 160); // Panel 2 = mb
+		this._stats = {
+			stats: [stats1, stats2, stats3],
+			begin: () => {
+				stats1.begin();
+				stats2.begin();
+				stats3.begin();
+			},
+			end: () => {
+				stats1.end();
+				stats2.end();
+				stats3.end();
+			},
+		};
 	}
 
 	public render() {
@@ -1138,8 +1150,8 @@ export class RenderingManager implements IManager {
 
 		// animation loop - part 7: there is actual rendering happening
 		// do the things that have to be done for standard and beauty rendering in the same way
-		this._stats.begin();
-		this.showStatistics();
+		const statsShown = this.showStatistics();
+		if (statsShown) this._stats!.begin();
 		// Roll the beauty shaders back on the next interactive frame, not
 		// while the finished beauty frame is still the one on screen.
 		this.applyInteractiveShaders();
@@ -1164,7 +1176,7 @@ export class RenderingManager implements IManager {
 		);
 		this._hasPresentedFrame = true;
 
-		this._stats.end();
+		if (statsShown) this._stats!.end();
 	}
 
 	private renderSceneForScreenshot(): void {
@@ -1999,14 +2011,20 @@ export class RenderingManager implements IManager {
 		return this._accumulator;
 	}
 
-	private showStatistics() {
-		if (this._renderingEngine.showStatistics) {
-			for (let i = 0; i < this._stats.stats.length; i++)
-				this._stats.stats[i].dom.style.display = "";
-		} else {
-			for (let i = 0; i < this._stats.stats.length; i++)
-				this._stats.stats[i].dom.style.display = "none";
+	/**
+	 * SS-10681: shows or hides the Stats.js panels, creating them on the first
+	 * show, and writes their style only when the setting changed.
+	 * @returns whether the panels are shown, and so have to be updated.
+	 */
+	private showStatistics(): boolean {
+		const show = this._renderingEngine.showStatistics;
+		if (show && !this._stats) this.createStats();
+		if (show !== this._statsDisplayed && this._stats) {
+			this._statsDisplayed = show;
+			for (const stats of this._stats.stats)
+				stats.dom.style.display = show ? "" : "none";
 		}
+		return show;
 	}
 
 	private startAndStopRendering() {
