@@ -103,7 +103,7 @@ const NEW_LOOK = {
 	environmentMapSquaredRoughnessBend: false,
 	physicalGemDispersion: true,
 	physicalGemFresnel: true,
-	// no preset bends the rays leaving a gem physically yet (SS-10704)
+	// only the jewelry preset bends the rays leaving a gem physically (SS-10704)
 	gemExitRefraction: "legacy",
 	// only the jewelry preset uses the lossy inner light model (SS-10705)
 	gemInternalLight: "legacy",
@@ -175,6 +175,9 @@ test.describe("Default settings", () => {
 			environmentMapAnalyticDfg: true,
 			environmentMapFiltering: "gaussian",
 			environmentMapSquaredRoughnessBend: true,
+			// rays leave the stones by Snell's law (SS-10704)
+			gemExitRefraction: "physical",
+			// light inside gems is lost at every bounce (SS-10705)
 			gemInternalLight: "lossy",
 			hdr: true,
 			antiAliasingOnAccumulation: false,

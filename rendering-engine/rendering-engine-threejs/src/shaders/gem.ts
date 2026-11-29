@@ -751,8 +751,12 @@ void main() {
 				vec3 refracted = refract(newDirection, newNormal*-1.0, exitRatio);
 				#ifdef GEM_PHYSICAL_EXIT
 					// with exitRatio > 1, refract() returns a zero vector where the light
-					// is totally reflected; keep the environment lookup direction valid
-					if(dot(refracted, refracted) == 0.0) refracted = newDirection;
+					// is totally reflected: nothing leaves there, all of it keeps bouncing,
+					// and the environment lookup direction stays valid
+					if(dot(refracted, refracted) == 0.0) {
+						refracted = newDirection;
+						probability = 0.0;
+					}
 				#endif
 				#ifdef GEM_ATTENUATION
 					tempColor += probability * currentProbability * transmittance * calculateBounceLight(newPosition, newNormal*-1.0, reflect(refracted, newNormal), material, i);
