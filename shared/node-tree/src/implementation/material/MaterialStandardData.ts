@@ -16,7 +16,7 @@ export class MaterialStandardData
 	// #region Properties (26)
 
 	private _attenuationColor: Color = "#ffffff";
-	_attenuationDistance = Infinity;
+	private _attenuationDistance = Infinity;
 	private _clearcoat: number = 0;
 	private _clearcoatMap?: IMapData;
 	private _clearcoatNormalMap?: IMapData;
@@ -27,23 +27,23 @@ export class MaterialStandardData
 	private _displacementBias: number = 0;
 	private _envMap?: string | string[];
 	private _ior: number = 1.5;
-	_metalness = 1.0;
+	private _metalness = 1.0;
 	private _metalnessMap?: IMapData;
 	private _metalnessRoughnessMap?: IMapData;
-	_roughness = 1.0;
+	private _roughness = 1.0;
 	private _roughnessMap?: IMapData;
-	_sheen = 0.0;
+	private _sheen = 0.0;
 	private _sheenColor: Color = "#ffffff";
 	private _sheenColorMap?: IMapData;
-	_sheenRoughness = 1.0;
+	private _sheenRoughness = 1.0;
 	private _sheenRoughnessMap?: IMapData;
 	private _specularColor: Color = "#ffffff";
 	private _specularColorMap?: IMapData;
-	_specularIntensity = 1.0;
+	private _specularIntensity = 1.0;
 	private _specularIntensityMap?: IMapData;
-	_thickness = 0.0;
+	private _thickness = 0.0;
 	private _thicknessMap?: IMapData;
-	_transmission = 0.0;
+	private _transmission = 0.0;
 	private _transmissionMap?: IMapData;
 
 	// #endregion Properties (26)

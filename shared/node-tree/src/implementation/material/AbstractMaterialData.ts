@@ -32,7 +32,7 @@ export abstract class AbstractMaterialData
 	private _name?: string;
 	private _normalMap?: IMapData;
 	private _normalScale: number = 1.0;
-	_opacity = 1.0;
+	private _opacity = 1.0;
 	private _shading: MATERIAL_SHADING = MATERIAL_SHADING.SMOOTH;
 	private _side: MATERIAL_SIDE = MATERIAL_SIDE.DOUBLE;
 	private _transparent?: boolean;
