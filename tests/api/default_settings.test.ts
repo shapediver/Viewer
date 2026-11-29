@@ -105,7 +105,7 @@ const NEW_LOOK = {
 	physicalGemFresnel: true,
 	// no preset bends the rays leaving a gem physically yet (SS-10704)
 	gemExitRefraction: "legacy",
-	// no preset uses the lossy inner light model yet (SS-10705)
+	// only the jewelry preset uses the lossy inner light model (SS-10705)
 	gemInternalLight: "legacy",
 	gemLighting: "environment",
 	gemEnvironmentMapIntensity: 1.2,
@@ -175,6 +175,7 @@ test.describe("Default settings", () => {
 			environmentMapAnalyticDfg: true,
 			environmentMapFiltering: "gaussian",
 			environmentMapSquaredRoughnessBend: true,
+			gemInternalLight: "lossy",
 			hdr: true,
 			antiAliasingOnAccumulation: false,
 			toneMapping: "aces_filmic",

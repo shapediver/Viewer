@@ -149,6 +149,9 @@ export const JewelryDefaults: () => ISettings = () => {
 		material: {
 			defaultMaterialColor: "#199b9bff",
 			...NEW_LOOK_V7_2.material,
+			// light inside gems is lost at every bounce, as in the reference
+			// renderer (SS-10705)
+			gemInternalLight: "lossy",
 		},
 	};
 
