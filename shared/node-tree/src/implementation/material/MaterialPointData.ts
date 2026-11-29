@@ -3,7 +3,8 @@ import {
 	type IMaterialPointDataProperties,
 	MATERIAL_ALPHA,
 	MATERIAL_SHADING,
-	MATERIAL_SIDE} from "@shapediver/viewer.shared.types";
+	MATERIAL_SIDE,
+} from "@shapediver/viewer.shared.types";
 import {AbstractMaterialData} from "./AbstractMaterialData";
 
 export class MaterialPointData
@@ -12,8 +13,8 @@ export class MaterialPointData
 {
 	// #region Properties (2)
 
-	#size?: number = undefined;
-	#sizeAttenuation?: boolean = undefined;
+	private _size?: number = undefined;
+	private _sizeAttenuation?: boolean = undefined;
 
 	// #endregion Properties (2)
 
@@ -42,19 +43,19 @@ export class MaterialPointData
 	// #region Public Accessors (4)
 
 	public get size(): number | undefined {
-		return this.#size;
+		return this._size;
 	}
 
 	public set size(value: number | undefined) {
-		this.#size = value;
+		this._size = value;
 	}
 
 	public get sizeAttenuation(): boolean | undefined {
-		return this.#sizeAttenuation;
+		return this._sizeAttenuation;
 	}
 
 	public set sizeAttenuation(value: boolean | undefined) {
-		this.#sizeAttenuation = value;
+		this._sizeAttenuation = value;
 	}
 
 	// #endregion Public Accessors (4)

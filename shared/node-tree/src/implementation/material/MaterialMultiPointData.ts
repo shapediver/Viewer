@@ -5,7 +5,8 @@ import {
 	type IMaterialMultiPointDataProperties,
 	MATERIAL_ALPHA,
 	MATERIAL_SHADING,
-	MATERIAL_SIDE} from "@shapediver/viewer.shared.types";
+	MATERIAL_SIDE,
+} from "@shapediver/viewer.shared.types";
 import {AbstractMaterialData} from "./AbstractMaterialData";
 
 export class MaterialMultiPointData
@@ -14,48 +15,48 @@ export class MaterialMultiPointData
 {
 	// #region Properties (20)
 
-	#alphaMap_0?: IMapData = undefined;
-	#alphaMap_1?: IMapData = undefined;
-	#alphaMap_2?: IMapData = undefined;
-	#alphaMap_3?: IMapData = undefined;
-	#alphaMap_4?: IMapData = undefined;
-	#alphaMap_5?: IMapData = undefined;
-	#alphaMap_6?: IMapData = undefined;
-	#alphaMap_7?: IMapData = undefined;
-	#color_0?: Color = "#ffffff";
-	#color_1?: Color = "#ffffff";
-	#color_2?: Color = "#ffffff";
-	#color_3?: Color = "#ffffff";
-	#color_4?: Color = "#ffffff";
-	#color_5?: Color = "#ffffff";
-	#color_6?: Color = "#ffffff";
-	#color_7?: Color = "#ffffff";
-	#map_0?: IMapData = undefined;
-	#map_1?: IMapData = undefined;
-	#map_2?: IMapData = undefined;
-	#map_3?: IMapData = undefined;
-	#map_4?: IMapData = undefined;
-	#map_5?: IMapData = undefined;
-	#map_6?: IMapData = undefined;
-	#map_7?: IMapData = undefined;
-	#materialIndexDataMap?: IMapData = undefined;
-	#materialIndexDataMapSize?: number = undefined;
-	#sizeAttenuation_0?: boolean = undefined;
-	#sizeAttenuation_1?: boolean = undefined;
-	#sizeAttenuation_2?: boolean = undefined;
-	#sizeAttenuation_3?: boolean = undefined;
-	#sizeAttenuation_4?: boolean = undefined;
-	#sizeAttenuation_5?: boolean = undefined;
-	#sizeAttenuation_6?: boolean = undefined;
-	#sizeAttenuation_7?: boolean = undefined;
-	#size_0?: number = undefined;
-	#size_1?: number = undefined;
-	#size_2?: number = undefined;
-	#size_3?: number = undefined;
-	#size_4?: number = undefined;
-	#size_5?: number = undefined;
-	#size_6?: number = undefined;
-	#size_7?: number = undefined;
+	_alphaMap_0?: IMapData = undefined;
+	_alphaMap_1?: IMapData = undefined;
+	_alphaMap_2?: IMapData = undefined;
+	_alphaMap_3?: IMapData = undefined;
+	_alphaMap_4?: IMapData = undefined;
+	_alphaMap_5?: IMapData = undefined;
+	_alphaMap_6?: IMapData = undefined;
+	_alphaMap_7?: IMapData = undefined;
+	_color_0?: Color = "#ffffff";
+	_color_1?: Color = "#ffffff";
+	_color_2?: Color = "#ffffff";
+	_color_3?: Color = "#ffffff";
+	_color_4?: Color = "#ffffff";
+	_color_5?: Color = "#ffffff";
+	_color_6?: Color = "#ffffff";
+	_color_7?: Color = "#ffffff";
+	_map_0?: IMapData = undefined;
+	_map_1?: IMapData = undefined;
+	_map_2?: IMapData = undefined;
+	_map_3?: IMapData = undefined;
+	_map_4?: IMapData = undefined;
+	_map_5?: IMapData = undefined;
+	_map_6?: IMapData = undefined;
+	_map_7?: IMapData = undefined;
+	private _materialIndexDataMap?: IMapData = undefined;
+	private _materialIndexDataMapSize?: number = undefined;
+	_sizeAttenuation_0?: boolean = undefined;
+	_sizeAttenuation_1?: boolean = undefined;
+	_sizeAttenuation_2?: boolean = undefined;
+	_sizeAttenuation_3?: boolean = undefined;
+	_sizeAttenuation_4?: boolean = undefined;
+	_sizeAttenuation_5?: boolean = undefined;
+	_sizeAttenuation_6?: boolean = undefined;
+	_sizeAttenuation_7?: boolean = undefined;
+	_size_0?: number = undefined;
+	_size_1?: number = undefined;
+	_size_2?: number = undefined;
+	_size_3?: number = undefined;
+	_size_4?: number = undefined;
+	_size_5?: number = undefined;
+	_size_6?: number = undefined;
+	_size_7?: number = undefined;
 
 	// #endregion Properties (20)
 
@@ -190,339 +191,339 @@ export class MaterialMultiPointData
 	// #region Public Getters And Setters (40)
 
 	public get alphaMap_0(): IMapData | undefined {
-		return this.#alphaMap_0;
+		return this._alphaMap_0;
 	}
 
 	public set alphaMap_0(value: IMapData | undefined) {
-		this.#alphaMap_0 = value;
+		this._alphaMap_0 = value;
 	}
 
 	public get alphaMap_1(): IMapData | undefined {
-		return this.#alphaMap_1;
+		return this._alphaMap_1;
 	}
 
 	public set alphaMap_1(value: IMapData | undefined) {
-		this.#alphaMap_1 = value;
+		this._alphaMap_1 = value;
 	}
 
 	public get alphaMap_2(): IMapData | undefined {
-		return this.#alphaMap_2;
+		return this._alphaMap_2;
 	}
 
 	public set alphaMap_2(value: IMapData | undefined) {
-		this.#alphaMap_2 = value;
+		this._alphaMap_2 = value;
 	}
 
 	public get color_0(): Color | undefined {
-		return this.#color_0;
+		return this._color_0;
 	}
 
 	public set color_0(value: Color | undefined) {
-		this.#color_0 = value;
+		this._color_0 = value;
 	}
 
 	public get color_1(): Color | undefined {
-		return this.#color_1;
+		return this._color_1;
 	}
 
 	public set color_1(value: Color | undefined) {
-		this.#color_1 = value;
+		this._color_1 = value;
 	}
 
 	public get color_2(): Color | undefined {
-		return this.#color_2;
+		return this._color_2;
 	}
 
 	public set color_2(value: Color | undefined) {
-		this.#color_2 = value;
+		this._color_2 = value;
 	}
 
 	public get map_0(): IMapData | undefined {
-		return this.#map_0;
+		return this._map_0;
 	}
 
 	public set map_0(value: IMapData | undefined) {
-		this.#map_0 = value;
+		this._map_0 = value;
 	}
 
 	public get map_1(): IMapData | undefined {
-		return this.#map_1;
+		return this._map_1;
 	}
 
 	public set map_1(value: IMapData | undefined) {
-		this.#map_1 = value;
+		this._map_1 = value;
 	}
 
 	public get map_2(): IMapData | undefined {
-		return this.#map_2;
+		return this._map_2;
 	}
 
 	public set map_2(value: IMapData | undefined) {
-		this.#map_2 = value;
+		this._map_2 = value;
 	}
 
 	public get materialIndexDataMap(): IMapData | undefined {
-		return this.#materialIndexDataMap;
+		return this._materialIndexDataMap;
 	}
 
 	public set materialIndexDataMap(value: IMapData | undefined) {
-		this.#materialIndexDataMap = value;
+		this._materialIndexDataMap = value;
 	}
 
 	public get materialIndexDataMapSize(): number | undefined {
-		return this.#materialIndexDataMapSize;
+		return this._materialIndexDataMapSize;
 	}
 
 	public set materialIndexDataMapSize(value: number | undefined) {
-		this.#materialIndexDataMapSize = value;
+		this._materialIndexDataMapSize = value;
 	}
 
 	public get sizeAttenuation_0(): boolean | undefined {
-		return this.#sizeAttenuation_0;
+		return this._sizeAttenuation_0;
 	}
 
 	public set sizeAttenuation_0(value: boolean | undefined) {
-		this.#sizeAttenuation_0 = value;
+		this._sizeAttenuation_0 = value;
 	}
 
 	public get sizeAttenuation_1(): boolean | undefined {
-		return this.#sizeAttenuation_1;
+		return this._sizeAttenuation_1;
 	}
 
 	public set sizeAttenuation_1(value: boolean | undefined) {
-		this.#sizeAttenuation_1 = value;
+		this._sizeAttenuation_1 = value;
 	}
 
 	public get sizeAttenuation_2(): boolean | undefined {
-		return this.#sizeAttenuation_2;
+		return this._sizeAttenuation_2;
 	}
 
 	public set sizeAttenuation_2(value: boolean | undefined) {
-		this.#sizeAttenuation_2 = value;
+		this._sizeAttenuation_2 = value;
 	}
 
 	public get size_0(): number | undefined {
-		return this.#size_0;
+		return this._size_0;
 	}
 
 	public set size_0(value: number | undefined) {
-		this.#size_0 = value;
+		this._size_0 = value;
 	}
 
 	public get size_1(): number | undefined {
-		return this.#size_1;
+		return this._size_1;
 	}
 
 	public set size_1(value: number | undefined) {
-		this.#size_1 = value;
+		this._size_1 = value;
 	}
 
 	public get size_2(): number | undefined {
-		return this.#size_2;
+		return this._size_2;
 	}
 
 	public set size_2(value: number | undefined) {
-		this.#size_2 = value;
+		this._size_2 = value;
 	}
 
 	public get alphaMap_3(): IMapData | undefined {
-		return this.#alphaMap_3;
+		return this._alphaMap_3;
 	}
 
 	public set alphaMap_3(value: IMapData | undefined) {
-		this.#alphaMap_3 = value;
+		this._alphaMap_3 = value;
 	}
 
 	public get color_3(): Color | undefined {
-		return this.#color_3;
+		return this._color_3;
 	}
 
 	public set color_3(value: Color | undefined) {
-		this.#color_3 = value;
+		this._color_3 = value;
 	}
 
 	public get map_3(): IMapData | undefined {
-		return this.#map_3;
+		return this._map_3;
 	}
 
 	public set map_3(value: IMapData | undefined) {
-		this.#map_3 = value;
+		this._map_3 = value;
 	}
 
 	public get size_3(): number | undefined {
-		return this.#size_3;
+		return this._size_3;
 	}
 
 	public set size_3(value: number | undefined) {
-		this.#size_3 = value;
+		this._size_3 = value;
 	}
 
 	public get sizeAttenuation_3(): boolean | undefined {
-		return this.#sizeAttenuation_3;
+		return this._sizeAttenuation_3;
 	}
 
 	public set sizeAttenuation_3(value: boolean | undefined) {
-		this.#sizeAttenuation_3 = value;
+		this._sizeAttenuation_3 = value;
 	}
 
 	public get alphaMap_4(): IMapData | undefined {
-		return this.#alphaMap_4;
+		return this._alphaMap_4;
 	}
 
 	public set alphaMap_4(value: IMapData | undefined) {
-		this.#alphaMap_4 = value;
+		this._alphaMap_4 = value;
 	}
 
 	public get color_4(): Color | undefined {
-		return this.#color_4;
+		return this._color_4;
 	}
 
 	public set color_4(value: Color | undefined) {
-		this.#color_4 = value;
+		this._color_4 = value;
 	}
 
 	public get map_4(): IMapData | undefined {
-		return this.#map_4;
+		return this._map_4;
 	}
 
 	public set map_4(value: IMapData | undefined) {
-		this.#map_4 = value;
+		this._map_4 = value;
 	}
 
 	public get size_4(): number | undefined {
-		return this.#size_4;
+		return this._size_4;
 	}
 
 	public set size_4(value: number | undefined) {
-		this.#size_4 = value;
+		this._size_4 = value;
 	}
 
 	public get sizeAttenuation_4(): boolean | undefined {
-		return this.#sizeAttenuation_4;
+		return this._sizeAttenuation_4;
 	}
 
 	public set sizeAttenuation_4(value: boolean | undefined) {
-		this.#sizeAttenuation_4 = value;
+		this._sizeAttenuation_4 = value;
 	}
 
 	public get alphaMap_5(): IMapData | undefined {
-		return this.#alphaMap_5;
+		return this._alphaMap_5;
 	}
 
 	public set alphaMap_5(value: IMapData | undefined) {
-		this.#alphaMap_5 = value;
+		this._alphaMap_5 = value;
 	}
 
 	public get color_5(): Color | undefined {
-		return this.#color_5;
+		return this._color_5;
 	}
 
 	public set color_5(value: Color | undefined) {
-		this.#color_5 = value;
+		this._color_5 = value;
 	}
 
 	public get map_5(): IMapData | undefined {
-		return this.#map_5;
+		return this._map_5;
 	}
 
 	public set map_5(value: IMapData | undefined) {
-		this.#map_5 = value;
+		this._map_5 = value;
 	}
 
 	public get size_5(): number | undefined {
-		return this.#size_5;
+		return this._size_5;
 	}
 
 	public set size_5(value: number | undefined) {
-		this.#size_5 = value;
+		this._size_5 = value;
 	}
 
 	public get sizeAttenuation_5(): boolean | undefined {
-		return this.#sizeAttenuation_5;
+		return this._sizeAttenuation_5;
 	}
 
 	public set sizeAttenuation_5(value: boolean | undefined) {
-		this.#sizeAttenuation_5 = value;
+		this._sizeAttenuation_5 = value;
 	}
 
 	public get alphaMap_6(): IMapData | undefined {
-		return this.#alphaMap_6;
+		return this._alphaMap_6;
 	}
 
 	public set alphaMap_6(value: IMapData | undefined) {
-		this.#alphaMap_6 = value;
+		this._alphaMap_6 = value;
 	}
 
 	public get color_6(): Color | undefined {
-		return this.#color_6;
+		return this._color_6;
 	}
 
 	public set color_6(value: Color | undefined) {
-		this.#color_6 = value;
+		this._color_6 = value;
 	}
 
 	public get map_6(): IMapData | undefined {
-		return this.#map_6;
+		return this._map_6;
 	}
 
 	public set map_6(value: IMapData | undefined) {
-		this.#map_6 = value;
+		this._map_6 = value;
 	}
 
 	public get size_6(): number | undefined {
-		return this.#size_6;
+		return this._size_6;
 	}
 
 	public set size_6(value: number | undefined) {
-		this.#size_6 = value;
+		this._size_6 = value;
 	}
 
 	public get sizeAttenuation_6(): boolean | undefined {
-		return this.#sizeAttenuation_6;
+		return this._sizeAttenuation_6;
 	}
 
 	public set sizeAttenuation_6(value: boolean | undefined) {
-		this.#sizeAttenuation_6 = value;
+		this._sizeAttenuation_6 = value;
 	}
 
 	public get alphaMap_7(): IMapData | undefined {
-		return this.#alphaMap_7;
+		return this._alphaMap_7;
 	}
 
 	public set alphaMap_7(value: IMapData | undefined) {
-		this.#alphaMap_7 = value;
+		this._alphaMap_7 = value;
 	}
 
 	public get color_7(): Color | undefined {
-		return this.#color_7;
+		return this._color_7;
 	}
 
 	public set color_7(value: Color | undefined) {
-		this.#color_7 = value;
+		this._color_7 = value;
 	}
 
 	public get map_7(): IMapData | undefined {
-		return this.#map_7;
+		return this._map_7;
 	}
 
 	public set map_7(value: IMapData | undefined) {
-		this.#map_7 = value;
+		this._map_7 = value;
 	}
 
 	public get size_7(): number | undefined {
-		return this.#size_7;
+		return this._size_7;
 	}
 
 	public set size_7(value: number | undefined) {
-		this.#size_7 = value;
+		this._size_7 = value;
 	}
 
 	public get sizeAttenuation_7(): boolean | undefined {
-		return this.#sizeAttenuation_7;
+		return this._sizeAttenuation_7;
 	}
 
 	public set sizeAttenuation_7(value: boolean | undefined) {
-		this.#sizeAttenuation_7 = value;
+		this._sizeAttenuation_7 = value;
 	}
 
 	// #endregion Public Getters And Setters (40)

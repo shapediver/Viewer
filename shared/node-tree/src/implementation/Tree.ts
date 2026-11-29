@@ -4,7 +4,7 @@ import {TreeNode} from "./TreeNode";
 export class Tree implements ITree {
 	// #region Properties (2)
 
-	readonly #root: ITreeNode;
+	private readonly _root: ITreeNode;
 
 	private static _instance: Tree;
 
@@ -13,7 +13,7 @@ export class Tree implements ITree {
 	// #region Constructors (1)
 
 	private constructor() {
-		this.#root = new TreeNode("root");
+		this._root = new TreeNode("root");
 	}
 
 	// #endregion Constructors (1)
@@ -29,7 +29,7 @@ export class Tree implements ITree {
 	// #region Public Getters And Setters (1)
 
 	public get root(): ITreeNode {
-		return this.#root;
+		return this._root;
 	}
 
 	// #endregion Public Getters And Setters (1)
@@ -38,8 +38,8 @@ export class Tree implements ITree {
 
 	public addNode(
 		node: ITreeNode,
-		parent: ITreeNode = this.#root,
-		root: ITreeNode = this.#root,
+		parent: ITreeNode = this._root,
+		root: ITreeNode = this._root,
 	): boolean {
 		if (root === parent) {
 			root.addChild(node);
@@ -58,7 +58,7 @@ export class Tree implements ITree {
 	public addNodeAtPath(
 		node: ITreeNode,
 		path: string = this.root.getPath(),
-		root: ITreeNode = this.#root,
+		root: ITreeNode = this._root,
 	): boolean {
 		if (root.name === path) {
 			root.addChild(node);
@@ -84,7 +84,7 @@ export class Tree implements ITree {
 
 	public getNodeAtPath(
 		path: string = this.root.getPath(),
-		root: ITreeNode = this.#root,
+		root: ITreeNode = this._root,
 	): ITreeNode | null {
 		if (root.name === path) return root;
 
@@ -104,7 +104,7 @@ export class Tree implements ITree {
 		return null;
 	}
 
-	public removeNode(node: ITreeNode, root: ITreeNode = this.#root): boolean {
+	public removeNode(node: ITreeNode, root: ITreeNode = this._root): boolean {
 		if (root.hasChild(node)) {
 			root.removeChild(node);
 			return true;
@@ -122,7 +122,7 @@ export class Tree implements ITree {
 
 	public removeNodeAtPath(
 		path: string,
-		root: ITreeNode = this.#root,
+		root: ITreeNode = this._root,
 	): boolean {
 		if (root.name === path) {
 			root.parent?.removeChild(root);

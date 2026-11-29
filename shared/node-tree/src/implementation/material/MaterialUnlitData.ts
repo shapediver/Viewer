@@ -3,7 +3,8 @@ import {
 	type IMaterialUnlitDataProperties,
 	MATERIAL_ALPHA,
 	MATERIAL_SHADING,
-	MATERIAL_SIDE} from "@shapediver/viewer.shared.types";
+	MATERIAL_SIDE,
+} from "@shapediver/viewer.shared.types";
 import {AbstractMaterialData} from "./AbstractMaterialData";
 
 export class MaterialUnlitData
@@ -12,7 +13,7 @@ export class MaterialUnlitData
 {
 	// #region Properties (1)
 
-	#envMap?: string | string[];
+	private _envMap?: string | string[];
 
 	// #endregion Properties (1)
 
@@ -39,11 +40,11 @@ export class MaterialUnlitData
 	// #region Public Accessors (2)
 
 	public get envMap(): string | string[] | undefined {
-		return this.#envMap;
+		return this._envMap;
 	}
 
 	public set envMap(value: string | string[] | undefined) {
-		this.#envMap = value;
+		this._envMap = value;
 	}
 
 	// #endregion Public Accessors (2)

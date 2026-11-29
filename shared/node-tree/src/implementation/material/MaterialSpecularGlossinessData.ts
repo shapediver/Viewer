@@ -5,7 +5,8 @@ import {
 	type IMaterialSpecularGlossinessDataProperties,
 	MATERIAL_ALPHA,
 	MATERIAL_SHADING,
-	MATERIAL_SIDE} from "@shapediver/viewer.shared.types";
+	MATERIAL_SIDE,
+} from "@shapediver/viewer.shared.types";
 import {AbstractMaterialData} from "./AbstractMaterialData";
 
 export class MaterialSpecularGlossinessData
@@ -14,12 +15,12 @@ export class MaterialSpecularGlossinessData
 {
 	// #region Properties (5)
 
-	#glossiness: number = 1;
-	#glossinessMap?: IMapData;
-	#specular: Color = "#ffffff";
-	#specularGlossinessMap?: IMapData;
-	#specularMap?: IMapData;
-	#envMap?: string | string[];
+	private _glossiness: number = 1;
+	private _glossinessMap?: IMapData;
+	private _specular: Color = "#ffffff";
+	private _specularGlossinessMap?: IMapData;
+	private _specularMap?: IMapData;
+	private _envMap?: string | string[];
 
 	// #endregion Properties (5)
 
@@ -56,51 +57,51 @@ export class MaterialSpecularGlossinessData
 	// #region Public Accessors (10)
 
 	public get envMap(): string | string[] | undefined {
-		return this.#envMap;
+		return this._envMap;
 	}
 
 	public set envMap(value: string | string[] | undefined) {
-		this.#envMap = value;
+		this._envMap = value;
 	}
 
 	public get glossiness(): number {
-		return this.#glossiness;
+		return this._glossiness;
 	}
 
 	public set glossiness(value: number) {
-		this.#glossiness = value;
+		this._glossiness = value;
 	}
 
 	public get glossinessMap(): IMapData | undefined {
-		return this.#glossinessMap;
+		return this._glossinessMap;
 	}
 
 	public set glossinessMap(value: IMapData | undefined) {
-		this.#glossinessMap = value;
+		this._glossinessMap = value;
 	}
 
 	public get specular(): Color {
-		return this.#specular;
+		return this._specular;
 	}
 
 	public set specular(value: Color) {
-		this.#specular = value;
+		this._specular = value;
 	}
 
 	public get specularGlossinessMap(): IMapData | undefined {
-		return this.#specularGlossinessMap;
+		return this._specularGlossinessMap;
 	}
 
 	public set specularGlossinessMap(value: IMapData | undefined) {
-		this.#specularGlossinessMap = value;
+		this._specularGlossinessMap = value;
 	}
 
 	public get specularMap(): IMapData | undefined {
-		return this.#specularMap;
+		return this._specularMap;
 	}
 
 	public set specularMap(value: IMapData | undefined) {
-		this.#specularMap = value;
+		this._specularMap = value;
 	}
 
 	// #endregion Public Accessors (10)
