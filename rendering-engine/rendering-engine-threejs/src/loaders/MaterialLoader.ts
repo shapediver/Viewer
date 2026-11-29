@@ -1301,12 +1301,12 @@ uniform vec3 sdvScreenAOColor;
 					.material as
 					| THREE.MeshPhysicalMaterial
 					| THREE.MeshStandardMaterial;
+				// Gems take the rotation also with their own map, so that a stone
+				// sees the environment in the same direction as the metal next to it.
 				if (
 					this._materialCache[cacheKey].materialData &&
 					(this._materialCache[cacheKey].materialData instanceof
 						MaterialStandardData ||
-						this._materialCache[cacheKey].materialData instanceof
-							MaterialGemData ||
 						this._materialCache[cacheKey].materialData instanceof
 							MaterialSpecularGlossinessData ||
 						this._materialCache[cacheKey].materialData instanceof
@@ -1314,7 +1314,6 @@ uniform vec3 sdvScreenAOColor;
 					(
 						this._materialCache[cacheKey].materialData as
 							| MaterialStandardData
-							| MaterialGemData
 							| MaterialSpecularGlossinessData
 							| MaterialUnlitData
 					).envMap !== undefined
