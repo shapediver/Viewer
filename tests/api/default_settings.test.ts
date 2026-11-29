@@ -28,6 +28,7 @@ const readOptions = () => {
 		physicalGemDispersion: viewport.physicalGemDispersion,
 		physicalGemFresnel: viewport.physicalGemFresnel,
 		gemExitRefraction: viewport.gemExitRefraction,
+		gemInternalLight: viewport.gemInternalLight,
 		gemLighting: viewport.gemLighting,
 		gemEnvironmentMapIntensity: viewport.gemEnvironmentMapIntensity,
 		gemClampColor: viewport.gemClampColor,
@@ -72,6 +73,7 @@ const OLD_LOOK = {
 	physicalGemDispersion: false,
 	physicalGemFresnel: false,
 	gemExitRefraction: "legacy",
+	gemInternalLight: "legacy",
 	gemLighting: "all",
 	gemEnvironmentMapIntensity: 1,
 	gemClampColor: true,
@@ -103,6 +105,8 @@ const NEW_LOOK = {
 	physicalGemFresnel: true,
 	// no preset bends the rays leaving a gem physically yet (SS-10704)
 	gemExitRefraction: "legacy",
+	// no preset uses the lossy inner light model yet (SS-10705)
+	gemInternalLight: "legacy",
 	gemLighting: "environment",
 	gemEnvironmentMapIntensity: 1.2,
 	gemClampColor: false,

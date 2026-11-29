@@ -68,6 +68,7 @@ describe("settings V7.2", () => {
 			physicalGemDispersion: false,
 			physicalGemFresnel: false,
 			gemExitRefraction: "legacy",
+			gemInternalLight: "legacy",
 			gemLighting: "all",
 			gemEnvironmentMapIntensity: 1,
 			gemClampColor: true,
@@ -229,6 +230,7 @@ describe("settings V7.2", () => {
 			(s) => delete (s.material as any).physicalGemDispersion,
 			(s) => delete (s.material as any).physicalGemFresnel,
 			(s) => delete (s.material as any).gemExitRefraction,
+			(s) => delete (s.material as any).gemInternalLight,
 			(s) => delete (s.material as any).gemLighting,
 			(s) => delete (s.material as any).gemEnvironmentMapIntensity,
 			(s) => delete (s.material as any).gemClampColor,
@@ -277,6 +279,8 @@ describe("settings V7.2", () => {
 			(s) => ((s.material as any).physicalGemFresnel = "yes"),
 			(s) => ((s.material as any).gemExitRefraction = "snell"),
 			(s) => ((s.material as any).gemExitRefraction = true),
+			(s) => ((s.material as any).gemInternalLight = "reference"),
+			(s) => ((s.material as any).gemInternalLight = false),
 			(s) => ((s.material as any).gemLighting = 5),
 			(s) => ((s.material as any).gemLighting = "yes"),
 			(s) => ((s.material as any).gemEnvironmentMapIntensity = "1"),
@@ -343,6 +347,7 @@ describe("settings V7.2", () => {
 		expect(converted.material.physicalGemDispersion).toBe(false);
 		expect(converted.material.physicalGemFresnel).toBe(false);
 		expect(converted.material.gemExitRefraction).toBe("legacy");
+		expect(converted.material.gemInternalLight).toBe("legacy");
 		expect(converted.material.gemLighting).toBe("all");
 		expect(converted.material.gemEnvironmentMapIntensity).toBe(1);
 		expect(converted.material.gemClampColor).toBe(true);
@@ -397,6 +402,7 @@ describe("settings V7.2", () => {
 		settingsV7_1.material.physicalGemDispersion = true;
 		settingsV7_1.material.physicalGemFresnel = true;
 		settingsV7_1.material.gemExitRefraction = "physical";
+		settingsV7_1.material.gemInternalLight = "lossy";
 		settingsV7_1.material.gemLighting = "environment";
 		settingsV7_1.material.gemEnvironmentMapIntensity = 1.5;
 		settingsV7_1.material.gemClampColor = false;
@@ -436,6 +442,7 @@ describe("settings V7.2", () => {
 		expect(converted.material.physicalGemDispersion).toBe(true);
 		expect(converted.material.physicalGemFresnel).toBe(true);
 		expect(converted.material.gemExitRefraction).toBe("physical");
+		expect(converted.material.gemInternalLight).toBe("lossy");
 		expect(converted.material.gemLighting).toBe("environment");
 		expect(converted.material.gemEnvironmentMapIntensity).toBe(1.5);
 		expect(converted.material.gemClampColor).toBe(false);
@@ -515,6 +522,7 @@ describe("settings V7.2", () => {
 		expect(converted.material).not.toHaveProperty("physicalGemDispersion");
 		expect(converted.material).not.toHaveProperty("physicalGemFresnel");
 		expect(converted.material).not.toHaveProperty("gemExitRefraction");
+		expect(converted.material).not.toHaveProperty("gemInternalLight");
 		expect(converted.material).not.toHaveProperty("gemLighting");
 		expect(converted.material).not.toHaveProperty(
 			"gemEnvironmentMapIntensity",
