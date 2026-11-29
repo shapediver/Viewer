@@ -682,8 +682,19 @@ void main() {
 			#endif
 
 			#ifdef GEM_LOSSY_INTERNAL_LIGHT
-				// share that enters the stone, weighted with the angle of the ray inside
+				// share that enters the stone, weighted with the angle of the ray inside.
+				// Together with the outer weight (angle outside) this can exceed 1 at
+				// grazing angles; kept, it is the model the option reproduces.
 				currentProbability *= 1.0 - gemEnvironmentReflectance(abs(dot(frag_normal_normalized, refractedDirection)), channelR0);
+				// Light may already leave at the first internal hit (the legacy path
+				// reflects it there completely): start the bounces at the entry point,
+				// so the loop's first trace finds that hit again.
+				newPosition = frag_position;
+				newDirection = refractedDirection;
+				lookUpVector = normalize(frag_position - center);
+				#ifdef GEM_ATTENUATION
+					transmittance = vec3(1.0);
+				#endif
 			#endif
 			
 			// if(0 == TRACING_DEPTH) {

@@ -306,7 +306,7 @@ export interface IViewportApi {
 	/**
 	 * How light is weighted inside gems. (default: "legacy", the legacy look)
 	 * "legacy" uses Schlick Fresnel weights, and after the last bounce the rest of the light always continues along the reflected direction.
-	 * "lossy" uses Fresnel weights from an approximation of the environment BRDF at roughness 0. Less light is carried on at every bounce than in "legacy", and after the last bounce only totally reflected light continues, along its unreflected direction. The stones get darker and more contrasted. It replaces the weights of `physicalGemFresnel`.
+	 * "lossy" uses Fresnel weights from an approximation of the environment BRDF at roughness 0. Less light is carried on at every bounce than in "legacy", light may already leave at the first inner hit, and after the last bounce only totally reflected light continues, along its unreflected direction. Other facets light up and the stones get slightly darker. It replaces the weights of `physicalGemFresnel`.
 	 */
 	gemInternalLight: "legacy" | "lossy";
 	/**
