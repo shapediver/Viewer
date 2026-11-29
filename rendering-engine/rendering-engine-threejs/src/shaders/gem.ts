@@ -382,6 +382,18 @@ uniform float gemEnvMapIntensity;
 	const vec3 DISPERSION_WEIGHTS = vec3(-0.1569, 0.1304, 0.6300);
 #endif
 
+#ifdef GEM_LOSSY_INTERNAL_LIGHT
+	// gemInternalLight "lossy": Fresnel reflectance taken from the analytic fit
+	// of the split-sum environment BRDF at roughness 0 (Karis 2014, "Physically
+	// Based Shading on Mobile"). cosTheta is the cosine between the ray and the
+	// facet normal, f0 the reflectance at normal incidence.
+	float gemEnvironmentReflectance(float cosTheta, float f0) {
+		float a004 = min(1.0, exp2(-9.28 * cosTheta)) + 0.0425;
+		vec2 ab = vec2(-1.04, 1.04) * a004 + vec2(1.04, -0.04);
+		return min(1.0, f0 * ab.x + ab.y);
+	}
+#endif
+
 
 // viewDir and normal are world-space vectors here, so the lookup stays in world
 // space (no inverseTransformDirection with the view matrix, which would turn the
@@ -599,7 +611,11 @@ void main() {
 	float cos_theta_0 = -dot(initialDirection, frag_normal_normalized);
 	float r_0_outside = (refractionIndex-1.0)/(refractionIndex+1.0);
 	r_0_outside = r_0_outside*r_0_outside;
-	float initialProbability = r_0_outside + (1.0 - r_0_outside)*pow(1.0 - cos_theta_0, 5.0);
+	#ifdef GEM_LOSSY_INTERNAL_LIGHT
+		float initialProbability = gemEnvironmentReflectance(clamp(cos_theta_0, 0.0, 1.0), r_0_outside);
+	#else
+		float initialProbability = r_0_outside + (1.0 - r_0_outside)*pow(1.0 - cos_theta_0, 5.0);
+	#endif
 
 	outgoingLight2 = vec4(calculateReflectedLight(frag_position, frag_normal_normalized, initialDirection, material, -1), 1.0);
 	// gl_FragColor = outgoingLight2;
@@ -664,6 +680,11 @@ void main() {
 				// gl_FragColor = vec4(vec3(impurityProbability), 1.0);
 				// return;
 			#endif
+
+			#ifdef GEM_LOSSY_INTERNAL_LIGHT
+				// share that enters the stone, weighted with the angle of the ray inside
+				currentProbability *= 1.0 - gemEnvironmentReflectance(abs(dot(frag_normal_normalized, refractedDirection)), channelR0);
+			#endif
 			
 			// if(0 == TRACING_DEPTH) {
 			// 	gl_FragColor = vec4(0.5 * newNormal + 0.5, 1.0);
@@ -694,7 +715,17 @@ void main() {
 				}
 				float cos_theta_2 = 1.0 - ratio*ratio * (1.0 - cos_theta*cos_theta);
 				// share of the light that leaves the stone at this hit, none on total internal reflection
-				#ifdef PHYSICAL_FRESNEL
+				#ifdef GEM_LOSSY_INTERNAL_LIGHT
+					// The leaving share uses the angle outside the stone, the share
+					// carried on the angle inside. With this Fresnel approximation the
+					// two add up to less than 1, so some light is lost at every bounce.
+					float probability = 0.0;
+					float carriedProbability = 1.0;
+					if(cos_theta_2 >= 0.0) {
+						probability = 1.0 - gemEnvironmentReflectance(sqrt(cos_theta_2), channelR0);
+						carriedProbability = gemEnvironmentReflectance(cos_theta, channelR0);
+					}
+				#elif defined( PHYSICAL_FRESNEL )
 					// 1 - Fresnel reflectance (Schlick, with the angle outside the stone):
 					// most light leaves at the first facet it can pass, the rest keeps bouncing
 					float probability = 0.0;
@@ -714,12 +745,23 @@ void main() {
 				#endif
 				#ifdef GEM_ATTENUATION
 					tempColor += probability * currentProbability * transmittance * calculateBounceLight(newPosition, newNormal*-1.0, reflect(refracted, newNormal), material, i);
-					if(i+1 == TRACING_DEPTH)
-						tempColor += (1.0 - probability) * currentProbability * transmittance * calculateBounceLight(newPosition, newNormal, newDirection, material, i);
+					#ifdef GEM_LOSSY_INTERNAL_LIGHT
+						// after the last bounce only totally reflected light continues, along its unreflected direction
+						if(i+1 == TRACING_DEPTH && cos_theta_2 < 0.0)
+							tempColor += (1.0 - gemEnvironmentReflectance(cos_theta, channelR0)) * currentProbability * transmittance * calculateBounceLight(newPosition, newNormal*-1.0, reflect(newDirection, newNormal), material, i);
+					#else
+						if(i+1 == TRACING_DEPTH)
+							tempColor += (1.0 - probability) * currentProbability * transmittance * calculateBounceLight(newPosition, newNormal, newDirection, material, i);
+					#endif
 				#else
 					tempColor += probability * currentProbability * calculateBounceLight(newPosition, newNormal*-1.0, reflect(refracted, newNormal), material, i);
-					if(i+1 == TRACING_DEPTH)
-						tempColor += (1.0 - probability) * currentProbability * calculateBounceLight(newPosition, newNormal, newDirection, material, i);
+					#ifdef GEM_LOSSY_INTERNAL_LIGHT
+						if(i+1 == TRACING_DEPTH && cos_theta_2 < 0.0)
+							tempColor += (1.0 - gemEnvironmentReflectance(cos_theta, channelR0)) * currentProbability * calculateBounceLight(newPosition, newNormal*-1.0, reflect(newDirection, newNormal), material, i);
+					#else
+						if(i+1 == TRACING_DEPTH)
+							tempColor += (1.0 - probability) * currentProbability * calculateBounceLight(newPosition, newNormal, newDirection, material, i);
+					#endif
 				#endif
 
 				newDirection = reflect(newDirection, newNormal);
@@ -729,7 +771,11 @@ void main() {
 				// 	return;
 				// }
 
-				currentProbability *= (1.0 - probability);
+				#ifdef GEM_LOSSY_INTERNAL_LIGHT
+					currentProbability *= carriedProbability;
+				#else
+					currentProbability *= (1.0 - probability);
+				#endif
 			}
 			#pragma unroll_loop_end
 
@@ -747,7 +793,12 @@ void main() {
 		#pragma unroll_loop_end
 
 	if(TRACING_DEPTH > 0)
-		outgoingLight2.rgb += (1.0 - initialProbability) * tempColor;
+		#ifdef GEM_LOSSY_INTERNAL_LIGHT
+			// the entering share is already in tempColor, per channel
+			outgoingLight2.rgb += tempColor;
+		#else
+			outgoingLight2.rgb += (1.0 - initialProbability) * tempColor;
+		#endif
 
 	float alpha = (1.0 - initialProbability) + initialProbability*tracingOpacity;
 	gl_FragColor = vec4(outgoingLight2.rgb, alpha*diffuseColor.a);

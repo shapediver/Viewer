@@ -863,6 +863,26 @@ export class ViewportApi implements IViewportApi {
 		this.#applyUpdate("gemExitRefraction");
 	}
 
+	public get gemInternalLight(): "legacy" | "lossy" {
+		return this.#renderingEngine.gemInternalLight;
+	}
+
+	public set gemInternalLight(value: "legacy" | "lossy") {
+		const scope = "gemInternalLight";
+		this.#inputValidator.validateAndError(
+			`ViewportApi.${scope}`,
+			value,
+			"enum",
+			true,
+			["legacy", "lossy"],
+		);
+		this.#renderingEngine.gemInternalLight = value;
+		this.#logger.debug(
+			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
+		);
+		this.#applyUpdate("gemInternalLight");
+	}
+
 	public get gemLighting(): "all" | "firstSurface" | "environment" {
 		return this.#renderingEngine.gemLighting;
 	}

@@ -91,6 +91,7 @@ export type ISettingsV7_2 = Omit<
 		physicalGemDispersion: boolean;
 		physicalGemFresnel: boolean;
 		gemExitRefraction: "legacy" | "physical";
+		gemInternalLight: "legacy" | "lossy";
 		gemLighting: "all" | "firstSurface" | "environment";
 		gemEnvironmentMapIntensity: number;
 		gemClampColor: boolean;
@@ -117,6 +118,8 @@ export const NEW_LOOK_V7_2 = {
 		physicalGemFresnel: true,
 		// SS-10704: "physical" is an option; the default and the presets keep today's look
 		gemExitRefraction: "legacy",
+		// SS-10705: "lossy" is an option; the default and the presets keep today's look
+		gemInternalLight: "legacy",
 		gemLighting: "environment",
 		gemEnvironmentMapIntensity: 1.2,
 		gemClampColor: false,

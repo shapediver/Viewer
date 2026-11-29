@@ -63,6 +63,7 @@ export interface IRenderingEngineThreeJS extends IRenderingEngine {
 	physicalGemDispersion: boolean;
 	physicalGemFresnel: boolean;
 	gemExitRefraction: "legacy" | "physical";
+	gemInternalLight: "legacy" | "lossy";
 	gemLighting: "all" | "firstSurface" | "environment";
 	physicallyCorrectLights: boolean;
 	postRenderCallback?: (

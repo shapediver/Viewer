@@ -221,6 +221,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	private _physicalGemDispersion: boolean = false;
 	private _physicalGemFresnel: boolean = false;
 	private _gemExitRefraction: "legacy" | "physical" = "legacy";
+	private _gemInternalLight: "legacy" | "lossy" = "legacy";
 	private _gemLighting: "all" | "firstSurface" | "environment" = "all";
 	private _gemEnvironmentMapIntensity: number = 1;
 	private _gemClampColor: boolean = true;
@@ -1195,6 +1196,16 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 		this.noteSetting("materialSettings", this.gemExitRefraction, value);
 		this._gemExitRefraction = value;
 		this._materialLoader.assignGemExitRefraction(value);
+	}
+
+	public get gemInternalLight(): "legacy" | "lossy" {
+		return this._gemInternalLight;
+	}
+
+	public set gemInternalLight(value: "legacy" | "lossy") {
+		this.noteSetting("materialSettings", this.gemInternalLight, value);
+		this._gemInternalLight = value;
+		this._materialLoader.assignGemInternalLight(value);
 	}
 
 	public get gemLighting(): "all" | "firstSurface" | "environment" {

@@ -147,6 +147,12 @@ export interface ISettings extends IGlobalSettings {
 		 */
 		gemExitRefraction: "legacy" | "physical";
 		/**
+		 * How light is weighted inside gems: "legacy" with Schlick Fresnel weights, the rest of the light continuing after the last bounce;
+		 * "lossy" with Fresnel weights from an approximation of the environment BRDF, light lost at every bounce and only totally reflected light continuing after the last bounce.
+		 * Settings converted from before 7.2 use "legacy".
+		 */
+		gemInternalLight: "legacy" | "lossy";
+		/**
 		 * Which lights shade gems: "all" scene lights and the environment map on every surface the ray hits;
 		 * "firstSurface" for the point, spot, directional and rect-area lights on the first surface only (the light that bounces inside the stone uses the environment and ambient light);
 		 * "environment" for the environment map only, no scene lights at all.
