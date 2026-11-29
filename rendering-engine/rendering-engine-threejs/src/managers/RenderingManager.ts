@@ -666,12 +666,16 @@ export class RenderingManager implements IManager {
 	}
 
 	/**
-	 * Compiles the grid and ground plane objects that
-	 * {@link compileVisibleForDraw} left out once they are shown. Their
-	 * setters only change the visibility, without a scene update.
+	 * Compiles the objects that {@link visibleCompileTargets} left out once
+	 * they are shown: the grid and ground plane, whose setters only change
+	 * the visibility, and scene objects an animation shows. Neither goes
+	 * through a scene update.
 	 */
 	private compileShownEnvironment(scene: THREE.Scene): void {
-		const shown = this.takeShown(this._hiddenEnvironmentNotCompiled, scene);
+		const shown = [
+			...this.takeShown(this._hiddenEnvironmentNotCompiled, scene),
+			...this.takeShown(this._hiddenNotCompiled, scene),
+		];
 		if (shown.length > 0)
 			this.startCompile(scene, this._hiddenCamera, shown);
 	}
@@ -1110,7 +1114,10 @@ export class RenderingManager implements IManager {
 		// depends on it: compile the scene for the draw it now gets.
 		if (this.drawChanged())
 			this.compileVisibleForDraw(this._renderingEngine.scene);
-		else if (this._hiddenEnvironmentNotCompiled.size > 0)
+		else if (
+			this._hiddenEnvironmentNotCompiled.size > 0 ||
+			this._hiddenNotCompiled.size > 0
+		)
 			this.compileShownEnvironment(this._renderingEngine.scene);
 
 		// A draw would wait for programs that are still compiling. Keep the
