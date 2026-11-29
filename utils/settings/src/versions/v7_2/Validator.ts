@@ -179,6 +179,7 @@ export const renderingSettingsSchemaV7_2 = renderingSettingsSchema.extend({
 export const materialSettingsSchemaV7_2 = materialSettingsSchema.extend({
 	physicalGemDispersion: z.boolean(),
 	physicalGemFresnel: z.boolean(),
+	gemExitRefraction: z.enum(["legacy", "physical"]),
 	gemLighting: z.enum(["all", "firstSurface", "environment"]),
 	gemEnvironmentMapIntensity: z.number().min(0),
 	gemClampColor: z.boolean(),
