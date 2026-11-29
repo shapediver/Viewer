@@ -319,13 +319,8 @@ test("SS-10647 per-node work of the load", async ({browser}) => {
 	}
 	// SS10647_TOP=1 prints the most-called functions of each scene.
 	if (process.env.SS10647_TOP) console.log(JSON.stringify(runs, null, 1));
-	const context = JSON.stringify(
-		Object.fromEntries(
-			Object.entries(runs).map(([name, {top, ...counts}]) => [
-				name,
-				counts,
-			]),
-		),
+	const context = JSON.stringify(runs, (key, value) =>
+		key === "top" ? undefined : value,
 	);
 
 	for (const [name, before] of Object.entries(BEFORE)) {
