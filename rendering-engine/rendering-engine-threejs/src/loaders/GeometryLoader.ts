@@ -1841,8 +1841,17 @@ export class GeometryLoader implements ILoader {
 			threeGeometryObject.matrixAutoUpdate = false;
 		}
 
+		const isMesh = threeGeometryObject instanceof THREE.Mesh;
+		// Points and lines get their bounds from the glTF data too, so
+		// three.js does not walk every vertex at the first culling. With
+		// morph targets they keep three.js's own bounds.
+		const takesBounds =
+			isMesh ||
+			((threeGeometryObject instanceof THREE.Points ||
+				threeGeometryObject instanceof THREE.Line) &&
+				Object.keys(threeGeom.morphAttributes).length === 0);
 		if (
-			threeGeometryObject instanceof THREE.Mesh &&
+			takesBounds &&
 			threeGeometryObject.userData.transparencyPlaceholder !== true
 		) {
 			// The local box matches the shared vertices. A later object keeps
@@ -1862,8 +1871,9 @@ export class GeometryLoader implements ILoader {
 					bbox.boundingSphere.radius,
 				);
 			}
-			(<THREE.Mesh>threeGeometryObject).morphTargetInfluences =
-				geometry.morphWeights;
+			if (isMesh)
+				(<THREE.Mesh>threeGeometryObject).morphTargetInfluences =
+					geometry.morphWeights;
 		}
 
 		return threeGeometryObject;

@@ -125,6 +125,13 @@ const RIGID_DISTANCE_TOLERANCE = 5e-4;
 const MAX_LOOKUP_CELLS = 64;
 /** Pairs of consecutive vertices compared by `canAccept`. */
 const ACCEPT_SAMPLE_PAIRS = 8;
+/**
+ * Primitives with more vertices than this take the tolerance bound from the
+ * accessor bounds instead of a walk. The box diagonal is up to twice the
+ * walked distance, which moves entries to a coarser grid level and tests
+ * more pairs; for a small primitive that costs more than the walk saves.
+ */
+const ACCEPT_BOUNDS_MIN_VERTICES = 4096;
 
 export class GeometryLoader {
 	// #region Properties (1)
@@ -610,29 +617,46 @@ export class GeometryLoader {
 	 * Every vertex then lies within that tolerance of its transformed
 	 * source, so every pair distance differs by at most twice it. `width`
 	 * adds 1% and a term for coordinate size as slack for rounding.
+	 * With accessor `bounds` no vertex is visited: the centroid lies inside
+	 * the box, so maxDist is at most the box diagonal, and the largest
+	 * coordinate is at most the largest absolute corner value. Both are at
+	 * least the walked values, so `width` only gets larger and `canAccept`
+	 * rejects less, never a copy. Without `bounds` the vertices are walked
+	 * around `centroid`.
 	 * Null when a value is not finite.
 	 */
 	private computeAcceptInvariants(
 		signature: RigidSignature,
 		bounds: PositionBounds | undefined,
-		centroid: [number, number, number],
+		centroid: [number, number, number] | undefined,
 	): AcceptInvariants | null {
 		const positions = signature.positions;
 		let maxDistSq = 0;
 		let maxCoordinate = 0;
-		for (let i = 0; i < positions.length; i += 3) {
-			const dx = positions[i] - centroid[0];
-			const dy = positions[i + 1] - centroid[1];
-			const dz = positions[i + 2] - centroid[2];
-			const dSq = dx * dx + dy * dy + dz * dz;
-			if (dSq > maxDistSq) maxDistSq = dSq;
-			maxCoordinate = Math.max(
-				maxCoordinate,
-				Math.abs(positions[i]),
-				Math.abs(positions[i + 1]),
-				Math.abs(positions[i + 2]),
-			);
-		}
+		if (bounds && !centroid) {
+			for (let i = 0; i < 3; i++) {
+				const extent = bounds.max[i] - bounds.min[i];
+				maxDistSq += extent * extent;
+				maxCoordinate = Math.max(
+					maxCoordinate,
+					Math.abs(bounds.min[i]),
+					Math.abs(bounds.max[i]),
+				);
+			}
+		} else if (centroid)
+			for (let i = 0; i < positions.length; i += 3) {
+				const dx = positions[i] - centroid[0];
+				const dy = positions[i + 1] - centroid[1];
+				const dz = positions[i + 2] - centroid[2];
+				const dSq = dx * dx + dy * dy + dz * dz;
+				if (dSq > maxDistSq) maxDistSq = dSq;
+				maxCoordinate = Math.max(
+					maxCoordinate,
+					Math.abs(positions[i]),
+					Math.abs(positions[i + 1]),
+					Math.abs(positions[i + 2]),
+				);
+			}
 		let boundsScale = 1;
 		if (bounds)
 			for (let i = 0; i < 3; i++)
@@ -661,17 +685,32 @@ export class GeometryLoader {
 		return {lengths, width};
 	}
 
+	/** True when the tolerance bound is taken from a walk of the vertices. */
+	private needsWalk(
+		signature: RigidSignature,
+		bounds: PositionBounds | undefined,
+	): boolean {
+		return (
+			!bounds ||
+			signature.positions.length / 3 <= ACCEPT_BOUNDS_MIN_VERTICES
+		);
+	}
+
 	private getPendingInvariants(
 		entry: PendingInstancing,
 	): AcceptInvariants | null {
 		const signature = entry.signature;
 		if (!signature) return null;
-		if (signature.invariants === undefined)
+		if (signature.invariants === undefined) {
+			const bounds = this.getPendingBounds(entry);
 			signature.invariants = this.computeAcceptInvariants(
 				signature,
-				this.getPendingBounds(entry),
-				this.computeCentroid(signature.positions),
+				bounds,
+				this.needsWalk(signature, bounds)
+					? this.computeCentroid(signature.positions)
+					: undefined,
 			);
+		}
 		return signature.invariants;
 	}
 
@@ -683,14 +722,16 @@ export class GeometryLoader {
 		if (signature.invariants === undefined) {
 			if (targetCache.bounds === undefined)
 				targetCache.bounds = this.getPositionBounds(primitive) ?? null;
-			if (!targetCache.centroid)
+			const bounds = targetCache.bounds ?? undefined;
+			const walk = this.needsWalk(signature, bounds);
+			if (walk && !targetCache.centroid)
 				targetCache.centroid = this.computeCentroid(
 					signature.positions,
 				);
 			signature.invariants = this.computeAcceptInvariants(
 				signature,
-				targetCache.bounds ?? undefined,
-				targetCache.centroid,
+				bounds,
+				walk ? targetCache.centroid : undefined,
 			);
 		}
 		return signature.invariants;
