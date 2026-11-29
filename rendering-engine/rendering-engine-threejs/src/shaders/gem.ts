@@ -625,15 +625,25 @@ void main() {
 				#endif
 				float channelR0 = (1.0 - channelIor) / (1.0 + channelIor);
 				channelR0 = channelR0 * channelR0;
-				// The physical exit ratio (channelIor) made the stones flat and
-				// bright next to the reference, so the exit keeps 1 / IOR, now
-				// per channel. Blue still bends most on the way out.
-				float exitRatio = 1.0 / channelIor;
+				#ifdef GEM_PHYSICAL_EXIT
+					// gemExitRefraction "physical": the leaving ray bends by Snell's law, per channel
+					float exitRatio = channelIor;
+				#else
+					// The physical exit ratio (channelIor) made the stones flat and
+					// bright next to the reference, so the exit keeps 1 / IOR, now
+					// per channel. Blue still bends most on the way out.
+					float exitRatio = 1.0 / channelIor;
+				#endif
 				vec3 refractedDirection = refract(initialDirection, frag_normal_normalized, 1.0 / channelIor);
 			#else
 				float channelIor = refractionIndex;
 				float channelR0 = r_0;
-				float exitRatio = 1.0 / refractionIndex;
+				#ifdef GEM_PHYSICAL_EXIT
+					// gemExitRefraction "physical": the leaving ray bends by Snell's law
+					float exitRatio = refractionIndex;
+				#else
+					float exitRatio = 1.0 / refractionIndex;
+				#endif
 				vec3 refractedDirection = refract(initialDirection, frag_normal_normalized, 1.0/refractionIndex + float(j)*dispersion * 0.025);
 			#endif
 			vec3 newNormal;
@@ -697,6 +707,11 @@ void main() {
 				#endif
 
 				vec3 refracted = refract(newDirection, newNormal*-1.0, exitRatio);
+				#ifdef GEM_PHYSICAL_EXIT
+					// with exitRatio > 1, refract() returns a zero vector where the light
+					// is totally reflected; keep the environment lookup direction valid
+					if(dot(refracted, refracted) == 0.0) refracted = newDirection;
+				#endif
 				#ifdef GEM_ATTENUATION
 					tempColor += probability * currentProbability * transmittance * calculateBounceLight(newPosition, newNormal*-1.0, reflect(refracted, newNormal), material, i);
 					if(i+1 == TRACING_DEPTH)

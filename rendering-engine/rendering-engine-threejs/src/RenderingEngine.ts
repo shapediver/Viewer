@@ -220,6 +220,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	private _pause: boolean = false;
 	private _physicalGemDispersion: boolean = false;
 	private _physicalGemFresnel: boolean = false;
+	private _gemExitRefraction: "legacy" | "physical" = "legacy";
 	private _gemLighting: "all" | "firstSurface" | "environment" = "all";
 	private _gemEnvironmentMapIntensity: number = 1;
 	private _gemClampColor: boolean = true;
@@ -1184,6 +1185,16 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 		this.noteSetting("materialSettings", this.physicalGemFresnel, value);
 		this._physicalGemFresnel = value;
 		this._materialLoader.assignPhysicalGemFresnel(value);
+	}
+
+	public get gemExitRefraction(): "legacy" | "physical" {
+		return this._gemExitRefraction;
+	}
+
+	public set gemExitRefraction(value: "legacy" | "physical") {
+		this.noteSetting("materialSettings", this.gemExitRefraction, value);
+		this._gemExitRefraction = value;
+		this._materialLoader.assignGemExitRefraction(value);
 	}
 
 	public get gemLighting(): "all" | "firstSurface" | "environment" {

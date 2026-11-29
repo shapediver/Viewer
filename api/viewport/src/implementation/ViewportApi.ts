@@ -843,6 +843,26 @@ export class ViewportApi implements IViewportApi {
 		this.#applyUpdate("gemNormalMapResolution");
 	}
 
+	public get gemExitRefraction(): "legacy" | "physical" {
+		return this.#renderingEngine.gemExitRefraction;
+	}
+
+	public set gemExitRefraction(value: "legacy" | "physical") {
+		const scope = "gemExitRefraction";
+		this.#inputValidator.validateAndError(
+			`ViewportApi.${scope}`,
+			value,
+			"enum",
+			true,
+			["legacy", "physical"],
+		);
+		this.#renderingEngine.gemExitRefraction = value;
+		this.#logger.debug(
+			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
+		);
+		this.#applyUpdate("gemExitRefraction");
+	}
+
 	public get gemLighting(): "all" | "firstSurface" | "environment" {
 		return this.#renderingEngine.gemLighting;
 	}

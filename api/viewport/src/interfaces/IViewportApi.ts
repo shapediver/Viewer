@@ -298,6 +298,12 @@ export interface IViewportApi {
 	 */
 	environmentMapSquaredRoughnessBend: boolean;
 	/**
+	 * How a ray bends when it leaves a gem. (default: "legacy", the legacy look)
+	 * "legacy" bends it with 1 / refraction index, the look tuned by eye that existing models show.
+	 * "physical" bends it with the refraction index (Snell's law), like other physically based gem renderers. Other facets light up, and the stones get slightly brighter.
+	 */
+	gemExitRefraction: "legacy" | "physical";
+	/**
 	 * Which lights shade gems. (default: "all", the legacy look)
 	 * "all" evaluates the point, spot, directional and rect-area lights, the ambient and hemisphere lights and the environment map on every surface the ray hits.
 	 * "firstSurface" evaluates the point, spot, directional and rect-area lights on the first surface only and uses the environment and ambient light for the internal bounces, which cuts the shader cost.
