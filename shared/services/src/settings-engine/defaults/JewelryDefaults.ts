@@ -149,6 +149,8 @@ export const JewelryDefaults: () => ISettings = () => {
 		material: {
 			defaultMaterialColor: "#199b9bff",
 			...NEW_LOOK_V7_2.material,
+			// SS-10704: rays leave the stones by Snell's law, like the reference
+			gemExitRefraction: "physical",
 		},
 	};
 

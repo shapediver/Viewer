@@ -101,7 +101,7 @@ const NEW_LOOK = {
 	environmentMapSquaredRoughnessBend: false,
 	physicalGemDispersion: true,
 	physicalGemFresnel: true,
-	// no preset bends the rays leaving a gem physically yet (SS-10704)
+	// only the jewelry preset bends the rays leaving a gem physically (SS-10704)
 	gemExitRefraction: "legacy",
 	gemLighting: "environment",
 	gemEnvironmentMapIntensity: 1.2,
@@ -171,6 +171,8 @@ test.describe("Default settings", () => {
 			environmentMapAnalyticDfg: true,
 			environmentMapFiltering: "gaussian",
 			environmentMapSquaredRoughnessBend: true,
+			// rays leave the stones by Snell's law (SS-10704)
+			gemExitRefraction: "physical",
 			hdr: true,
 			antiAliasingOnAccumulation: false,
 			toneMapping: "aces_filmic",
