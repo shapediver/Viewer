@@ -671,10 +671,15 @@ export class RenderingManager implements IManager {
 	 * the visibility, and scene objects an animation shows. Neither goes
 	 * through a scene update.
 	 */
-	private compileShownEnvironment(scene: THREE.Scene): void {
+	private compileShownEnvironment(
+		scene: THREE.Scene,
+		includeScene: boolean,
+	): void {
 		const shown = [
 			...this.takeShown(this._hiddenEnvironmentNotCompiled, scene),
-			...this.takeShown(this._hiddenNotCompiled, scene),
+			...(includeScene
+				? this.takeShown(this._hiddenNotCompiled, scene)
+				: []),
 		];
 		if (shown.length > 0)
 			this.startCompile(scene, this._hiddenCamera, shown);
@@ -1116,9 +1121,14 @@ export class RenderingManager implements IManager {
 			this.compileVisibleForDraw(this._renderingEngine.scene);
 		else if (
 			this._hiddenEnvironmentNotCompiled.size > 0 ||
-			this._hiddenNotCompiled.size > 0
+			(this._runningAnimation && this._hiddenNotCompiled.size > 0)
 		)
-			this.compileShownEnvironment(this._renderingEngine.scene);
+			// Scene objects are shown without a scene update only by an
+			// animation: skip the walk over the hidden ones on other frames.
+			this.compileShownEnvironment(
+				this._renderingEngine.scene,
+				this._runningAnimation,
+			);
 
 		// A draw would wait for programs that are still compiling. Keep the
 		// frame that is on screen (or the logo) until they are ready.
