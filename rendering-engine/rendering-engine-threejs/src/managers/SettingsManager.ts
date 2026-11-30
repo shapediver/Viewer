@@ -136,6 +136,7 @@ export class SettingsManager implements IManager {
 				physicalGemFresnel?: unknown;
 				gemExitRefraction?: unknown;
 				gemEnvironmentMapLookup?: unknown;
+				gemExitPointSearch?: unknown;
 				gemInternalLight?: unknown;
 				gemLighting?: unknown;
 				gemEnvironmentMapIntensity?: unknown;
@@ -155,6 +156,11 @@ export class SettingsManager implements IManager {
 				material.gemEnvironmentMapLookup === "mirrored"
 					? "mirrored"
 					: "metal";
+			const exitPointSearch =
+				material.gemExitPointSearch === "reference" ||
+				material.gemExitPointSearch === "exact"
+					? material.gemExitPointSearch
+					: "legacy";
 			const internalLight =
 				material.gemInternalLight === "lossy" ? "lossy" : "legacy";
 			const gemLighting =
@@ -199,6 +205,8 @@ export class SettingsManager implements IManager {
 			)
 				this._renderingEngine.gemEnvironmentMapLookup =
 					environmentMapLookup;
+			if (this._renderingEngine.gemExitPointSearch !== exitPointSearch)
+				this._renderingEngine.gemExitPointSearch = exitPointSearch;
 			if (this._renderingEngine.gemInternalLight !== internalLight)
 				this._renderingEngine.gemInternalLight = internalLight;
 			if (this._renderingEngine.gemLighting !== gemLighting)
@@ -502,6 +510,7 @@ export class SettingsManager implements IManager {
 			physicalGemFresnel?: boolean;
 			gemExitRefraction?: string;
 			gemEnvironmentMapLookup?: string;
+			gemExitPointSearch?: string;
 			gemInternalLight?: string;
 			gemLighting?: string;
 			gemEnvironmentMapIntensity?: number;
@@ -516,6 +525,8 @@ export class SettingsManager implements IManager {
 		materialGem.gemExitRefraction = this._renderingEngine.gemExitRefraction;
 		materialGem.gemEnvironmentMapLookup =
 			this._renderingEngine.gemEnvironmentMapLookup;
+		materialGem.gemExitPointSearch =
+			this._renderingEngine.gemExitPointSearch;
 		materialGem.gemInternalLight = this._renderingEngine.gemInternalLight;
 		materialGem.gemLighting = this._renderingEngine.gemLighting;
 		materialGem.gemEnvironmentMapIntensity =

@@ -154,6 +154,8 @@ export const JewelryDefaults: () => ISettings = () => {
 			// SS-10718: the stones show the environment mirrored, as in the
 			// reference renderer
 			gemEnvironmentMapLookup: "mirrored",
+			// SS-10719: the exit facet is read again at the hit point, like the reference
+			gemExitPointSearch: "reference",
 			// light inside gems is lost at every bounce, as in the reference
 			// renderer (SS-10705)
 			gemInternalLight: "lossy",

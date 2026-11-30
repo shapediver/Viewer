@@ -153,6 +153,15 @@ export interface ISettings extends IGlobalSettings {
 		 */
 		gemEnvironmentMapLookup: "metal" | "mirrored";
 		/**
+		 * How a gem finds the point and facet where a ray leaves the stone.
+		 * "legacy": two plane steps, normal of the last plane kept (the legacy look).
+		 * "reference": two plane steps, then the facet normal is read again at the hit point, as other gem renderers do; more facets get dark.
+		 * "exact": eight plane steps, closer to the exact exit point, more texture reads per bounce.
+		 * Only has an effect with plane tracing (gemTracing "facets" with half-float normal maps).
+		 * Settings converted from before 7.2 use "legacy".
+		 */
+		gemExitPointSearch: "legacy" | "reference" | "exact";
+		/**
 		 * How light is weighted inside gems: "legacy" with Schlick Fresnel weights, the rest of the light continuing after the last bounce;
 		 * "lossy" with Fresnel weights from an approximation of the environment BRDF, light lost at every bounce and only totally reflected light continuing after the last bounce.
 		 * Settings converted from before 7.2 use "legacy".

@@ -29,6 +29,18 @@ export type GemExitRefraction = "legacy" | "physical";
 export type GemEnvironmentMapLookup = "metal" | "mirrored";
 
 /**
+ * How a gem finds the point and facet where a ray leaves the stone.
+ * "legacy": two plane steps, normal of the last plane kept (the legacy look).
+ * "reference": two plane steps, then the facet normal is read again at the hit
+ * point, as other gem renderers do; more facets get dark.
+ * "exact": eight plane steps, closer to the exact exit point, more texture
+ * reads per bounce.
+ * Only has an effect with plane tracing (a half-float normal map, see
+ * {@link GemMaterial.exitPointSearch}).
+ */
+export type GemExitPointSearch = "legacy" | "reference" | "exact";
+
+/**
  * How light is weighted inside a gem.
  * "legacy": Schlick Fresnel weights; after the last bounce the rest of the
  * light always continues along the reflected direction.
@@ -64,6 +76,8 @@ export interface GemMaterialParameters extends MeshPhysicalMaterialParameters {
 	exitRefraction?: GemExitRefraction | undefined;
 	/** See {@link GemMaterial.environmentMapLookup}. */
 	environmentMapLookup?: GemEnvironmentMapLookup | undefined;
+	/** See {@link GemMaterial.exitPointSearch}. */
+	exitPointSearch?: GemExitPointSearch | undefined;
 	/** See {@link GemMaterial.internalLight}. */
 	internalLight?: GemInternalLight | undefined;
 	/** See {@link GemMaterial.lighting}. */
@@ -126,6 +140,11 @@ export class GemMaterial extends MeshPhysicalMaterial {
 	 * How the stone looks up the environment map. "metal": like the metal next to it. "mirrored": the outer reflection looks up the opposite direction and light leaving the stone has its vertical component negated.
 	 */
 	public environmentMapLookup: GemEnvironmentMapLookup = "metal";
+	/**
+	 * How the stone finds the point and facet where a ray leaves it, see {@link GemExitPointSearch}.
+	 * Only has an effect with plane tracing (a half-float `sphericalNormalMap`, the define `GEM_PLANE_TRACING`).
+	 */
+	public exitPointSearch: GemExitPointSearch = "legacy";
 	/** How light is weighted inside the stone, see {@link GemInternalLight}. */
 	public internalLight: GemInternalLight = "legacy";
 	/** Which lights shade the gem, see {@link GemLighting}. */
@@ -171,6 +190,7 @@ export class GemMaterial extends MeshPhysicalMaterial {
 		let physicalFresnel = false;
 		let exitRefraction: GemExitRefraction = "legacy";
 		let environmentMapLookup: GemEnvironmentMapLookup = "metal";
+		let exitPointSearch: GemExitPointSearch = "legacy";
 		let internalLight: GemInternalLight = "legacy";
 		let lighting: GemLighting = "all";
 
@@ -398,6 +418,39 @@ export class GemMaterial extends MeshPhysicalMaterial {
 					this.needsUpdate = true;
 				},
 			},
+			exitPointSearch: {
+				get: function () {
+					return exitPointSearch;
+				},
+				set: function (v) {
+					exitPointSearch =
+						v === "reference" || v === "exact" ? v : "legacy";
+					// compare with the defines, see physicalDispersion
+					const wanted =
+						exitPointSearch === "reference"
+							? "GEM_EXIT_SEARCH_REFERENCE"
+							: exitPointSearch === "exact"
+								? "GEM_EXIT_SEARCH_EXACT"
+								: undefined;
+					let changed = false;
+					for (const name of [
+						"GEM_EXIT_SEARCH_REFERENCE",
+						"GEM_EXIT_SEARCH_EXACT",
+					]) {
+						const defined = name in this.defines;
+						if (name === wanted) {
+							if (!defined) {
+								this.defines[name] = "";
+								changed = true;
+							}
+						} else if (defined) {
+							delete this.defines[name];
+							changed = true;
+						}
+					}
+					if (changed) this.needsUpdate = true;
+				},
+			},
 			internalLight: {
 				get: function () {
 					return internalLight;
@@ -511,6 +564,7 @@ export class GemMaterial extends MeshPhysicalMaterial {
 		this.physicalFresnel = params.physicalFresnel || false;
 		this.exitRefraction = params.exitRefraction || "legacy";
 		this.environmentMapLookup = params.environmentMapLookup || "metal";
+		this.exitPointSearch = params.exitPointSearch || "legacy";
 		this.internalLight = params.internalLight || "legacy";
 		this.lighting = params.lighting || "all";
 		this.gemEnvMapIntensity = params.gemEnvMapIntensity ?? 1;
@@ -551,6 +605,7 @@ export class GemMaterial extends MeshPhysicalMaterial {
 		this.physicalFresnel = source.physicalFresnel;
 		this.exitRefraction = source.exitRefraction;
 		this.environmentMapLookup = source.environmentMapLookup;
+		this.exitPointSearch = source.exitPointSearch;
 		this.internalLight = source.internalLight;
 		this.lighting = source.lighting;
 		this.gemEnvMapIntensity = source.gemEnvMapIntensity;

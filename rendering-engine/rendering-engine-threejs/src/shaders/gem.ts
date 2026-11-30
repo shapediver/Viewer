@@ -486,10 +486,18 @@ vec3 raySphereIntersection(vec3 o, vec3 d) {
 // Intersects the ray with the facet planes of the gem. The cube map stores
 // the facet normal and the distance of its plane from the center, so the
 // bounding sphere only provides the first guess for the facet that is hit.
+// gemExitPointSearch: "legacy" takes two plane steps and keeps the normal of
+// the last plane; GEM_EXIT_SEARCH_REFERENCE reads the normal again at the final
+// hit point; GEM_EXIT_SEARCH_EXACT takes eight plane steps.
+#ifdef GEM_EXIT_SEARCH_EXACT
+	#define GEM_EXIT_STEPS 8
+#else
+	#define GEM_EXIT_STEPS 2
+#endif
 vec3 rayGemIntersection(vec3 o, vec3 d, out vec3 n) {
 	vec3 p = raySphereIntersection(o, d);
 	n = normalize(textureCube(sphericalNormalMap, normalize(p - center)).xyz);
-	for(int k = 0; k < 2; k++) {
+	for(int k = 0; k < GEM_EXIT_STEPS; k++) {
 		vec4 s = textureCube(sphericalNormalMap, normalize(p - center));
 		vec3 m = normalize(s.xyz);
 		float denominator = dot(d, m);
@@ -502,6 +510,9 @@ vec3 rayGemIntersection(vec3 o, vec3 d, out vec3 n) {
 			}
 		}
 	}
+	#ifdef GEM_EXIT_SEARCH_REFERENCE
+		n = normalize(textureCube(sphericalNormalMap, normalize(p - center)).xyz);
+	#endif
 	return p;
 }
 #endif
