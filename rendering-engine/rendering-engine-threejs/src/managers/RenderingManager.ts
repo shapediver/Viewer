@@ -42,6 +42,12 @@ import {SceneTreeManager} from "./SceneTreeManager";
 const COMPILE_SET_PRUNE = 1024;
 
 /**
+ * SS-10687: the beauty fade is drawn in this many steps, evenly in time.
+ * Display frames between two steps are not drawn.
+ */
+const BEAUTY_FADE_STEPS = 16;
+
+/**
  * SS-10504: how long the first frame after a restored WebGL context waits
  * for the environment maps to be prefiltered again, in milliseconds.
  */
@@ -145,6 +151,8 @@ export class RenderingManager implements IManager {
 	private _sizeChanged: boolean = false;
 	private _softShadowRenderingActive: boolean = false;
 	private _softShadowRenderingDurationActive: number = 0;
+	/** SS-10687: the fade step of the last tick, 0 to BEAUTY_FADE_STEPS. */
+	private _beautyFadeLastStep: number = 0;
 	private _softShadowRenderingTimeout: ReturnType<typeof setTimeout> | null =
 		null;
 	/**
@@ -1481,6 +1489,27 @@ export class RenderingManager implements IManager {
 		)
 			return;
 
+		// SS-10687: the fade advances by elapsed time on every tick, drawn or
+		// not, and is drawn only when it reaches a new step. The first step
+		// is the look on screen. A camera, size, shadow map or pixel ratio
+		// change draws as usual, and the last step (and the frames that
+		// accumulate on it) is never skipped.
+		if (states.softShadowRendering) {
+			this._softShadowRenderingDurationActive += deltaTime;
+			const step = this.beautyFadeStep();
+			const lastStep = this._beautyFadeLastStep;
+			this._beautyFadeLastStep = step;
+			if (
+				step === lastStep &&
+				step < BEAUTY_FADE_STEPS &&
+				!states.updateShadowMap &&
+				!pixelRatioChanged &&
+				!this._sizeChanged &&
+				!this._cameraChanged
+			)
+				return;
+		}
+
 		// animation loop - part 7: there is actual rendering happening
 		// do the things that have to be done for standard and beauty rendering in the same way
 		const statsShown = this.showStatistics();
@@ -1838,8 +1867,6 @@ export class RenderingManager implements IManager {
 					EVENTTYPE.RENDERING.BEAUTY_RENDERING_FINISHED,
 					{viewportId: this._renderingEngine.id},
 				);
-			} else if (options.trackBeauty) {
-				this._softShadowRenderingDurationActive += deltaTime;
 			}
 		} else {
 			draw();
@@ -2085,6 +2112,7 @@ export class RenderingManager implements IManager {
 		this._beautyShadowState = undefined;
 		this._softShadowRenderingActive = false;
 		this._softShadowRenderingDurationActive = 0;
+		this._beautyFadeLastStep = 0;
 		// Keep the shaders that produced the frame now on screen. The next
 		// interactive draw applies the cheaper shadow settings.
 		this._restoreInteractiveShaders = true;
@@ -2298,15 +2326,8 @@ export class RenderingManager implements IManager {
 			return;
 		}
 
-		const deltaTime = Math.min(
-			this._softShadowRenderingDurationActive,
-			this._renderingEngine.beautyRenderBlendingDuration,
-		);
-		// a duration of 0 shows the settled look (0 / 0 would be NaN)
-		const percentage =
-			this._renderingEngine.beautyRenderBlendingDuration > 0
-				? deltaTime / this._renderingEngine.beautyRenderBlendingDuration
-				: 1;
+		// SS-10687: the look of the step, not of the raw time
+		const percentage = this.beautyFadeStep() / BEAUTY_FADE_STEPS;
 
 		if (percentage < 0.25) {
 			const percentageMapped = percentage / 0.25;
@@ -2324,6 +2345,24 @@ export class RenderingManager implements IManager {
 				1.0,
 			);
 		}
+	}
+
+	/**
+	 * The fade step the elapsed time has reached, 0 to
+	 * {@link BEAUTY_FADE_STEPS}. Step k shows the look of time
+	 * k * duration / BEAUTY_FADE_STEPS. A duration of 0 is the last step
+	 * (the settled look).
+	 */
+	private beautyFadeStep(): number {
+		const duration = this._renderingEngine.beautyRenderBlendingDuration;
+		if (!(duration > 0)) return BEAUTY_FADE_STEPS;
+		return Math.min(
+			BEAUTY_FADE_STEPS,
+			Math.floor(
+				(this._softShadowRenderingDurationActive * BEAUTY_FADE_STEPS) /
+					duration,
+			),
+		);
 	}
 
 	private updateBeautySoftShadow(lightSizeUV: number, blending: number) {
@@ -2435,6 +2474,7 @@ export class RenderingManager implements IManager {
 		if (this._cameraMotion === "stopping") this._cameraMotion = "none";
 		this._softShadowRenderingActive = true;
 		this._softShadowRenderingDurationActive = 0;
+		this._beautyFadeLastStep = 0;
 		// the frames while the countdown ran may have stopped the rendering
 		this._activeRendering = true;
 		this.activateBeautyRenderShaders();

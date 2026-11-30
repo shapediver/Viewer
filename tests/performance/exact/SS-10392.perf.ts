@@ -1,52 +1,146 @@
 import {expect, type Page} from "@playwright/test";
 import {open, skipOnSoftwareRenderer, test} from "./harness";
 
-test("SS-10392 the beauty blend renders 16 frames across 1500ms", async ({
+/**
+ * SS-10687: the beauty fade is drawn in 16 steps, evenly in time, and ends
+ * after the same time as before. The window starts after the 50 ms delay.
+ * `finishedAt` is the clock time of `BEAUTY_RENDERING_FINISHED` from the
+ * start of the window. A change in the middle of the fade starts it again.
+ */
+async function fadeRun(
+	page: Page,
+	beautyDuration: number,
+	restartAfter?: number,
+) {
+	await page.clock.install({time: new Date("2026-01-01T00:00:00Z")});
+	await open(page);
+	await page.evaluate(
+		async ({beautyDuration}) => {
+			const perf = (window as any).__perf;
+			const SDV = (window as any).SDV;
+			await perf.create({
+				shadows: true,
+				softShadows: true,
+				beautyDelay: 50,
+				beautyDuration,
+			});
+			perf.addBoxes(
+				1,
+				new SDV.MaterialStandardData({
+					color: "#8899aa",
+					side: SDV.MATERIAL_SIDE.FRONT,
+				}),
+			);
+			(window as any).__finishedAt = [];
+			SDV.addListener(
+				SDV.EVENTTYPE.RENDERING.BEAUTY_RENDERING_FINISHED,
+				() => (window as any).__finishedAt.push(performance.now()),
+			);
+			perf.viewport.update();
+			perf.viewport.show = true;
+		},
+		{beautyDuration},
+	);
+	// The first frame waits for the shader compile, which runs in real time:
+	// advance the clock until it is drawn, then let the viewport settle.
+	await page.clock.pauseAt(new Date("2026-01-01T01:00:00Z"));
+	for (let i = 0; i < 300; i++) {
+		await page.clock.runFor(100);
+		const drawn = await page.evaluate(
+			() =>
+				(window as any).__perf.renders.filter(
+					(pass: any) => pass.target === null,
+				).length > 0,
+		);
+		if (drawn) break;
+		await page.waitForTimeout(50);
+	}
+	await page.clock.runFor(beautyDuration + 1000);
+	const change = () =>
+		page.evaluate(() => {
+			(window as any).__finishedAt.length = 0;
+			(window as any).__perf.viewport.update();
+			return performance.now();
+		});
+	let start = await change();
+	if (restartAfter !== undefined) {
+		await page.clock.runFor(restartAfter);
+		start = await change();
+	}
+	// the change draws a frame; count the frames of the fade after it
+	await page.clock.runFor(50);
+	await page.evaluate(() => {
+		(window as any).__perf.renders.length = 0;
+	});
+	await page.clock.runFor(beautyDuration + 200);
+	return page.evaluate((start) => {
+		const times = new Set(
+			(window as any).__perf.renders
+				.filter((pass: any) => pass.target === null)
+				.map((pass: any) => pass.time),
+		);
+		return {
+			frames: times.size,
+			finishedAt: ((window as any).__finishedAt as number[]).map(
+				(t) => t - start,
+			),
+		};
+	}, start);
+}
+
+test("SS-10687 the beauty blend renders 16 frames across 1500ms", async ({
 	page,
 }) => {
 	await skipOnSoftwareRenderer(
 		page,
 		"the beauty blend is the soft-shadow fade, off on SwiftShader",
 	);
-	test.fail(
-		true,
-		"SS-10687 not implemented: the capped fade (16 frames) moved to SS-10687",
-	);
-	await page.clock.install({time: new Date("2026-01-01T00:00:00Z")});
-	await open(page);
-	await page.evaluate(async () => {
-		const perf = (window as any).__perf;
-		const SDV = (window as any).SDV;
-		await perf.create({
-			shadows: true,
-			softShadows: true,
-			beautyDelay: 50,
-			beautyDuration: 1500,
-		});
-		perf.addBoxes(
-			1,
-			new SDV.MaterialStandardData({
-				color: "#8899aa",
-				side: SDV.MATERIAL_SIDE.FRONT,
-			}),
-		);
-		perf.viewport.update();
-		perf.viewport.show = true;
-	});
-	await page.clock.runFor(50);
-	await page.evaluate(() => {
-		(window as any).__perf.renders.length = 0;
-	});
-	await page.clock.runFor(1500);
-	const frames = await page.evaluate(() => {
-		const times = new Set(
-			(window as any).__perf.renders
-				.filter((pass: any) => pass.target === null)
-				.map((pass: any) => pass.time),
-		);
-		return times.size;
-	});
+	const {frames, finishedAt} = await fadeRun(page, 1500);
 	expect(frames).toBe(16);
+	// the event comes at the end of the fade, as before (one tick of 16 ms)
+	expect(finishedAt).toHaveLength(1);
+	expect(Math.abs(finishedAt[0] - (50 + 1500))).toBeLessThanOrEqual(32);
+});
+
+test("SS-10687 a fade shorter than 16 display frames draws at most 10 frames", async ({
+	page,
+}) => {
+	await skipOnSoftwareRenderer(
+		page,
+		"the beauty blend is the soft-shadow fade, off on SwiftShader",
+	);
+	const {frames, finishedAt} = await fadeRun(page, 160);
+	expect(frames).toBeLessThanOrEqual(10);
+	expect(finishedAt).toHaveLength(1);
+	expect(Math.abs(finishedAt[0] - (50 + 160))).toBeLessThanOrEqual(32);
+});
+
+test("SS-10687 a fade of 0 ms draws the settled look in one frame", async ({
+	page,
+}) => {
+	await skipOnSoftwareRenderer(
+		page,
+		"the beauty blend is the soft-shadow fade, off on SwiftShader",
+	);
+	const {frames, finishedAt} = await fadeRun(page, 0);
+	expect(frames).toBe(1);
+	expect(finishedAt).toHaveLength(1);
+});
+
+test("SS-10687 a change in the middle of the fade starts it again", async ({
+	page,
+}) => {
+	await skipOnSoftwareRenderer(
+		page,
+		"the beauty blend is the soft-shadow fade, off on SwiftShader",
+	);
+	// 750 ms into the fade (step 8), then a full fade again
+	const {frames, finishedAt} = await fadeRun(page, 1500, 750);
+	expect(finishedAt).toHaveLength(1);
+	// the event comes 50 + 1500 ms after the second change (start is the second change)
+	expect(Math.abs(finishedAt[0] - (50 + 1500))).toBeLessThanOrEqual(32);
+	expect(frames).toBeLessThanOrEqual(17);
+	expect(frames).toBeGreaterThanOrEqual(15);
 });
 
 /**
@@ -283,9 +377,12 @@ test("SS-10392 soft shadows on: the fade still draws across the duration", async
 		node.updateVersion();
 		(window as any).__perf.viewport.update();
 	});
-	// every one of the 30 frames draws, the fade is not shortened
-	expect(hide.frames).toBe(30);
+	// SS-10687: the fade runs across the whole duration but is drawn in 16
+	// steps: the change frame plus the 5 steps of the first 480 ms
+	expect(hide.frames).toBeGreaterThanOrEqual(5);
+	expect(hide.frames).toBeLessThanOrEqual(8);
 	expect(hide.finished).toBe(0);
-	expect(hide.late.frames).toBeGreaterThan(90);
+	expect(hide.late.frames).toBeGreaterThanOrEqual(16);
+	expect(hide.late.frames).toBeLessThanOrEqual(19);
 	expect(hide.late.finished).toBe(1);
 });
