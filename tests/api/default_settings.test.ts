@@ -181,6 +181,8 @@ test.describe("Default settings", () => {
 			environmentMapSquaredRoughnessBend: true,
 			// rays leave the stones by Snell's law (SS-10704)
 			gemExitRefraction: "physical",
+			// the stones show the environment mirrored (SS-10718)
+			gemEnvironmentMapLookup: "mirrored",
 			// light inside gems is lost at every bounce (SS-10705)
 			gemInternalLight: "lossy",
 			hdr: true,
