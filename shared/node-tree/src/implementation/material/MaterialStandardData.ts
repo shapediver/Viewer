@@ -30,6 +30,7 @@ export class MaterialStandardData
 	private _metalness = 1.0;
 	private _metalnessMap?: IMapData;
 	private _metalnessRoughnessMap?: IMapData;
+	private _receiveScreenSpaceReflections?: boolean;
 	private _roughness = 1.0;
 	private _roughnessMap?: IMapData;
 	private _sheen = 0.0;
@@ -69,6 +70,9 @@ export class MaterialStandardData
 			this.metalnessMap = properties.metalnessMap;
 		if (properties.metalnessRoughnessMap !== undefined)
 			this.metalnessRoughnessMap = properties.metalnessRoughnessMap;
+		if (properties.receiveScreenSpaceReflections !== undefined)
+			this.receiveScreenSpaceReflections =
+				properties.receiveScreenSpaceReflections;
 		if (properties.roughness !== undefined)
 			this.roughness = properties.roughness;
 		if (properties.roughnessMap !== undefined)
@@ -246,6 +250,14 @@ export class MaterialStandardData
 		this._metalnessRoughnessMap = value;
 	}
 
+	public get receiveScreenSpaceReflections(): boolean | undefined {
+		return this._receiveScreenSpaceReflections;
+	}
+
+	public set receiveScreenSpaceReflections(value: boolean | undefined) {
+		this._receiveScreenSpaceReflections = value;
+	}
+
 	public get roughness(): number {
 		return this._roughness;
 	}
@@ -407,6 +419,7 @@ export class MaterialStandardData
 		this.metalness = 0;
 		this.metalnessMap = undefined;
 		this.metalnessRoughnessMap = undefined;
+		this.receiveScreenSpaceReflections = undefined;
 		this.roughness = 0.5;
 		this.roughnessMap = undefined;
 		this.sheen = 0;
@@ -444,6 +457,8 @@ export class MaterialStandardData
 				metalness: this.metalness,
 				metalnessMap: this.metalnessMap,
 				metalnessRoughnessMap: this.metalnessRoughnessMap,
+				receiveScreenSpaceReflections:
+					this.receiveScreenSpaceReflections,
 				name: this.name,
 				normalMap: this.normalMap,
 				normalScale: this.normalScale,
@@ -520,6 +535,8 @@ export class MaterialStandardData
 		this.metalness = source.metalness;
 		this.metalnessMap = source.metalnessMap;
 		this.metalnessRoughnessMap = source.metalnessRoughnessMap;
+		this.receiveScreenSpaceReflections =
+			source.receiveScreenSpaceReflections;
 		this.roughness = source.roughness;
 		this.roughnessMap = source.roughnessMap;
 		this.sheen = source.sheen;
