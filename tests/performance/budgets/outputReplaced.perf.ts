@@ -27,11 +27,11 @@ import {
  *
  * A computation replaces one output with new geometry of the same size. The
  * test does what the session engine does after a customization
- * (`CustomizationManager.customize`, `UtilsManager`): a new session node
- * holds the unchanged output nodes and the new one, the old session node
- * leaves the scene tree, the new one joins it and gets a new version, and
- * the viewport updates. The new output is built before the update, as the
- * glTF is parsed before it.
+ * (`CustomizationManager.customize`, `commitResult`, SS-10633): the session
+ * node stays in the scene tree, the new output replaces the old one in it,
+ * the session node and its ancestors get one new version, and the viewport
+ * updates. The new output is built before the update, as the glTF is parsed
+ * before it.
  *
  * Two sizes, one after the other on the same scene:
  * - `tenth`: a 2-floor output, a tenth of the scene.
