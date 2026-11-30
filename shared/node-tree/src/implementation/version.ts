@@ -12,14 +12,17 @@ interface ClockHolder {
 	n: number;
 	/** The value of the clock when the tree was last read (see markTreeRead). */
 	read: number;
+	/** Counts every edit of a node (see noteEdit). */
+	edits: number;
 }
 
 const clock: ClockHolder = (() => {
 	const key = Symbol.for("shapediver.viewer.treeVersion");
 	const holder = globalThis as unknown as Record<symbol, ClockHolder>;
-	const value = (holder[key] ??= {n: 0, read: 0});
+	const value = (holder[key] ??= {n: 0, read: 0, edits: 0});
 	// A holder of an older copy of this module has no read marker yet.
 	value.read ??= 0;
+	value.edits ??= 0;
 	return value;
 })();
 
@@ -40,6 +43,27 @@ export function nextSerial(): number {
  */
 export function currentSerial(): number {
 	return clock.n;
+}
+
+/**
+ * Counts an edit of a node: a new version, a structure change or a change
+ * kind it notes, whether it is recorded or not.
+ *
+ * @internal
+ */
+export function noteEdit(): void {
+	clock.edits++;
+}
+
+/**
+ * The number of edits so far. A reader that keeps it knows later that no
+ * node was edited since (SS-10649): unlike the clock, it does not move when
+ * a viewport records a change of its own.
+ *
+ * @internal
+ */
+export function currentEditCount(): number {
+	return clock.edits;
 }
 
 /**

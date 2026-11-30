@@ -55,6 +55,7 @@ import {
 	TreeNodeIndex,
 } from "./implementation/TreeNodeIndex";
 import {
+	currentEditCount,
 	currentSerial,
 	markTreeRead,
 	nextSerial,
@@ -99,6 +100,7 @@ export {
 	changedChildrenSince,
 	changedKindsSince,
 	changeKindsOfBits,
+	currentEditCount,
 	currentSerial,
 	dataChangeKind,
 	markTreeRead,
