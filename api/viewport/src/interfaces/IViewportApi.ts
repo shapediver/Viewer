@@ -881,8 +881,10 @@ export interface IViewportApi {
 	 * e.g. during hover interactions, to avoid the overhead of reconstructing Three.js objects.
 	 *
 	 * @param geometryData The geometry data whose material should be updated.
+	 * @param node The node whose occurrence of the geometry data changed. Without it, every occurrence
+	 * is updated, and only effect materials that apply to all occurrences are shown.
 	 */
-	updateGeometryData(geometryData: IGeometryData): void;
+	updateGeometryData(geometryData: IGeometryData, node?: ITreeNode): void;
 	/**
 	 * Update the viewport with the current changes of given scene tree node and its descendants.
 	 * This carries out preparations for rendering. Call it after doing direct changes to the scene tree.

@@ -309,7 +309,7 @@ export class MaterialBatchManager {
 
 	private signatureKey(entry: BatchEntry): string {
 		if (
-			entry.geometry.effectMaterials.length === 0 &&
+			!entry.geometry.effectMaterialFor(entry.node.id) &&
 			entry.geometry.effectPulses.length === 0
 		)
 			return entry.key;
@@ -485,7 +485,7 @@ export class MaterialBatchManager {
 			// batchable only while it wears one would leave its batch again
 			// when the effect ends.
 			if (
-				(data.effectMaterials.length > 0 ||
+				(data.effectMaterialFor(node.id) ||
 					data.effectPulses.length > 0) &&
 				!this._members.has(id)
 			)
@@ -1215,7 +1215,7 @@ export class MaterialBatchManager {
 		if (this._dragged.has(member.node.id)) return true;
 		if (this._held.has(member.node.id)) return true;
 		if (this._lightSources.has(member.node.id)) return true;
-		if (member.geometry.effectMaterials.length > 0) return true;
+		if (member.geometry.effectMaterialFor(member.node.id)) return true;
 		if (member.geometry.effectPulses.length > 0) return true;
 		if (member.geometry.morphWeights.length > 0) return true;
 		if (Object.keys(member.mesh.geometry.morphAttributes).length > 0)

@@ -355,10 +355,12 @@ export class SceneTreeManager implements IManager {
 								this._renderingEngine.geometryLoader.isMaterialReplaced(
 									geometryData,
 									existingGeometry,
+									treeNode.id,
 								)
 							) {
 								this._renderingEngine.geometryLoader.updateGeometryMaterial(
 									geometryData,
+									treeNode,
 								);
 								this._renderingEngine.renderingManager.requestCompile(
 									existingGeometry,
@@ -434,6 +436,16 @@ export class SceneTreeManager implements IManager {
 							dataChild.userData.SDid = treeNodeData.id;
 							dataChild.userData.SDversion = treeNodeData.version;
 							convertedObject.add(dataChild);
+							// A clone copied the material of another node's
+							// occurrence: show the one of this node.
+							if (
+								!shouldInstance &&
+								geometryData.effectMaterials.length > 0
+							)
+								this._renderingEngine.geometryLoader.updateGeometryMaterial(
+									geometryData,
+									treeNode,
+								);
 							this._renderingEngine.renderingManager.requestCompile(
 								dataChild,
 							);
