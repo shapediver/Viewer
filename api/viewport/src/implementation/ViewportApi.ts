@@ -1464,6 +1464,26 @@ export class ViewportApi implements IViewportApi {
 		this.#applyUpdate("showStatistics");
 	}
 
+	public get shadowFilter(): "smooth" | "hard" {
+		return this.#renderingEngine.shadowFilter;
+	}
+
+	public set shadowFilter(value: "smooth" | "hard") {
+		const scope = "shadowFilter";
+		this.#inputValidator.validateAndError(
+			`ViewportApi.${scope}`,
+			value,
+			"enum",
+			true,
+			["smooth", "hard"],
+		);
+		this.#renderingEngine.shadowFilter = value;
+		this.#logger.debug(
+			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
+		);
+		this.#applyUpdate("shadowFilter");
+	}
+
 	public get softShadows(): boolean {
 		return this.#renderingEngine.softShadows;
 	}

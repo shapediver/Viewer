@@ -43,6 +43,7 @@ const readOptions = () => {
 		accumulationMode: viewport.accumulationMode,
 		ambientOcclusionWhileMoving: viewport.ambientOcclusionWhileMoving,
 		softShadowsWhileMoving: viewport.softShadowsWhileMoving,
+		shadowFilter: viewport.shadowFilter,
 		aoExcludeGems: [...properties("ssao"), ...properties("hbao")].map(
 			(p) => p.excludeGems === true,
 		),
@@ -93,6 +94,7 @@ const OLD_LOOK = {
 	accumulationMode: "display",
 	ambientOcclusionWhileMoving: true,
 	softShadowsWhileMoving: true,
+	shadowFilter: "smooth",
 };
 
 const NEW_LOOK = {
@@ -101,6 +103,7 @@ const NEW_LOOK = {
 	// no preset leaves the effects out while the camera moves (SS-10553)
 	ambientOcclusionWhileMoving: true,
 	softShadowsWhileMoving: true,
+	shadowFilter: "smooth",
 	environmentMapPbrMode: "modern",
 	environmentMapOrientation: "threejs",
 	// only the jewelry preset uses the analytic DFG
@@ -266,7 +269,7 @@ test.describe("Default settings", () => {
 		});
 	});
 
-	test("ambientOcclusionWhileMoving and softShadowsWhileMoving survive saving and applying the settings", async ({
+	test("ambientOcclusionWhileMoving, softShadowsWhileMoving and shadowFilter survive saving and applying the settings", async ({
 		page,
 	}) => {
 		const result = await page.evaluate(async () => {
@@ -277,6 +280,7 @@ test.describe("Default settings", () => {
 			});
 			source.ambientOcclusionWhileMoving = false;
 			source.softShadowsWhileMoving = false;
+			source.shadowFilter = "hard";
 			source.postProcessing.antiAliasingOnAccumulation = false;
 			const settings: any = source.getViewportSettings();
 			const stored = {
@@ -284,6 +288,7 @@ test.describe("Default settings", () => {
 					settings.rendering.ambientOcclusionWhileMoving,
 				softShadowsWhileMoving:
 					settings.rendering.softShadowsWhileMoving,
+				shadowFilter: settings.rendering.shadowFilter,
 				antiAliasingOnAccumulation:
 					settings.postprocessing.antiAliasingOnAccumulation,
 			};
@@ -309,6 +314,7 @@ test.describe("Default settings", () => {
 					ambientOcclusionWhileMoving:
 						target.ambientOcclusionWhileMoving,
 					softShadowsWhileMoving: target.softShadowsWhileMoving,
+					shadowFilter: target.shadowFilter,
 					antiAliasingOnAccumulation:
 						target.postProcessing.antiAliasingOnAccumulation,
 				},
@@ -317,6 +323,7 @@ test.describe("Default settings", () => {
 		const off = {
 			ambientOcclusionWhileMoving: false,
 			softShadowsWhileMoving: false,
+			shadowFilter: "hard",
 			antiAliasingOnAccumulation: false,
 		};
 		expect(result).toEqual({stored: off, applied: off});

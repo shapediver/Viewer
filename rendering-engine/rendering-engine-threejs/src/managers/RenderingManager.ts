@@ -944,6 +944,20 @@ export class RenderingManager implements IManager {
 	}
 
 	/**
+	 * Remembers the drawables of an environment helper that was created
+	 * hidden. They are compiled without blocking when the helper is shown,
+	 * as for the helpers that {@link visibleCompileTargets} found hidden.
+	 */
+	public addHiddenEnvironment(root: THREE.Object3D): void {
+		root.traverse((object) => {
+			const candidate = object as THREE.Mesh &
+				Partial<{isLine: boolean; isPoints: boolean}>;
+			if (candidate.isMesh || candidate.isLine || candidate.isPoints)
+				this._hiddenEnvironmentNotCompiled.add(object);
+		});
+	}
+
+	/**
 	 * Compiles the objects that {@link visibleCompileTargets} left out once
 	 * they are shown: the grid and ground plane, whose setters only change
 	 * the visibility, and scene objects an animation shows. Neither goes
@@ -2124,7 +2138,7 @@ export class RenderingManager implements IManager {
 	 * softShadowsWhileMoving off (SS-10553), otherwise 0.1.
 	 */
 	private interactiveBlend(): number {
-		if (this._renderingEngine.softShadows === false) return 0;
+		if (!this._renderingEngine.pcssShadows) return 0;
 		return !this._renderingEngine.softShadowsWhileMoving &&
 			this.cameraMoving()
 			? 0
@@ -2293,7 +2307,7 @@ export class RenderingManager implements IManager {
 	}
 
 	private applyBeautyShadowState(): void {
-		if (this._renderingEngine.softShadows === false) {
+		if (!this._renderingEngine.pcssShadows) {
 			this.updateBeautySoftShadow(this._lightSizeUVStart, 0);
 			return;
 		}
@@ -2451,7 +2465,7 @@ export class RenderingManager implements IManager {
 	private stillFramesChange(): boolean {
 		return (
 			(this._renderingEngine.shadows &&
-				this._renderingEngine.softShadows &&
+				this._renderingEngine.pcssShadows &&
 				this._renderingEngine.usingSwiftShader === false &&
 				this._renderingEngine.type !== RENDERER_TYPE.ATTRIBUTES) ||
 			this.accumulationFrames() > 1 ||
