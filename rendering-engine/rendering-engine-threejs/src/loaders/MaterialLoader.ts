@@ -589,6 +589,26 @@ export class MaterialLoader implements ILoader {
 		return this._screenSSRUniforms;
 	}
 
+	/**
+	 * Records on the material whether its data excludes it from the screen
+	 * space reflections. Without material data the material follows the
+	 * viewport's default material.
+	 */
+	private markScreenSSRExclusion(
+		material: THREE.Material,
+		materialData: IMaterialAbstractData | null,
+	): void {
+		const data = materialData ?? this._defaultMaterialData;
+		if (
+			data instanceof MaterialStandardData &&
+			data.receiveScreenSpaceReflections === false
+		) {
+			material.userData.noScreenSSR = true;
+		} else {
+			delete material.userData.noScreenSSR;
+		}
+	}
+
 	private assignScreenSSRToMaterial(material: THREE.Material): void {
 		const eligible =
 			this._screenSSREnabled &&
@@ -923,6 +943,8 @@ uniform vec3 sdvScreenAOColor;
 					material,
 					this._environmentMapPbrMode,
 				);
+				// copy replaced userData, which held the exclusion flag
+				this.markScreenSSRExclusion(material, null);
 				this.assignScreenAOToMaterial(material);
 				material.needsUpdate = true;
 				material.userData.SDid = SDid;
@@ -1779,11 +1801,7 @@ uniform vec3 sdvScreenAOColor;
 		);
 		this.assignPhysicalGemDispersionToMaterial(material);
 		this.assignGemLightSettingsToMaterial(material);
-		if (
-			materialData instanceof MaterialStandardData &&
-			materialData.receiveScreenSpaceReflections === false
-		)
-			material.userData.noScreenSSR = true;
+		this.markScreenSSRExclusion(material, materialData);
 		this.assignScreenAOToMaterial(material);
 
 		if (
