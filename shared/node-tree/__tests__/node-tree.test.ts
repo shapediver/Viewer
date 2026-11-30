@@ -755,6 +755,43 @@ describe("log of changed children (SS-10564)", () => {
 		expect(changedChildrenSince(parent, before)).toEqual([]);
 	});
 
+	test("replaceChild puts the new child at the index of the old one in one structure change", async () => {
+		const {parent, children} = family(3);
+		const next = new TreeNode("next");
+		const before = currentSerial();
+		const version = parent.version;
+		const structure = parent.structureVersion;
+		expect(parent.replaceChild(children[1], next)).toBe(true);
+		expect(parent.children.map((c) => c.name)).toEqual([
+			"c0",
+			"next",
+			"c2",
+		]);
+		expect(next.parent).toBe(parent);
+		expect(children[1].parent).toBeUndefined();
+		// One structure change, no version.
+		expect(parent.version).toBe(version);
+		expect(parent.structureVersion).toBeGreaterThan(structure);
+		expect(currentSerial()).toBe(before + 1);
+		expect(parent.changeSerials.structure).toBe(before + 1);
+		expect(names(changedChildrenSince(parent, before))).toEqual([
+			"-c1",
+			"next",
+		]);
+	});
+
+	test("replaceChild takes the new child out of its former parent and returns false for no-ops", async () => {
+		const {parent, children} = family(2);
+		const other = new TreeNode("other");
+		const moved = new TreeNode("moved", other);
+		expect(parent.replaceChild(children[0], moved)).toBe(true);
+		expect(other.children).toEqual([]);
+		expect(parent.children.map((c) => c.name)).toEqual(["moved", "c1"]);
+		expect(parent.replaceChild(children[0], new TreeNode("x"))).toBe(false);
+		expect(parent.replaceChild(moved, children[1])).toBe(false);
+		expect(parent.replaceChild(moved, moved)).toBe(false);
+	});
+
 	test("a node of another implementation has no log", async () => {
 		const foreign = {children: []} as unknown as ITreeNode;
 		expect(changedChildrenSince(foreign, 0)).toBeUndefined();

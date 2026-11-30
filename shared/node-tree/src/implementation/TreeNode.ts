@@ -567,6 +567,37 @@ export class TreeNode implements ITreeNode {
 	}
 
 	/**
+	 * Puts `newChild` at the index of `oldChild`, in one step. It books the
+	 * same as a `removeChild` followed by an `addChild`, but with one
+	 * structure change: one structure stamp and version on this node, and
+	 * the entries `oldChild` (removed) and `newChild` in
+	 * {@link changedChildren}. No new version: the caller versions.
+	 *
+	 * @param oldChild the child to replace
+	 * @param newChild the node to put in its place
+	 * @returns `false` if `oldChild` is not a child or `newChild` already is
+	 * @internal
+	 */
+	public replaceChild(oldChild: ITreeNode, newChild: ITreeNode): boolean {
+		const index = this._children.indexOf(oldChild);
+		if (index === -1 || oldChild === newChild || this.hasChild(newChild))
+			return false;
+
+		// Leaves its previous parent as in addChild. That parent may be this
+		// node's own descendant or a node that is not part of this tree.
+		if (newChild.parent) newChild.parent.removeChild(newChild);
+		// Taking the new child out of a parent can shift the index.
+		this._children[this._children.indexOf(oldChild)] = newChild;
+		(<ITreeNode | undefined>oldChild.parent) = undefined;
+		(<ITreeNode>newChild.parent) = this;
+		const serial = this.structureChanged();
+		this.logChild(oldChild, serial, true);
+		this.logChild(newChild, serial, false);
+
+		return true;
+	}
+
+	/**
 	 * Give this node and its ancestors a new structure version (see
 	 * {@link structureVersion}).
 	 *

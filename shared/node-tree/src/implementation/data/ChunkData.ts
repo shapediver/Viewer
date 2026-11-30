@@ -10,6 +10,11 @@ export class ChunkData extends AbstractTreeNodeData implements IChunkData {
 		this._chunk = chunk;
 	}
 
+	/** @internal Chunk information is not drawn by WebGL: no change kind. */
+	public get changeKind(): undefined {
+		return undefined;
+	}
+
 	get id(): string {
 		return this._chunk.id;
 	}
