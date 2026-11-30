@@ -24,7 +24,7 @@ import {type ISessionTreeNode} from "../../interfaces/ISessionTreeNode";
 import {commitResult} from "../commitResult";
 import {Output} from "../dto/Output";
 import {OutputDelayException} from "../OutputDelayException";
-import {OutputLoader} from "../OutputLoader";
+import {type ILoadedResult, OutputLoader} from "../OutputLoader";
 import {SessionData} from "../SessionData";
 import {SessionEngineCore} from "../SessionEngineCore";
 import {SessionTreeNode} from "../SessionTreeNode";
@@ -226,6 +226,16 @@ export class OutputManager {
 		}
 	}
 
+	/** Material outputs and material database for a result, after the cancel check. */
+	private applyMaterials(result: ILoadedResult): Promise<void> {
+		return this._outputLoader.applyMaterials(
+			result.outputNodes,
+			result.newOutputIds,
+			result.materialOf,
+			result.materialDatabaseChanged,
+		);
+	}
+
 	/**
 	 * The detached node with the outputs and the session data that the last
 	 * `loadOutputs` replaced in the session node, once. `undefined` if
@@ -292,6 +302,8 @@ export class OutputManager {
 				// Cancelled: the live node is left as it is. The customization
 				// that replaced this one swaps again.
 				if (cancelRequest()) return new SessionTreeNode();
+				await this.applyMaterials(result);
+				if (cancelRequest()) return new SessionTreeNode();
 				this._detachedNode = commitResult(
 					kept,
 					result.outputNodes,
@@ -310,6 +322,7 @@ export class OutputManager {
 			);
 			node.data.push(sessionData);
 			if (cancelRequest()) return node;
+			await this.applyMaterials(result);
 			this._placedOutputNodes = {...result.outputNodes};
 			this.updateExcludeViewports(node);
 			return node;

@@ -95,7 +95,6 @@ export class OutputLoader {
 			outputsFreeze,
 			taskEventInfo,
 			throwDelay,
-			false,
 		);
 		const node = this.createNode(
 			nodeName,
@@ -107,18 +106,12 @@ export class OutputLoader {
 		// clones, and the nodes of the live session are not changed.
 		const nodes: {[key: string]: ITreeNode} = {};
 		for (const child of node.children) nodes[child.name] = child;
-		this.assignMaterials(
+		await this.applyMaterials(
 			nodes,
-			new Set(Object.keys(nodes)),
+			Object.keys(nodes),
 			result.materialOf,
+			result.materialDatabaseChanged,
 		);
-		if (this._globalAccessObjects.assignMaterialFromDatabase) {
-			if (result.materialDatabaseChanged)
-				await this._globalAccessObjects.assignMaterialFromDatabase(
-					Tree.instance.root,
-				);
-			await this._globalAccessObjects.assignMaterialFromDatabase(node);
-		}
 		return node;
 	}
 
@@ -160,7 +153,6 @@ export class OutputLoader {
 		outputsFreeze: {[key: string]: boolean},
 		taskEventInfo: ITaskEventDescription,
 		throwDelay = true,
-		assign = true,
 	): Promise<ILoadedResult> {
 		this._performanceEvaluator.startSection(
 			"outputLoading." +
@@ -403,30 +395,6 @@ export class OutputLoader {
 		const materialOf: {[key: string]: string | undefined} = {};
 		for (const outputID in outputNodes)
 			materialOf[outputID] = outputInfo[outputID].material;
-		if (assign)
-			this.assignMaterials(
-				outputNodes,
-				new Set(newOutputIds),
-				materialOf,
-			);
-
-		// apply the material database if available
-		if (assign && this._globalAccessObjects.assignMaterialFromDatabase) {
-			if (changeOfMaterialDatabase) {
-				// if the material database changed, we apply it to the scene
-				await this._globalAccessObjects.assignMaterialFromDatabase(
-					Tree.instance.root,
-				);
-			}
-
-			// the newly loaded output nodes are not part of the scene yet
-			for (const outputID of newOutputIds) {
-				await this._globalAccessObjects.assignMaterialFromDatabase(
-					outputNodes[outputID],
-				);
-			}
-		}
-
 		this._performanceEvaluator.endSection(
 			"outputLoading." +
 				JSON.stringify(
@@ -439,6 +407,39 @@ export class OutputLoader {
 			materialOf,
 			materialDatabaseChanged: changeOfMaterialDatabase,
 		};
+	}
+
+	/**
+	 * Applies the material outputs and the material database to the output
+	 * nodes of a result. Call it once the result is not cancelled: it changes
+	 * the nodes of unchanged outputs whose material output is new.
+	 *
+	 * @param outputNodes the output nodes by output id
+	 * @param newOutputIds the ids of the outputs that were loaded now
+	 * @param materialOf the id of the material output of each output
+	 * @param materialDatabaseChanged whether the material database was loaded now
+	 */
+	public async applyMaterials(
+		outputNodes: {[key: string]: ITreeNode},
+		newOutputIds: string[],
+		materialOf: {[key: string]: string | undefined},
+		materialDatabaseChanged: boolean,
+	): Promise<void> {
+		this.assignMaterials(outputNodes, new Set(newOutputIds), materialOf);
+
+		if (!this._globalAccessObjects.assignMaterialFromDatabase) return;
+		if (materialDatabaseChanged) {
+			// if the material database changed, we apply it to the scene
+			await this._globalAccessObjects.assignMaterialFromDatabase(
+				Tree.instance.root,
+			);
+		}
+
+		// the newly loaded output nodes are not part of the scene yet
+		for (const outputID of newOutputIds)
+			await this._globalAccessObjects.assignMaterialFromDatabase(
+				outputNodes[outputID],
+			);
 	}
 
 	/**
