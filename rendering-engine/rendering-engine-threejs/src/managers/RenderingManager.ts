@@ -82,6 +82,11 @@ export class RenderingManager implements IManager {
 	private _compilingPrograms: Set<IProgramStatus> | null = null;
 	/** The draw the whole scene was last compiled for. */
 	private _compiledFor: SceneDraw | null = null;
+	/** The depth materials of {@link compileShadowDepth}, one per side. */
+	private readonly _shadowDepthMaterials = new Map<
+		THREE.Side,
+		THREE.MeshDepthMaterial
+	>();
 	/** Bound while compiling for a draw into a render target. */
 	private readonly _compileRenderTarget = new THREE.WebGLRenderTarget(1, 1, {
 		depthBuffer: false,
@@ -529,6 +534,7 @@ export class RenderingManager implements IManager {
 		const draw = this.sceneDraw();
 		if (targets === null) {
 			this.compileForDraw(scene, camera, null, draw);
+			this.compileShadowDepth(scene, camera, scene);
 			this._compiledFor = draw;
 		} else if (targets.length > 0) {
 			// One call for all objects: every call collects the lights of
@@ -537,6 +543,7 @@ export class RenderingManager implements IManager {
 			const group = new THREE.Group();
 			group.children = targets;
 			this.compileForDraw(group, camera, scene, draw);
+			this.compileShadowDepth(group, camera, scene);
 		}
 		// The contact shadow draws its own passes in the same frame. Its
 		// depth programs vary only with what the scene programs vary with
@@ -553,6 +560,123 @@ export class RenderingManager implements IManager {
 		for (const program of this.livePrograms())
 			if (!before.has(program)) pending.add(program);
 		this._compilingPrograms = pending.size > 0 ? pending : null;
+	}
+
+	/**
+	 * Builds the shadow depth programs of the objects (SS-10683).
+	 * `renderer.compile` only builds the programs of the object materials;
+	 * three.js links the depth programs on the main thread in the first
+	 * shadow-map draw. Here every shadow-casting object is compiled with the
+	 * depth material the shadow map would pick, in the same state as the
+	 * shadow-map pass (a render target, no tone mapping), so the programs
+	 * join the parallel compile and have the same keys as the ones the first
+	 * frame asks for. Materials the shadow map gives their own depth material
+	 * (a map, an alpha map, displacement, clipping) are left to the first
+	 * frame, and so are point lights (distance material).
+	 */
+	private compileShadowDepth(
+		root: THREE.Object3D,
+		camera: THREE.Camera,
+		scene: THREE.Scene,
+	): void {
+		const renderer = this._renderingEngine.renderer;
+		if (!renderer.shadowMap.enabled) return;
+		let casting = false;
+		scene.traverseVisible((object) => {
+			const light = object as THREE.Light;
+			if (
+				light.isLight &&
+				light.castShadow &&
+				!(light as THREE.PointLight).isPointLight
+			)
+				casting = true;
+		});
+		if (!casting) return;
+
+		const swapped: [THREE.Mesh, THREE.Material | THREE.Material[]][] = [];
+		root.traverse((object) => {
+			const mesh = object as THREE.Mesh;
+			if (
+				!object.castShadow ||
+				!object.visible ||
+				!(
+					mesh.isMesh ||
+					(object as THREE.Line).isLine ||
+					(object as THREE.Points).isPoints
+				)
+			)
+				return;
+			const material = mesh.material;
+			const depth = Array.isArray(material)
+				? material
+						.map((item) => this.shadowDepthMaterial(item))
+						.filter(
+							(item): item is THREE.MeshDepthMaterial => !!item,
+						)
+				: this.shadowDepthMaterial(material);
+			if (!depth || (Array.isArray(depth) && depth.length === 0)) return;
+			swapped.push([mesh, material]);
+			mesh.material = depth;
+		});
+		if (swapped.length === 0) return;
+
+		const toneMapping = renderer.toneMapping;
+		const previous = renderer.getRenderTarget();
+		const face = renderer.getActiveCubeFace();
+		const level = renderer.getActiveMipmapLevel();
+		renderer.toneMapping = THREE.NoToneMapping;
+		renderer.setRenderTarget(this._compileRenderTarget);
+		try {
+			renderer.compile(root, camera, scene);
+		} finally {
+			renderer.toneMapping = toneMapping;
+			renderer.setRenderTarget(previous, face, level);
+			this._compileRenderTarget.dispose();
+			for (const [mesh, material] of swapped) mesh.material = material;
+		}
+	}
+
+	/**
+	 * The depth material the shadow map draws the material with, when that
+	 * is the plain one (null: the first frame builds the program, or the
+	 * material does not draw into the shadow map). Kept for the life of the
+	 * manager: disposing it would release the programs it holds.
+	 */
+	private shadowDepthMaterial(
+		material: THREE.Material,
+	): THREE.MeshDepthMaterial | null {
+		const candidate = material as THREE.Material &
+			Partial<{
+				map: THREE.Texture | null;
+				alphaMap: THREE.Texture | null;
+				displacementMap: THREE.Texture | null;
+			}>;
+		if (
+			!material.visible ||
+			candidate.map ||
+			candidate.alphaMap ||
+			candidate.displacementMap ||
+			material.alphaTest > 0 ||
+			material.alphaToCoverage ||
+			material.clipShadows ||
+			(material.clippingPlanes?.length ?? 0) > 0
+		)
+			return null;
+		// the side the shadow map picks (WebGLShadowMap)
+		const side =
+			material.shadowSide ??
+			(material.side === THREE.FrontSide
+				? THREE.BackSide
+				: material.side === THREE.BackSide
+					? THREE.FrontSide
+					: THREE.DoubleSide);
+		let depth = this._shadowDepthMaterials.get(side);
+		if (!depth) {
+			depth = new THREE.MeshDepthMaterial();
+			depth.side = side;
+			this._shadowDepthMaterials.set(side, depth);
+		}
+		return depth;
 	}
 
 	/**
@@ -866,6 +990,9 @@ export class RenderingManager implements IManager {
 
 	/** Releases the GPU resources of the frame accumulation. */
 	public dispose(): void {
+		for (const depth of this._shadowDepthMaterials.values())
+			depth.dispose();
+		this._shadowDepthMaterials.clear();
 		this._accumulator?.dispose();
 		this._accumulator = undefined;
 		this._stats?.stats.forEach((stats) => stats.dom.remove());
@@ -996,6 +1123,10 @@ export class RenderingManager implements IManager {
 			// Every program depends on it.
 			this.requestFullCompile();
 		}
+		// SS-10683: the PCSS kernel is in the programs only while softShadows
+		// is on. Only the switch rebuilds them.
+		if (this._renderingEngine.materialLoader.applySoftShadows())
+			this.requestFullCompile();
 	}
 
 	// #endregion Public Methods (10)
@@ -1813,11 +1944,12 @@ export class RenderingManager implements IManager {
 	}
 
 	/**
-	 * The soft-shadow blend of interactive frames: hard shadows (0, no PCSS
-	 * kernel) while the camera moves and softShadowsWhileMoving is off
-	 * (SS-10553), otherwise 0.1.
+	 * The soft-shadow blend of interactive frames: 0 (no PCSS kernel) while
+	 * softShadows is off (SS-10683) and while the camera moves with
+	 * softShadowsWhileMoving off (SS-10553), otherwise 0.1.
 	 */
 	private interactiveBlend(): number {
+		if (this._renderingEngine.softShadows === false) return 0;
 		return !this._renderingEngine.softShadowsWhileMoving &&
 			this.cameraMoving()
 			? 0

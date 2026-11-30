@@ -247,6 +247,9 @@ export class MaterialLoader implements ILoader {
 
 	// #endregion Properties (16)
 
+	/** The softShadows value the cached materials were set up for. */
+	private _softShadowsApplied = true;
+
 	// #region Constructors (1)
 
 	constructor(private readonly _renderingEngine: RenderingEngine) {}
@@ -761,6 +764,42 @@ reflectedLight.indirectSpecular = mix( reflectedLight.indirectSpecular, saturate
 			);
 	}
 
+	/**
+	 * Puts the PCSS kernel into the program of the material (SDV_SOFT_SHADOWS)
+	 * only while softShadows is on (SS-10683). The define is part of the
+	 * program key, so both states have their own programs.
+	 */
+	private assignSoftShadowsToMaterial(material: THREE.Material): void {
+		const materialWithDefines = material as THREE.Material & {
+			defines?: {[key: string]: string};
+		};
+		const enabled = this._renderingEngine.softShadows;
+		const present =
+			materialWithDefines.defines !== undefined &&
+			"SDV_SOFT_SHADOWS" in materialWithDefines.defines;
+		if (enabled === present) return;
+		materialWithDefines.defines ??= {};
+		if (enabled) materialWithDefines.defines["SDV_SOFT_SHADOWS"] = "";
+		else delete materialWithDefines.defines["SDV_SOFT_SHADOWS"];
+		material.needsUpdate = true;
+	}
+
+	/**
+	 * Applies the softShadows setting to every cached material.
+	 *
+	 * @returns whether a program has to be rebuilt
+	 */
+	public applySoftShadows(): boolean {
+		if (this._softShadowsApplied === this._renderingEngine.softShadows)
+			return false;
+		this._softShadowsApplied = this._renderingEngine.softShadows;
+		for (const cacheKey in this._materialCache)
+			this.assignSoftShadowsToMaterial(
+				this._materialCache[cacheKey].material,
+			);
+		return true;
+	}
+
 	private assignScreenAOToMaterial(material: THREE.Material): void {
 		this.assignScreenSSRToMaterial(material);
 		const eligible =
@@ -922,6 +961,7 @@ uniform vec3 sdvScreenAOColor;
 					this._environmentMapPbrMode,
 				);
 				this.assignScreenAOToMaterial(material);
+				this.assignSoftShadowsToMaterial(material);
 				material.needsUpdate = true;
 				material.userData.SDid = SDid;
 				material.userData.SDversion = SDversion;
@@ -1778,6 +1818,7 @@ uniform vec3 sdvScreenAOColor;
 		this.assignPhysicalGemDispersionToMaterial(material);
 		this.assignGemLightSettingsToMaterial(material);
 		this.assignScreenAOToMaterial(material);
+		this.assignSoftShadowsToMaterial(material);
 
 		if (
 			materialData instanceof MaterialStandardData ||
@@ -3095,6 +3136,7 @@ uniform vec3 sdvScreenAOColor;
 			material.needsUpdate = true;
 		}
 		this.assignScreenAOToMaterial(material);
+		this.assignSoftShadowsToMaterial(material);
 		if (
 			(material instanceof THREE.MeshPhysicalMaterial ||
 				material instanceof THREE.MeshStandardMaterial) &&
