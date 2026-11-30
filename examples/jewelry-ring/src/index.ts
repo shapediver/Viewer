@@ -37,6 +37,9 @@ const PRESET = SDV.defaultSettings.jewelry() as unknown as {
 		physicalGemDispersion: boolean;
 		physicalGemFresnel: boolean;
 		gemExitRefraction: "legacy" | "physical";
+		gemEnvironmentMapLookup: "metal" | "mirrored";
+		gemExitPointSearch: "legacy" | "reference" | "exact";
+		gemDispersionMode: "path" | "exit";
 		gemInternalLight: "legacy" | "lossy";
 		gemLighting: "all" | "firstSurface" | "environment";
 		gemEnvironmentMapIntensity: number;
@@ -88,6 +91,27 @@ const GEM_EXIT_REFRACTION =
 		PRESET.material.gemExitRefraction) === "physical"
 		? "physical"
 		: "legacy";
+// `?gemEnvironmentMapLookup=metal|mirrored`: how a stone looks up the environment
+const GEM_ENVIRONMENT_MAP_LOOKUP =
+	(urlParameters.get("gemEnvironmentMapLookup") ??
+		PRESET.material.gemEnvironmentMapLookup) === "mirrored"
+		? "mirrored"
+		: "metal";
+// `?gemExitPointSearch=legacy|reference|exact`: how a stone finds the point where a ray leaves it
+const GEM_EXIT_POINT_SEARCH_PARAMETER =
+	urlParameters.get("gemExitPointSearch") ??
+	PRESET.material.gemExitPointSearch;
+const GEM_EXIT_POINT_SEARCH =
+	GEM_EXIT_POINT_SEARCH_PARAMETER === "reference" ||
+	GEM_EXIT_POINT_SEARCH_PARAMETER === "exact"
+		? GEM_EXIT_POINT_SEARCH_PARAMETER
+		: "legacy";
+// `?gemDispersionMode=path|exit`: whether the colours split along the whole path or only at the exit
+const GEM_DISPERSION_MODE =
+	(urlParameters.get("gemDispersionMode") ??
+		PRESET.material.gemDispersionMode) === "exit"
+		? "exit"
+		: "path";
 // `?gemInternalLight=legacy|lossy`: how light is weighted inside a stone
 const GEM_INTERNAL_LIGHT =
 	(urlParameters.get("gemInternalLight") ??
@@ -208,6 +232,9 @@ const createGemMaterial = () =>
 	viewport.physicalGemDispersion = PHYSICAL_DISPERSION;
 	viewport.physicalGemFresnel = PHYSICAL_FRESNEL;
 	viewport.gemExitRefraction = GEM_EXIT_REFRACTION;
+	viewport.gemEnvironmentMapLookup = GEM_ENVIRONMENT_MAP_LOOKUP;
+	viewport.gemExitPointSearch = GEM_EXIT_POINT_SEARCH;
+	viewport.gemDispersionMode = GEM_DISPERSION_MODE;
 	viewport.gemInternalLight = GEM_INTERNAL_LIGHT;
 	viewport.gemEnvironmentMapIntensity = GEM_INTENSITY;
 	viewport.gemLighting = GEM_LIGHTING;

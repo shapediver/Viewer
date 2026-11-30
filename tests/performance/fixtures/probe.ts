@@ -671,7 +671,109 @@ export function installProbe() {
 		};
 	}
 
+	/** The SSAO effect of the viewport, or null. */
+	function ssaoEffect() {
+		const probe = (window as any).__probe;
+		const postProcessing = probe.viewport.postProcessing;
+		const tokens = postProcessing.getEffectTokens();
+		const token = Object.keys(tokens).find(
+			(key) => tokens[key] === SDV.POST_PROCESSING_EFFECT_TYPE.SSAO,
+		);
+		return token === undefined ? null : postProcessing.getEffect(token);
+	}
+
+	let normalTraverseVisits = 0;
+	let normalRenders = 0;
+	let traverseTracked = false;
+	let normalInside = false;
+	const trackedNormalPasses = new WeakSet<object>();
+
+	/**
+	 * Counts the `Object3D.traverse` family calls (one per object visited)
+	 * while `normalPass.render` runs, and the renders (SS-10620). Call it
+	 * again after a change that may have replaced the effect.
+	 */
+	function trackNormalPass() {
+		const probe = (window as any).__probe;
+		const effect = ssaoEffect();
+		if (!effect?.normalPass) return;
+		if (!traverseTracked) {
+			const proto = Object.getPrototypeOf(
+				Object.getPrototypeOf(probe.scene),
+			);
+			for (const name of [
+				"traverse",
+				"traverseVisible",
+				"traverseAncestors",
+			]) {
+				const original = proto[name];
+				proto[name] = function (...args: any[]) {
+					if (normalInside) normalTraverseVisits++;
+					return original.apply(this, args);
+				};
+			}
+			traverseTracked = true;
+		}
+		const pass = effect.normalPass;
+		if (trackedNormalPasses.has(pass)) return;
+		trackedNormalPasses.add(pass);
+		const render = pass.render;
+		pass.render = function (...args: any[]) {
+			normalInside = true;
+			normalRenders++;
+			try {
+				return render.apply(this, args);
+			} finally {
+				normalInside = false;
+			}
+		};
+	}
+
+	/** The counters of the ambient occlusion normal pass, or null (SS-10620). */
+	function normalPassCounters() {
+		const effect = ssaoEffect();
+		const renderPass = effect?.normalPass?.renderPass;
+		if (!renderPass) return null;
+		return {
+			traverseVisits: normalTraverseVisits,
+			renders: normalRenders,
+			walkVisits: renderPass.walkVisits as number,
+			listBuilds: renderPass.listBuilds as number,
+			staleDetected: renderPass.staleDetected as number,
+			listLength: renderPass.listLength as number,
+		};
+	}
+
+	/**
+	 * A hash of the normal target's pixels (FNV-1a over the bytes), read
+	 * back after the last draw (SS-10620).
+	 */
+	function normalTargetHash() {
+		const probe = (window as any).__probe;
+		const effect = ssaoEffect();
+		const target = effect.normalPass.renderTarget;
+		const bytes = new Uint8Array(target.width * target.height * 4);
+		probe.renderer.readRenderTargetPixels(
+			target,
+			0,
+			0,
+			target.width,
+			target.height,
+			bytes,
+		);
+		let hash = 2166136261;
+		for (let i = 0; i < bytes.length; i++) {
+			hash ^= bytes[i];
+			hash = Math.imul(hash, 16777619) >>> 0;
+		}
+		return hash;
+	}
+
 	(window as any).__probe = {
+		ssaoEffect,
+		trackNormalPass,
+		normalPassCounters,
+		normalTargetHash,
 		create,
 		createViewport,
 		build,

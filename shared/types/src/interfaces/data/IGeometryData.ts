@@ -89,6 +89,12 @@ export interface IGeometryData extends ITreeNodeData {
 
 	attributeMaterial: IMaterialAbstractData | null;
 	boundingBox: IBox;
+	/**
+	 * Whether the geometry draws into the shadow map.
+	 * (default: true for triangle primitives, false for lines and points)
+	 *
+	 * Set it to true to let a line or point geometry cast a shadow, then call `updateVersion()`.
+	 */
 	castShadow: boolean;
 	instantiable: boolean;
 	instanceHash?: string;

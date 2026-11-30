@@ -147,6 +147,29 @@ export interface ISettings extends IGlobalSettings {
 		 */
 		gemExitRefraction: "legacy" | "physical";
 		/**
+		 * How a gem looks up the environment map: "metal" like the metal next to it,
+		 * "mirrored" with the outer reflection looked up at the opposite direction and the vertical component of light leaving the gem negated.
+		 * Settings converted from before 7.2 use "metal".
+		 */
+		gemEnvironmentMapLookup: "metal" | "mirrored";
+		/**
+		 * How a gem finds the point and facet where a ray leaves the stone.
+		 * "legacy": two plane steps, normal of the last plane kept (the legacy look).
+		 * "reference": two plane steps, then the facet normal is read again at the hit point, as other gem renderers do; more facets get dark.
+		 * "exact": eight plane steps, closer to the exact exit point, more texture reads per bounce.
+		 * Only has an effect with plane tracing (gemTracing "facets" with half-float normal maps).
+		 * Settings converted from before 7.2 use "legacy".
+		 */
+		gemExitPointSearch: "legacy" | "reference" | "exact";
+		/**
+		 * How a gem splits white light into colours.
+		 * "path": each colour channel traces its own path with its own refraction index (the legacy look).
+		 * "exit": one path for all colours; the colours split only where the light leaves the stone, by a fraction of the material's dispersion. Traces one path instead of three.
+		 * Only has an effect for gems with a dispersion other than 0.
+		 * Settings converted from before 7.2 use "path".
+		 */
+		gemDispersionMode: "path" | "exit";
+		/**
 		 * How light is weighted inside gems: "legacy" with Schlick Fresnel weights, the rest of the light continuing after the last bounce;
 		 * "lossy" with Fresnel weights from an approximation of the environment BRDF, light lost at every bounce and only totally reflected light continuing after the last bounce.
 		 * Settings converted from before 7.2 use "legacy".

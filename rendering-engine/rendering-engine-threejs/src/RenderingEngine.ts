@@ -221,6 +221,9 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	private _physicalGemDispersion: boolean = false;
 	private _physicalGemFresnel: boolean = false;
 	private _gemExitRefraction: "legacy" | "physical" = "legacy";
+	private _gemEnvironmentMapLookup: "metal" | "mirrored" = "metal";
+	private _gemExitPointSearch: "legacy" | "reference" | "exact" = "legacy";
+	private _gemDispersionMode: "path" | "exit" = "path";
 	private _gemInternalLight: "legacy" | "lossy" = "legacy";
 	private _gemLighting: "all" | "firstSurface" | "environment" = "all";
 	private _gemEnvironmentMapIntensity: number = 1;
@@ -1198,6 +1201,40 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 		this._materialLoader.assignGemExitRefraction(value);
 	}
 
+	public get gemEnvironmentMapLookup(): "metal" | "mirrored" {
+		return this._gemEnvironmentMapLookup;
+	}
+
+	public set gemEnvironmentMapLookup(value: "metal" | "mirrored") {
+		this.noteSetting(
+			"materialSettings",
+			this.gemEnvironmentMapLookup,
+			value,
+		);
+		this._gemEnvironmentMapLookup = value;
+		this._materialLoader.assignGemEnvironmentMapLookup(value);
+	}
+
+	public get gemDispersionMode(): "path" | "exit" {
+		return this._gemDispersionMode;
+	}
+
+	public set gemDispersionMode(value: "path" | "exit") {
+		this.noteSetting("materialSettings", this.gemDispersionMode, value);
+		this._gemDispersionMode = value;
+		this._materialLoader.assignGemDispersionMode(value);
+	}
+
+	public get gemExitPointSearch(): "legacy" | "reference" | "exact" {
+		return this._gemExitPointSearch;
+	}
+
+	public set gemExitPointSearch(value: "legacy" | "reference" | "exact") {
+		this.noteSetting("materialSettings", this.gemExitPointSearch, value);
+		this._gemExitPointSearch = value;
+		this._materialLoader.assignGemExitPointSearch(value);
+	}
+
 	public get gemInternalLight(): "legacy" | "lossy" {
 		return this._gemInternalLight;
 	}
@@ -1353,6 +1390,10 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	public set softShadows(value: boolean) {
 		this.noteSetting("shadows", this.softShadows, value);
 		this._softShadows = value;
+		// SS-10683: the PCSS kernel is part of the programs; the materials
+		// follow the setting now, not at the next frame
+		if (this._materialLoader?.applySoftShadows())
+			this._renderingManager?.requestFullCompile();
 	}
 
 	/**

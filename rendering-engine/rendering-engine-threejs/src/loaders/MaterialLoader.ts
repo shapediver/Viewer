@@ -31,6 +31,9 @@ import * as THREE from "three";
 import {type ILoader} from "../interfaces/ILoader";
 import {type IScreenSSRUniforms} from "../managers/postprocessing/ssr/SSREffect";
 import {
+	type GemDispersionMode,
+	type GemEnvironmentMapLookup,
+	type GemExitPointSearch,
 	type GemExitRefraction,
 	type GemInternalLight,
 	type GemLighting,
@@ -175,6 +178,9 @@ export class MaterialLoader implements ILoader {
 	private _physicalGemDispersion: boolean = false;
 	private _physicalGemFresnel: boolean = false;
 	private _gemExitRefraction: GemExitRefraction = "legacy";
+	private _gemEnvironmentMapLookup: GemEnvironmentMapLookup = "metal";
+	private _gemExitPointSearch: GemExitPointSearch = "legacy";
+	private _gemDispersionMode: GemDispersionMode = "path";
 	private _gemInternalLight: GemInternalLight = "legacy";
 	private _gemLighting: GemLighting = "all";
 	private _gemEnvironmentMapIntensity: number = 1;
@@ -232,6 +238,8 @@ export class MaterialLoader implements ILoader {
 	private _screenSSREnabled = false;
 	// SSR compositing "specular" (see setScreenSpaceReflections)
 	private _screenSSRSpecular = false;
+	// SSR property refineHits false (see setScreenSpaceReflections)
+	private _screenSSRNoRefine = false;
 	private _shaderProgramCache: Map<string, ThreeJsMaterialTypes> = new Map();
 	private _compiledShaderSignatures: Set<string> = new Set();
 	private _maxMapCount: number = 0;
@@ -246,6 +254,9 @@ export class MaterialLoader implements ILoader {
 	private _dirtyTextureKeys = new Set<string>();
 
 	// #endregion Properties (16)
+
+	/** The softShadows value the cached materials were set up for. */
+	private _softShadowsApplied = true;
 
 	// #region Constructors (1)
 
@@ -460,6 +471,9 @@ export class MaterialLoader implements ILoader {
 		if (material instanceof GemMaterial) {
 			material.physicalFresnel = this._physicalGemFresnel;
 			material.exitRefraction = this._gemExitRefraction;
+			material.environmentMapLookup = this._gemEnvironmentMapLookup;
+			material.exitPointSearch = this._gemExitPointSearch;
+			material.dispersionMode = this._gemDispersionMode;
 			material.internalLight = this._gemInternalLight;
 			material.lighting = this._gemLighting;
 			material.gemEnvMapIntensity = this._gemEnvironmentMapIntensity;
@@ -567,16 +581,27 @@ export class MaterialLoader implements ILoader {
 	 * reference renderer (no reflections on surfaces that face the camera,
 	 * a fade towards the screen edges). Otherwise ("radiance") it replaces
 	 * the environment radiance before the BRDF.
+	 * @param refineHits true: a hit is refined to where the reflected ray
+	 * meets the surface. false: the color is taken at the first ray march
+	 * step behind the surface, which in narrow gaps lies less often on the
+	 * nearby walls (SS-10692).
 	 */
-	public setScreenSpaceReflections(enabled: boolean, specular = false) {
+	public setScreenSpaceReflections(
+		enabled: boolean,
+		specular = false,
+		refineHits = true,
+	) {
 		const useSpecular = enabled && specular;
+		const noRefine = enabled && !refineHits;
 		if (
 			enabled === this._screenSSREnabled &&
-			useSpecular === this._screenSSRSpecular
+			useSpecular === this._screenSSRSpecular &&
+			noRefine === this._screenSSRNoRefine
 		)
 			return;
 		this._screenSSREnabled = enabled;
 		this._screenSSRSpecular = useSpecular;
+		this._screenSSRNoRefine = noRefine;
 		if (!enabled) this._screenSSRUniforms.sdvSSRValid.value = 0;
 		for (const cacheKey in this._materialCache) {
 			this.assignScreenSSRToMaterial(
@@ -627,7 +652,16 @@ export class MaterialLoader implements ILoader {
 		const specularPresent =
 			materialWithDefines.defines !== undefined &&
 			"SDV_SCREEN_SSR_SPECULAR" in materialWithDefines.defines;
-		if (eligible === present && specular === specularPresent) return;
+		const noRefine = eligible && this._screenSSRNoRefine;
+		const noRefinePresent =
+			materialWithDefines.defines !== undefined &&
+			"SDV_SCREEN_SSR_NO_REFINE" in materialWithDefines.defines;
+		if (
+			eligible === present &&
+			specular === specularPresent &&
+			noRefine === noRefinePresent
+		)
+			return;
 		materialWithDefines.defines ??= {};
 		if (eligible) {
 			materialWithDefines.defines["SDV_SCREEN_SSR"] = "";
@@ -638,6 +672,11 @@ export class MaterialLoader implements ILoader {
 			materialWithDefines.defines["SDV_SCREEN_SSR_SPECULAR"] = "";
 		} else {
 			delete materialWithDefines.defines["SDV_SCREEN_SSR_SPECULAR"];
+		}
+		if (noRefine) {
+			materialWithDefines.defines["SDV_SCREEN_SSR_NO_REFINE"] = "";
+		} else {
+			delete materialWithDefines.defines["SDV_SCREEN_SSR_NO_REFINE"];
 		}
 		material.needsUpdate = true;
 	}
@@ -703,9 +742,10 @@ vec4 sdvSSRTrace( const in vec3 origin, const in vec3 direction ) {
 		vec3 probe = sdvSSRProbe( origin + direction * t );
 		if ( probe.z < -1e9 ) break;
 		if ( probe.z > 0.0 && probe.z < thickness ) {
+			float b = t;
+#ifndef SDV_SCREEN_SSR_NO_REFINE
 			// refine between the last step in front and this step
 			float a = previousT;
-			float b = t;
 			for ( int j = 0; j < 5; j ++ ) {
 				float m = 0.5 * ( a + b );
 				vec3 mid = sdvSSRProbe( origin + direction * m );
@@ -716,6 +756,9 @@ vec4 sdvSSRTrace( const in vec3 origin, const in vec3 direction ) {
 					a = m;
 				}
 			}
+#endif
+			// SDV_SCREEN_SSR_NO_REFINE (SSR property refineHits false): the
+			// color at this step, a little behind the surface (SS-10692)
 			vec2 uv = probe.xy;
 			vec2 edge = smoothstep( vec2( 0.0 ), vec2( 0.05 ), uv ) * smoothstep( vec2( 0.0 ), vec2( 0.05 ), 1.0 - uv );
 			float weight = edge.x * edge.y * ( 1.0 - smoothstep( 0.75, 1.0, b / sdvSSRParams.z ) );
@@ -781,6 +824,47 @@ if ( sdvSSRValid > 0.5 && metalnessFactor > 0.5 && material.roughness < sdvSSRPa
 reflectedLight.indirectSpecular = mix( reflectedLight.indirectSpecular, saturate( sdvSSRSpecularBRDF * sdvSSRSpecularColor ), sdvSSRSpecularWeight );
 #endif`,
 			);
+	}
+
+	/**
+	 * Puts the PCSS kernel into the program of the material (SDV_SOFT_SHADOWS)
+	 * only while softShadows is on (SS-10683). The define is part of the
+	 * program key, so both states have their own programs.
+	 */
+	private assignSoftShadowsToMaterial(
+		material: THREE.Material,
+		bump = false,
+	): void {
+		const materialWithDefines = material as THREE.Material & {
+			defines?: {[key: string]: string};
+		};
+		const enabled = this._renderingEngine.softShadows;
+		const present =
+			materialWithDefines.defines !== undefined &&
+			"SDV_SOFT_SHADOWS" in materialWithDefines.defines;
+		if (enabled === present) return;
+		materialWithDefines.defines ??= {};
+		if (enabled) materialWithDefines.defines["SDV_SOFT_SHADOWS"] = "";
+		else delete materialWithDefines.defines["SDV_SOFT_SHADOWS"];
+		// a material that was not compiled yet needs no new version
+		if (bump) material.needsUpdate = true;
+	}
+
+	/**
+	 * Applies the softShadows setting to every cached material.
+	 *
+	 * @returns whether a program has to be rebuilt
+	 */
+	public applySoftShadows(): boolean {
+		if (this._softShadowsApplied === this._renderingEngine.softShadows)
+			return false;
+		this._softShadowsApplied = this._renderingEngine.softShadows;
+		for (const cacheKey in this._materialCache)
+			this.assignSoftShadowsToMaterial(
+				this._materialCache[cacheKey].material,
+				true,
+			);
+		return true;
 	}
 
 	private assignScreenAOToMaterial(material: THREE.Material): void {
@@ -946,6 +1030,7 @@ uniform vec3 sdvScreenAOColor;
 				// copy replaced userData, which held the exclusion flag
 				this.markScreenSSRExclusion(material, null);
 				this.assignScreenAOToMaterial(material);
+				this.assignSoftShadowsToMaterial(material);
 				material.needsUpdate = true;
 				material.userData.SDid = SDid;
 				material.userData.SDversion = SDversion;
@@ -1250,6 +1335,33 @@ uniform vec3 sdvScreenAOColor;
 
 	public assignGemExitRefraction(value: GemExitRefraction) {
 		this._gemExitRefraction = value;
+		for (const cacheKey in this._materialCache) {
+			this.assignGemLightSettingsToMaterial(
+				this._materialCache[cacheKey].material,
+			);
+		}
+	}
+
+	public assignGemEnvironmentMapLookup(value: GemEnvironmentMapLookup) {
+		this._gemEnvironmentMapLookup = value;
+		for (const cacheKey in this._materialCache) {
+			this.assignGemLightSettingsToMaterial(
+				this._materialCache[cacheKey].material,
+			);
+		}
+	}
+
+	public assignGemDispersionMode(value: GemDispersionMode) {
+		this._gemDispersionMode = value;
+		for (const cacheKey in this._materialCache) {
+			this.assignGemLightSettingsToMaterial(
+				this._materialCache[cacheKey].material,
+			);
+		}
+	}
+
+	public assignGemExitPointSearch(value: GemExitPointSearch) {
+		this._gemExitPointSearch = value;
 		for (const cacheKey in this._materialCache) {
 			this.assignGemLightSettingsToMaterial(
 				this._materialCache[cacheKey].material,
@@ -1803,6 +1915,7 @@ uniform vec3 sdvScreenAOColor;
 		this.assignGemLightSettingsToMaterial(material);
 		this.markScreenSSRExclusion(material, materialData);
 		this.assignScreenAOToMaterial(material);
+		this.assignSoftShadowsToMaterial(material);
 
 		if (
 			materialData instanceof MaterialStandardData ||
@@ -3120,6 +3233,7 @@ uniform vec3 sdvScreenAOColor;
 			material.needsUpdate = true;
 		}
 		this.assignScreenAOToMaterial(material);
+		this.assignSoftShadowsToMaterial(material);
 		if (
 			(material instanceof THREE.MeshPhysicalMaterial ||
 				material instanceof THREE.MeshStandardMaterial) &&
