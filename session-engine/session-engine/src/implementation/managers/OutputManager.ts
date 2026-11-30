@@ -234,9 +234,10 @@ export class OutputManager {
 	 * @param newNode the node `loadOutputs` returned
 	 */
 	public takeDetachedNode(newNode: ITreeNode): ITreeNode | undefined {
+		if (newNode !== this._sessionEngineCore.node) return undefined;
 		const detached = this._detachedNode;
 		this._detachedNode = undefined;
-		return newNode === this._sessionEngineCore.node ? detached : undefined;
+		return detached;
 	}
 
 	/**
@@ -290,7 +291,7 @@ export class OutputManager {
 			) {
 				// Cancelled: the live node is left as it is. The customization
 				// that replaced this one swaps again.
-				if (cancelRequest()) return kept;
+				if (cancelRequest()) return new SessionTreeNode();
 				this._detachedNode = commitResult(
 					kept,
 					result.outputNodes,

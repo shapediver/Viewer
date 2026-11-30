@@ -29,6 +29,10 @@ import {SessionTreeNode} from "./SessionTreeNode";
 export interface ILoadedResult {
 	/** The ids of the outputs that were loaded now, not taken from the last result. */
 	newOutputIds: string[];
+	/** The id of the material output of each output. */
+	materialOf: {[outputId: string]: string | undefined};
+	/** The material database output was loaded now. */
+	materialDatabaseChanged: boolean;
 	/** The output nodes by output id: the node of the last result for an unchanged output. */
 	outputNodes: {[outputId: string]: ISessionTreeNode};
 }
@@ -91,8 +95,31 @@ export class OutputLoader {
 			outputsFreeze,
 			taskEventInfo,
 			throwDelay,
+			false,
 		);
-		return this.createNode(nodeName, result.outputNodes, cloneNodes, true);
+		const node = this.createNode(
+			nodeName,
+			result.outputNodes,
+			cloneNodes,
+			true,
+		);
+		// The materials go to the nodes of the new session node: they may be
+		// clones, and the nodes of the live session are not changed.
+		const nodes: {[key: string]: ITreeNode} = {};
+		for (const child of node.children) nodes[child.name] = child;
+		this.assignMaterials(
+			nodes,
+			new Set(Object.keys(nodes)),
+			result.materialOf,
+		);
+		if (this._globalAccessObjects.assignMaterialFromDatabase) {
+			if (result.materialDatabaseChanged)
+				await this._globalAccessObjects.assignMaterialFromDatabase(
+					Tree.instance.root,
+				);
+			await this._globalAccessObjects.assignMaterialFromDatabase(node);
+		}
+		return node;
 	}
 
 	/**
@@ -133,6 +160,7 @@ export class OutputLoader {
 		outputsFreeze: {[key: string]: boolean},
 		taskEventInfo: ITaskEventDescription,
 		throwDelay = true,
+		assign = true,
 	): Promise<ILoadedResult> {
 		this._performanceEvaluator.startSection(
 			"outputLoading." +
@@ -243,6 +271,9 @@ export class OutputLoader {
 			) {
 				currentNodes[outputID][outputInfo[outputID].version] =
 					new SessionTreeNode(outputID);
+				createdNow.add(
+					currentNodes[outputID][outputInfo[outputID].version],
+				);
 				currentNodes[outputID][outputInfo[outputID].version].data.push(
 					new SessionOutputData(outputs[outputID]),
 				);
@@ -372,10 +403,15 @@ export class OutputLoader {
 		const materialOf: {[key: string]: string | undefined} = {};
 		for (const outputID in outputNodes)
 			materialOf[outputID] = outputInfo[outputID].material;
-		this.assignMaterials(outputNodes, new Set(newOutputIds), materialOf);
+		if (assign)
+			this.assignMaterials(
+				outputNodes,
+				new Set(newOutputIds),
+				materialOf,
+			);
 
 		// apply the material database if available
-		if (this._globalAccessObjects.assignMaterialFromDatabase) {
+		if (assign && this._globalAccessObjects.assignMaterialFromDatabase) {
 			if (changeOfMaterialDatabase) {
 				// if the material database changed, we apply it to the scene
 				await this._globalAccessObjects.assignMaterialFromDatabase(
@@ -397,7 +433,12 @@ export class OutputLoader {
 					Object.values(outputs).map((o) => o.id + "_" + o.version),
 				),
 		);
-		return {outputNodes, newOutputIds};
+		return {
+			outputNodes,
+			newOutputIds,
+			materialOf,
+			materialDatabaseChanged: changeOfMaterialDatabase,
+		};
 	}
 
 	/**
