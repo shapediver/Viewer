@@ -89,6 +89,36 @@ describe("commitResult (SS-10633)", () => {
 		expect(currentSerial() - start).toBe(2);
 	});
 
+	test("with the placed nodes known, unchanged outputs are not read", () => {
+		const {session, outputs} = setup(["a", "b", "c"]);
+		const next = outputNode("b", "v2");
+		let reads = 0;
+		for (const id of ["a", "c"]) {
+			const node = outputs[id];
+			const original = Object.getOwnPropertyDescriptor(
+				Object.getPrototypeOf(Object.getPrototypeOf(node)),
+				"data",
+			)!;
+			Object.defineProperty(node, "data", {
+				get() {
+					reads++;
+					return original.get!.call(this);
+				},
+			});
+		}
+
+		const detached = commitResult(
+			session,
+			{a: outputs.a, b: next, c: outputs.c},
+			new SessionData({} as ResBase),
+			outputs,
+		);
+
+		expect(session.children).toEqual([outputs.a, next, outputs.c]);
+		expect(detached.children).toEqual([outputs.b]);
+		expect(reads).toBe(0);
+	});
+
 	test("leaves nodes of other code untouched", () => {
 		const {session, outputs} = setup(["a", "b"]);
 		const instance = new TreeNode("instance");

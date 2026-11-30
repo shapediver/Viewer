@@ -47,6 +47,8 @@ export class OutputManager {
 
 	private _allowOutputLoading: boolean = true;
 	private _detachedNode?: SessionTreeNode;
+	/** The output nodes the last result put into the session node. */
+	private _placedOutputNodes: {[outputId: string]: ITreeNode} = {};
 
 	constructor(sessionEngineCore: SessionEngineCore) {
 		this._outputLoader = new OutputLoader(this);
@@ -293,7 +295,9 @@ export class OutputManager {
 					kept,
 					result.outputNodes,
 					sessionData,
+					this._placedOutputNodes,
 				);
+				this._placedOutputNodes = {...result.outputNodes};
 				this.updateExcludeViewports(kept);
 				return kept;
 			}
@@ -305,6 +309,7 @@ export class OutputManager {
 			);
 			node.data.push(sessionData);
 			if (cancelRequest()) return node;
+			this._placedOutputNodes = {...result.outputNodes};
 			this.updateExcludeViewports(node);
 			return node;
 		} catch (e) {

@@ -12,6 +12,7 @@ import {
 	MaterialStandardData,
 	MaterialUnlitData,
 	SDTFItemData,
+	SDTFOverviewData,
 } from "@shapediver/viewer.shared.node-tree";
 import {EVENTTYPE, UuidGenerator} from "@shapediver/viewer.shared.services";
 import {
@@ -35,6 +36,22 @@ import {AttributeVisualizationUtils} from "./AttributeVisualizationUtils";
 const IDENTITY_MATRIX: mat4 = mat4.create();
 
 type SDTFOverviewEntry = ISDTFOverview[string][number];
+
+/**
+ * What a part of the scene tree contributes to the overview: the sdTF
+ * overview items below it and the nodes that carry sdTF item data. A part is
+ * read again only when its node got a new version or a structure change.
+ */
+interface IContribution {
+	attributedNodes: ITreeNode[];
+	overviewItems: SDTFOverviewData[];
+	serial: number;
+	structureVersion: number;
+}
+
+/** The node of a session, with the `sessionNode` flag of the session engine. */
+const isSessionNode = (node: ITreeNode): boolean =>
+	(node as ITreeNode & {sessionNode?: boolean}).sessionNode === true;
 
 export class AttributeVisualizationEngine implements IAttributeVisualizationEngine {
 	// #region Properties (7)
@@ -61,7 +78,13 @@ export class AttributeVisualizationEngine implements IAttributeVisualizationEngi
 	} = {};
 	#visualizedMaterialType: "unlit" | "standard" = "unlit";
 	#layerMaterialType: "unlit" | "standard" = "unlit";
-	#nodesWithAttributeData: ITreeNode[] = [];
+	/**
+	 * The contributions by node: the outputs of the sessions (subtrees), the
+	 * other children of the root, and the data of the root and of each session
+	 * node alone.
+	 */
+	#contributions: Map<ITreeNode, IContribution> = new Map();
+	#ownContributions: Map<ITreeNode, IContribution> = new Map();
 	/** Pre-cached overview lookups keyed by "attributeKey:typeHint" */
 	#overviewCache: Map<string, SDTFOverviewEntry> = new Map();
 	#updateScheduled: boolean = false;
@@ -75,25 +98,46 @@ export class AttributeVisualizationEngine implements IAttributeVisualizationEngi
 
 		this.#overview = this.#viewport.createSDTFOverview(sceneTree.root);
 		this.createLayers();
-		this.gatherNodesWithAttributeData();
+		this.updateContributions();
 		this.buildOverviewCache();
 		// The callback is set at once. The items are updated in a microtask, so
 		// an `updateAttributes` in the same task converts them once.
 		this.assignVisualizationCallback();
 		this.scheduleUpdate();
 
+		// A customization changes the outputs that were replaced. Only those
+		// are read, and only what they changed is recoloured: the items of
+		// the new outputs get their colour when they are converted. Every
+		// attributed item is recoloured when the overview of a shown
+		// attribute or the set of layers changed, because the colours depend
+		// on the value ranges.
 		const cb = () => {
-			this.#overview = this.#viewport.createSDTFOverview(sceneTree.root);
-
-			const layers = this.#layers;
-			this.createLayers();
-			for (const l in layers) {
-				if (this.#layers[l]) this.#layers[l] = layers[l];
+			this.updateContributions();
+			const overview = this.mergeOverview();
+			const changed = !this.sameOverview(this.#overview, overview);
+			let recolourAll = false;
+			if (changed) {
+				const previousOverview = this.#overview;
+				const previousLayers = this.layerValues(previousOverview);
+				this.#overview = overview;
+				if (
+					!this.sameList(previousLayers, this.layerValues(overview))
+				) {
+					const layers = this.#layers;
+					this.createLayers();
+					for (const l in layers) {
+						if (this.#layers[l]) this.#layers[l] = layers[l];
+					}
+					recolourAll = true;
+				}
+				recolourAll =
+					recolourAll ||
+					this.shownAttributesChanged(previousOverview, overview);
+				this.buildOverviewCache();
 			}
 
-			this.gatherNodesWithAttributeData();
-			this.buildOverviewCache();
-			this.constructAttributeVisualization();
+			this.assignVisualizationCallback();
+			if (recolourAll) this.constructAttributeVisualization();
 
 			for (const l in this.#listeners) this.#listeners[l]();
 		};
@@ -105,20 +149,6 @@ export class AttributeVisualizationEngine implements IAttributeVisualizationEngi
 	// #endregion Constructors (1)
 
 	// #region Public Accessors (3)
-
-	private gatherNodesWithAttributeData() {
-		this.#nodesWithAttributeData = [];
-
-		sceneTree.root.traverse((node: ITreeNode) => {
-			const data = node.data;
-			for (let i = 0, len = data.length; i < len; i++) {
-				if (data[i] instanceof SDTFItemData) {
-					this.#nodesWithAttributeData.push(node);
-					break;
-				}
-			}
-		});
-	}
 
 	public get defaultMaterial(): IMaterialAbstractData {
 		return this.#defaultMaterial;
@@ -241,12 +271,147 @@ export class AttributeVisualizationEngine implements IAttributeVisualizationEngi
 			: new MaterialStandardData({color, opacity});
 	}
 
+	/** The nodes that carry sdTF item data, of all contributions. */
+	private attributedNodes(): ITreeNode[] {
+		const nodes: ITreeNode[] = [];
+		for (const c of this.#ownContributions.values())
+			nodes.push(...c.attributedNodes);
+		for (const c of this.#contributions.values())
+			nodes.push(...c.attributedNodes);
+		return nodes;
+	}
+
+	/** Reads one node, or only its own data. */
+	private readContribution(
+		node: ITreeNode,
+		ownDataOnly: boolean,
+	): IContribution {
+		const contribution: IContribution = {
+			attributedNodes: [],
+			overviewItems: [],
+			serial: (node as ITreeNode & {serial?: number}).serial ?? 0,
+			structureVersion:
+				(node as ITreeNode & {structureVersion?: number})
+					.structureVersion ?? 0,
+		};
+		const read = (n: ITreeNode) => {
+			const data = n.data;
+			let attributed = false;
+			for (let i = 0, len = data.length; i < len; i++) {
+				if (data[i] instanceof SDTFItemData) attributed = true;
+				else if (data[i] instanceof SDTFOverviewData)
+					contribution.overviewItems.push(<SDTFOverviewData>data[i]);
+			}
+			if (attributed) contribution.attributedNodes.push(n);
+		};
+		if (ownDataOnly) read(node);
+		else node.traverse(read);
+		return contribution;
+	}
+
+	/**
+	 * Reads the scene tree again where it changed. The outputs of a session
+	 * are read again when their node got a new version or a structure change
+	 * since they were read. The others are not visited.
+	 */
+	private updateContributions() {
+		const previous = this.#contributions;
+		const previousOwn = this.#ownContributions;
+		this.#contributions = new Map();
+		this.#ownContributions = new Map();
+
+		const keep = (
+			node: ITreeNode,
+			cache: Map<ITreeNode, IContribution>,
+			target: Map<ITreeNode, IContribution>,
+			ownDataOnly: boolean,
+		) => {
+			const old = cache.get(node);
+			const serial = (node as ITreeNode & {serial?: number}).serial;
+			const structure = (node as ITreeNode & {structureVersion?: number})
+				.structureVersion;
+			// a node of another implementation has no serial: read it again
+			target.set(
+				node,
+				old &&
+					serial !== undefined &&
+					old.serial === serial &&
+					old.structureVersion === structure
+					? old
+					: this.readContribution(node, ownDataOnly),
+			);
+		};
+
+		const root = sceneTree.root;
+		keep(root, previousOwn, this.#ownContributions, true);
+		for (const child of root.children) {
+			if (isSessionNode(child)) {
+				keep(child, previousOwn, this.#ownContributions, true);
+				for (const output of child.children)
+					keep(output, previous, this.#contributions, false);
+			} else {
+				keep(child, previous, this.#contributions, false);
+			}
+		}
+	}
+
+	/** The overview of all contributions. */
+	private mergeOverview(): ISDTFOverview {
+		const out = new SDTFOverviewData({});
+		for (const c of this.#ownContributions.values())
+			for (const item of c.overviewItems) out.merge(item);
+		for (const c of this.#contributions.values())
+			for (const item of c.overviewItems) out.merge(item);
+		return out.overview;
+	}
+
+	private sameOverview(a: ISDTFOverview, b: ISDTFOverview): boolean {
+		return JSON.stringify(a) === JSON.stringify(b);
+	}
+
+	/** The values of the string attribute `layer` of an overview. */
+	private layerValues(overview: ISDTFOverview): string[] {
+		return (
+			overview["layer"]?.find((a) => a.typeHint === "string")?.values ??
+			[]
+		);
+	}
+
+	private sameList(a: string[], b: string[]): boolean {
+		return a.length === b.length && a.every((v, i) => v === b[i]);
+	}
+
+	/**
+	 * Whether what the colours of a shown attribute depend on changed: the
+	 * value range of a number, the values of a string.
+	 */
+	private shownAttributesChanged(
+		before: ISDTFOverview,
+		after: ISDTFOverview,
+	): boolean {
+		for (const a of this.#attributes) {
+			const entry = (overview: ISDTFOverview) =>
+				overview[a.key]?.find((e) => e.typeHint === a.type);
+			const b = entry(before);
+			const n = entry(after);
+			if (!b && !n) continue;
+			if (!b || !n) return true;
+			if (
+				b.min !== n.min ||
+				b.max !== n.max ||
+				!this.sameList(b.values ?? [], n.values ?? [])
+			)
+				return true;
+		}
+		return false;
+	}
+
 	private constructAttributeVisualization() {
 		this.assignVisualizationCallback();
 		// One update of all items: the material batches are reconciled once,
 		// not once per item. This re-runs injectAttributeData (and the callback)
 		// for each affected node without version-stomping the whole tree.
-		this.#viewport.updateNodes(this.#nodesWithAttributeData);
+		this.#viewport.updateNodes(this.attributedNodes());
 	}
 
 	private assignVisualizationCallback() {

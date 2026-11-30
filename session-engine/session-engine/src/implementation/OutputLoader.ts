@@ -149,6 +149,7 @@ export class OutputLoader {
 			[key: string]: {
 				version: string;
 				contentFormat: string[];
+				material?: string;
 			};
 		} = {};
 		const promises: Promise<ITreeNode>[] = [];
@@ -208,6 +209,7 @@ export class OutputLoader {
 			// we store some necessary information as this data may have been changed after the await (see warning below)
 			outputInfo[outputID] = {
 				version: outputs[outputID].version,
+				material: outputs[outputID].material,
 				contentFormat: outputs[outputID].content
 					? outputs[outputID].content!.map((c) => c.format)
 					: [],
@@ -367,7 +369,10 @@ export class OutputLoader {
 		}
 
 		// we assign materials if there are any in the output
-		this.assignMaterials(Object.values(outputNodes));
+		const materialOf: {[key: string]: string | undefined} = {};
+		for (const outputID in outputNodes)
+			materialOf[outputID] = outputInfo[outputID].material;
+		this.assignMaterials(outputNodes, new Set(newOutputIds), materialOf);
 
 		// apply the material database if available
 		if (this._globalAccessObjects.assignMaterialFromDatabase) {
@@ -395,7 +400,21 @@ export class OutputLoader {
 		return {outputNodes, newOutputIds};
 	}
 
-	private assignMaterials(outputNodes: ITreeNode[]) {
+	/**
+	 * Assigns the materials of the material outputs to the geometry of the
+	 * outputs. Only the outputs that were loaded now are looked at, and the
+	 * outputs whose material output was loaded now: the others have their
+	 * material already, and are not read.
+	 *
+	 * @param outputNodes the output nodes by output id
+	 * @param newOutputIds the ids of the outputs that were loaded now
+	 * @param materialOf the id of the material output of each output
+	 */
+	private assignMaterials(
+		outputNodes: {[key: string]: ITreeNode},
+		newOutputIds: Set<string>,
+		materialOf: {[key: string]: string | undefined},
+	) {
 		const addMaterialToGeometry = (
 			node: ITreeNode,
 			material: IMaterialAbstractData,
@@ -444,9 +463,15 @@ export class OutputLoader {
 			return materials;
 		};
 
-		for (let m = 0; m < outputNodes.length; m++) {
+		for (const outputId in outputNodes) {
+			const materialId = materialOf[outputId];
+			if (
+				!newOutputIds.has(outputId) &&
+				!(materialId && newOutputIds.has(materialId))
+			)
+				continue;
 			// per output node, we go through the material assignment process
-			const outputNode = outputNodes[m];
+			const outputNode = outputNodes[outputId];
 			if (!outputNode) continue;
 
 			// we go through all data properties, normally, there should ony one, but we just make sure
@@ -460,18 +485,11 @@ export class OutputLoader {
 
 				// case 1: we have a specific material id defined, let's use that
 				if (sessionOutputData.responseOutput.material) {
-					let materialNodes: ITreeNode[] = [];
 					// now we have id
 					// get material with it
-					for (let n = 0; n < outputNodes.length; n++) {
-						const materialNode = outputNodes[n];
-						if (!materialNode) continue;
-						if (
-							materialNode.name ===
-							sessionOutputData.responseOutput.material
-						)
-							materialNodes = materialNode.children;
-					}
+					const materialNodes: ITreeNode[] =
+						outputNodes[sessionOutputData.responseOutput.material]
+							?.children ?? [];
 
 					const geometryNodes = outputNode.children;
 
