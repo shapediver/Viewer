@@ -596,6 +596,8 @@ describe("settings V7.2", () => {
 			},
 			{type: "ssr", properties: {compositing: "radiance"}},
 			{type: "ssr", properties: {compositing: "specular"}},
+			{type: "ssr", properties: {refineHits: false}},
+			{type: "ssr", properties: {refineHits: true}},
 		);
 		expect(() => validate(settings, "7.2")).not.toThrow();
 	});
@@ -608,6 +610,7 @@ describe("settings V7.2", () => {
 			{intensity: -1},
 			{enableOnMobile: "yes"},
 			{compositing: "environment"},
+			{refineHits: "no"},
 			{unknownProperty: 1},
 		];
 		for (const properties of invalid) {

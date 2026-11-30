@@ -40,6 +40,7 @@ type IScreenSpaceReflectionEffect = {
 		distance?: number;
 		thickness?: number;
 		compositing?: "radiance" | "specular";
+		refineHits?: boolean;
 		enableOnMobile?: boolean;
 	};
 };

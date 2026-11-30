@@ -56,6 +56,8 @@ const readOptions = () => {
 			enableOnMobile: p.enableOnMobile === true,
 			// weighted and combined like the reference renderer (SS-10654)
 			compositing: p.compositing ?? "radiance",
+			// the color behind the surface instead of the refined hit (SS-10692)
+			refineHits: p.refineHits ?? true,
 		})),
 	};
 };
@@ -213,7 +215,13 @@ test.describe("Default settings", () => {
 				},
 			],
 			// on desktop only
-			ssr: [{enableOnMobile: false, compositing: "specular"}],
+			ssr: [
+				{
+					enableOnMobile: false,
+					compositing: "specular",
+					refineHits: false,
+				},
+			],
 		});
 		// SSAO inside the shading, darkening the reflections by the AO itself
 		// (SS-10601), so polished metal keeps its highlights; denoise radius 6
