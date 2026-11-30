@@ -28,7 +28,39 @@ export type SceneCacheChannel = SceneChangeChannel | "drawSet";
  * like today's shadow map. `continuousShadowMapUpdate` makes the scene
  * dynamic, so a `staticOnly` cache is never valid then.
  */
+/** The scene tree manager that owns each scene (see {@link SceneCacheGuard.forScene}). */
+const sceneOwners = new WeakMap<object, SceneTreeManager>();
+
+/** Called by a `SceneTreeManager` for its scene. */
+export function registerSceneOwner(
+	scene: object,
+	sceneTreeManager: SceneTreeManager,
+): void {
+	sceneOwners.set(scene, sceneTreeManager);
+}
+
+/** The scene tree manager that owns the scene, `undefined` for any other scene. */
+export function sceneOwner(scene: object): SceneTreeManager | undefined {
+	return sceneOwners.get(scene);
+}
+
 export class SceneCacheGuard {
+	/**
+	 * A guard for a pass that only knows its scene (the ambient occlusion
+	 * normal pass). `undefined` when the Viewer does not own the scene: the
+	 * caller must not cache then.
+	 */
+	public static forScene(
+		scene: object,
+		channels: readonly SceneCacheChannel[],
+		staticOnly: boolean = true,
+	): SceneCacheGuard | undefined {
+		const owner = sceneOwners.get(scene);
+		return owner
+			? new SceneCacheGuard(owner, channels, staticOnly)
+			: undefined;
+	}
+
 	private readonly _indices: readonly number[];
 	private readonly _drawSet: boolean;
 	private _builtAt = -1;

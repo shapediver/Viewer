@@ -82,6 +82,19 @@ export function renderInScope<T>(cut: boolean, render: () => T): T {
 	}
 }
 
+/**
+ * Writes `visible` for a pass that hides objects for one draw and shows them
+ * again right after (the ambient occlusion normal pass, SS-10620). An
+ * SDObject skips the bookkeeping of its `visible` setter, so the draw set
+ * does not change twice per frame. Only for writes inside one synchronous
+ * call, where nothing reads the counts in between.
+ */
+export function setVisibleDuringRender(object: Object3D, value: boolean): void {
+	if (object instanceof SDObject)
+		(object as SDObject & {_SDvisible?: boolean})._SDvisible = value;
+	else object.visible = value;
+}
+
 /** Bookkeeping fields of the render-list cut on any object (SS-10606). */
 type WalkCounted = Object3D & {
 	/** What this object adds to its SDObject parent's `SDwalkNeeded`. */

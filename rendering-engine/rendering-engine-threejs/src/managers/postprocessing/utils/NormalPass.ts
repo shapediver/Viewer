@@ -4,23 +4,16 @@ import {
 	Color,
 	DepthStencilFormat,
 	DepthTexture,
-	Line,
-	Material,
-	Mesh,
 	MeshNormalMaterial,
 	NearestFilter,
 	NoBlending,
-	Object3D,
-	Points,
 	Scene,
-	Sprite,
 	Texture,
 	UnsignedInt248Type,
 	UnsignedIntType,
 	WebGLRenderer,
 	WebGLRenderTarget,
 } from "three";
-import {GemMaterial} from "../../../materials/GemMaterial";
 import {RenderPass} from "./RenderPass";
 
 /**
@@ -235,6 +228,7 @@ export class NormalPass extends Pass {
 	 */
 
 	render(renderer: WebGLRenderer) {
+		this.renderPass.collectGems = this.excludeGems && !this.renderToScreen;
 		const renderTarget = this.renderToScreen ? null : this.renderTarget;
 		this.renderPass.render(renderer, renderTarget!, renderTarget!, 0, true);
 
@@ -251,60 +245,11 @@ export class NormalPass extends Pass {
 	 */
 
 	private renderGemMask(renderer: WebGLRenderer) {
-		const scene = this._scene;
-		const camera = this._camera;
-		const hidden: Object3D[] = [];
-		let gemCount = 0;
-
-		scene.traverse((object: Object3D) => {
-			if (!object.visible) return;
-			const renderable = object as Mesh & Line & Points & Sprite;
-			if (
-				!renderable.isMesh &&
-				!renderable.isLine &&
-				!renderable.isPoints &&
-				!renderable.isSprite
-			)
-				return;
-
-			const material = renderable.material as Material | Material[];
-			const isGem = Array.isArray(material)
-				? material.some((m) => m instanceof GemMaterial)
-				: material instanceof GemMaterial;
-			// objects without ambient occlusion are not in the normal target either
-			if (
-				renderable.isMesh &&
-				isGem &&
-				object.userData.ambientOcclusion !== false
-			) {
-				gemCount++;
-			} else {
-				hidden.push(object);
-				object.visible = false;
-			}
-		});
-
-		if (gemCount > 0) {
-			const background = scene.background;
-			const overrideMaterial = scene.overrideMaterial;
-			const autoClear = renderer.autoClear;
-			const shadowMapAutoUpdate = renderer.shadowMap.autoUpdate;
-
-			scene.overrideMaterial = this.gemMaskMaterial;
-			scene.background = null;
-			renderer.autoClear = false;
-			renderer.shadowMap.autoUpdate = false;
-
-			renderer.setRenderTarget(this.renderTarget!);
-			renderer.render(scene, camera);
-
-			scene.overrideMaterial = overrideMaterial;
-			scene.background = background;
-			renderer.autoClear = autoClear;
-			renderer.shadowMap.autoUpdate = shadowMapAutoUpdate;
-		}
-
-		for (let i = 0; i < hidden.length; i++) hidden[i].visible = true;
+		this.renderPass.renderGemMask(
+			renderer,
+			this.gemMaskMaterial,
+			this.renderTarget!,
+		);
 	}
 
 	override dispose() {
