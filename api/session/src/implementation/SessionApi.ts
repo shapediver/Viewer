@@ -7,7 +7,8 @@
 } from "@shapediver/sdk.geometry-api-sdk-v2";
 import {
 	CreationControlCenterSession,
-	type ICreationControlCenterSession} from "@shapediver/viewer.creation-control-center.session";
+	type ICreationControlCenterSession,
+} from "@shapediver/viewer.creation-control-center.session";
 import {GLTFConverter} from "@shapediver/viewer.data-engine.gltf-converter";
 import {
 	DraggingParameter,
@@ -16,13 +17,16 @@ import {
 	GumballTransformParameter,
 	RectangleTransformParameter,
 	SelectionParameter,
-	SessionEngine} from "@shapediver/viewer.session-engine.session-engine";
+	SessionEngine,
+	type IFileStreamUpload,
+} from "@shapediver/viewer.session-engine.session-engine";
 import {type ITreeNode} from "@shapediver/viewer.shared.node-tree";
 import {
 	InputValidator,
 	Logger,
 	ShapeDiverViewerSessionError,
-	StateEngine} from "@shapediver/viewer.shared.services";
+	StateEngine,
+} from "@shapediver/viewer.shared.services";
 import {type ISettingsSections} from "@shapediver/viewer.shared.types";
 import {type IExportApi} from "../interfaces/IExportApi";
 import {type IOutputApi} from "../interfaces/IOutputApi";
@@ -970,6 +974,13 @@ export class SessionApi implements ISessionApi {
 		);
 	}
 
+	public uploadFileStream(
+		parameterId: string,
+		body: IFileStreamUpload,
+	): Promise<string> {
+		return this.#sessionEngine.uploadFileStream(parameterId, body);
+	}
+
 	public async uploadFileParameters(values: {
 		[key: string]: string | File | Blob;
 	}): Promise<{[key: string]: string}> {
@@ -986,7 +997,7 @@ export class SessionApi implements ISessionApi {
 		return this.#sessionEngine.uploadSDTF(arrayBuffers);
 	}
 
-	// #endregion Public Methods (32)
+	// #endregion Public Methods (33)
 }
 
 export const isSessionApi = (obj: unknown): obj is ISessionApi =>

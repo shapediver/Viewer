@@ -12,11 +12,13 @@ import {type ITreeNode} from "@shapediver/viewer.shared.node-tree";
 import {SettingsEngine} from "@shapediver/viewer.shared.services";
 import {
 	type ISettingsSections,
-	type ITaskEventDescription} from "@shapediver/viewer.shared.types";
+	type ITaskEventDescription,
+} from "@shapediver/viewer.shared.types";
 
 import {type IExport} from "./dto/IExport";
 import {type IOutput} from "./dto/IOutput";
 import {type IParameter} from "./dto/IParameter";
+import {type IFileStreamUpload} from "./IFileStreamUpload";
 
 /**
  * Interface defining the Session Engine functionality.
@@ -105,6 +107,10 @@ export interface ISessionEngine {
 		waitForViewportUpdate?: boolean,
 	): Promise<ITreeNode>;
 	uploadFile(parameterId: string, data: File, type: string): Promise<string>;
+	uploadFileStream(
+		parameterId: string,
+		body: IFileStreamUpload,
+	): Promise<string>;
 	uploadFileParameters(parameterValues?: {
 		[key: string]: string | File | Blob;
 	}): Promise<{[key: string]: string}>;

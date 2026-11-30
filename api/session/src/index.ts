@@ -19,6 +19,7 @@ import {
 	version,
 } from "@shapediver/viewer.api.general";
 import {
+	type IFileStreamUpload,
 	type ISessionData,
 	type ISessionOutputData,
 	SessionData,
@@ -130,6 +131,7 @@ import {
 	ShapeDiverViewerWebGLError,
 	stringify,
 	SystemInfo,
+	UuidGenerator,
 } from "@shapediver/viewer.shared.services";
 import {
 	BUSY_MODE_DISPLAY,
@@ -448,6 +450,7 @@ export {
 	TONE_MAPPING,
 	Tree,
 	TreeNode,
+	UuidGenerator,
 	validateDraggingParameterSettings,
 	validateDrawingParameterSettings,
 	validateGumballTransformParameterSettings,
@@ -479,6 +482,7 @@ export type {
 	IEvent,
 	IExportApi,
 	IFileParameterApi,
+	IFileStreamUpload,
 	IGeneralOptions,
 	IGeometry,
 	IGeometryData,

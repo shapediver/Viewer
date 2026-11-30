@@ -12,14 +12,17 @@ import {type ITreeNode} from "@shapediver/viewer.shared.node-tree";
 import {SettingsEngine} from "@shapediver/viewer.shared.services";
 import {
 	type ISettingsSections,
-	type ITaskEventDescription} from "@shapediver/viewer.shared.types";
+	type ITaskEventDescription,
+} from "@shapediver/viewer.shared.types";
 
 import {type IExport} from "../interfaces/dto/IExport";
 import {type IOutput} from "../interfaces/dto/IOutput";
 import {type IParameter} from "../interfaces/dto/IParameter";
+import {type IFileStreamUpload} from "../interfaces/IFileStreamUpload";
 import {
 	type ISessionEngine,
-	type ISessionEngineCreationDefinition} from "../interfaces/ISessionEngine";
+	type ISessionEngineCreationDefinition,
+} from "../interfaces/ISessionEngine";
 import {CustomizationManager} from "./managers/CustomizationManager";
 import {ExportManager} from "./managers/ExportManager";
 import {FileUploadManager} from "./managers/FileUploadManager";
@@ -352,6 +355,13 @@ export class SessionEngineFacade implements ISessionEngine {
 		type: string,
 	): Promise<string> {
 		return this._fileUploadManager.uploadFile(parameterId, data, type);
+	}
+
+	public uploadFileStream(
+		parameterId: string,
+		body: IFileStreamUpload,
+	): Promise<string> {
+		return this._fileUploadManager.uploadFileStream(parameterId, body);
 	}
 
 	public uploadFileParameters(parameterValues?: {
