@@ -244,6 +244,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	private _showStatistics: boolean = false;
 	private _softShadows: boolean = true;
 	private _softShadowsWhileMoving: boolean = true;
+	private _shadowFilter: "smooth" | "hard" = "smooth";
 	private _spinnerDivElement: HTMLDivElement;
 	private _viewportCreationDefinition: ViewportCreationDefinition;
 	private _toneMapping: TONE_MAPPING = TONE_MAPPING.NONE;
@@ -1394,6 +1395,30 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 		// follow the setting now, not at the next frame
 		if (this._materialLoader?.applySoftShadows())
 			this._renderingManager?.requestFullCompile();
+	}
+
+	/**
+	 * How the shadow of a light is filtered (SS-10690). "hard" reads the
+	 * shadow map once per pixel and has no soft shadows.
+	 */
+	public get shadowFilter(): "smooth" | "hard" {
+		return this._shadowFilter;
+	}
+
+	public set shadowFilter(value: "smooth" | "hard") {
+		this.noteSetting("shadows", this.shadowFilter, value);
+		this._shadowFilter = value === "hard" ? "hard" : "smooth";
+		// the lookup is part of the programs: the materials follow now
+		if (this._materialLoader?.applySoftShadows())
+			this._renderingManager?.requestFullCompile();
+	}
+
+	/**
+	 * Whether the soft-shadow (PCSS) kernel is part of the programs and the
+	 * fade runs: softShadows on and the shadow filter "smooth".
+	 */
+	public get pcssShadows(): boolean {
+		return this._softShadows && this._shadowFilter !== "hard";
 	}
 
 	/**

@@ -173,6 +173,7 @@ export const renderingSettingsSchemaV7_2 = renderingSettingsSchema.extend({
 	accumulationMode: z.enum(["display", "hdr"]),
 	ambientOcclusionWhileMoving: z.boolean(),
 	softShadowsWhileMoving: z.boolean(),
+	shadowFilter: z.enum(["smooth", "hard"]),
 	maximumRenderingSize: renderingSizeSchema,
 	maximumRenderingSizeMobile: renderingSizeSchema,
 });

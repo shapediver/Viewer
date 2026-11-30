@@ -2124,7 +2124,7 @@ export class RenderingManager implements IManager {
 	 * softShadowsWhileMoving off (SS-10553), otherwise 0.1.
 	 */
 	private interactiveBlend(): number {
-		if (this._renderingEngine.softShadows === false) return 0;
+		if (!this._renderingEngine.pcssShadows) return 0;
 		return !this._renderingEngine.softShadowsWhileMoving &&
 			this.cameraMoving()
 			? 0
@@ -2293,7 +2293,7 @@ export class RenderingManager implements IManager {
 	}
 
 	private applyBeautyShadowState(): void {
-		if (this._renderingEngine.softShadows === false) {
+		if (!this._renderingEngine.pcssShadows) {
 			this.updateBeautySoftShadow(this._lightSizeUVStart, 0);
 			return;
 		}
@@ -2451,7 +2451,7 @@ export class RenderingManager implements IManager {
 	private stillFramesChange(): boolean {
 		return (
 			(this._renderingEngine.shadows &&
-				this._renderingEngine.softShadows &&
+				this._renderingEngine.pcssShadows &&
 				this._renderingEngine.usingSwiftShader === false &&
 				this._renderingEngine.type !== RENDERER_TYPE.ATTRIBUTES) ||
 			this.accumulationFrames() > 1 ||
