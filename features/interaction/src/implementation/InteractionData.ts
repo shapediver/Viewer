@@ -1,10 +1,14 @@
-import {AbstractTreeNodeData} from "@shapediver/viewer.shared.node-tree";
+import {
+	AbstractTreeNodeData,
+	markEdit,
+} from "@shapediver/viewer.shared.node-tree";
 
 import {vec3} from "gl-matrix";
 
 import {
 	type IInteractionData,
-	type IInteractionTypes} from "../interfaces/IInteractionData";
+	type IInteractionTypes,
+} from "../interfaces/IInteractionData";
 
 export interface IDragAnchor {
 	/** The id of the anchor */
@@ -71,6 +75,7 @@ export class InteractionData
 
 	public set groupId(value: string | undefined) {
 		this.#groupId = value;
+		markEdit();
 	}
 
 	public get interactionStates(): IInteractionTypes {

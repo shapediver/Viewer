@@ -1,4 +1,4 @@
-import {type Page} from "@playwright/test";
+import {type Page, type Route} from "@playwright/test";
 import * as zlib from "zlib";
 
 /**
@@ -9,6 +9,9 @@ import * as zlib from "zlib";
 
 export const ENV_ASSET_HOST = "https://envmap-perf.viewertests.invalid";
 
+/** Where the built-in maps are downloaded from. Only the files of {@link HDR} are served. */
+export const BUILT_IN_ENV_HOST = "https://viewer.shapediver.com/v3/envmaps";
+
 /** The .hdr files served by {@link serveEnvironmentAssets}. */
 export const HDR = {
 	/** 1024 x 512, flat (not run-length encoded). Cube size 256, as the built-in 1k maps. */
@@ -17,6 +20,18 @@ export const HDR = {
 	b: {url: `${ENV_ASSET_HOST}/b_1024x512.hdr`, width: 1024, height: 512},
 	/** 512 x 256, run-length encoded. Cube size 128. */
 	c: {url: `${ENV_ASSET_HOST}/c_512x256.hdr`, width: 512, height: 256},
+	/** 4096 x 2048, run-length encoded, served as the built-in `neutral` map (SS-10684). Cube size 1024. */
+	neutral: {
+		url: `${BUILT_IN_ENV_HOST}/khronos/neutral.hdr`,
+		width: 4096,
+		height: 2048,
+	},
+	/** 1024 x 512, served as the built-in 1k map `ballroom` (SS-10684). Cube size 256. */
+	ballroom: {
+		url: `${BUILT_IN_ENV_HOST}/1k/ballroom_1k.hdr`,
+		width: 1024,
+		height: 512,
+	},
 	/** Starts like a Radiance file, but has no valid header. */
 	bad: {url: `${ENV_ASSET_HOST}/bad.hdr`, width: 0, height: 0},
 };
@@ -151,6 +166,14 @@ const ASSETS: Record<string, {type: string; body: Buffer}> = {
 		type: "image/vnd.radiance",
 		body: createHdrFile(HDR.c.width, HDR.c.height, 3, true),
 	},
+	[HDR.neutral.url]: {
+		type: "image/vnd.radiance",
+		body: createHdrFile(HDR.neutral.width, HDR.neutral.height, 4, true),
+	},
+	[HDR.ballroom.url]: {
+		type: "image/vnd.radiance",
+		body: createHdrFile(HDR.ballroom.width, HDR.ballroom.height, 5, true),
+	},
 	[HDR.bad.url]: {
 		type: "image/vnd.radiance",
 		// the signature, but no format and no size
@@ -164,9 +187,12 @@ CUBE_FACES.forEach((url, i) => {
 	};
 });
 
-/** Answers the downloads from {@link ENV_ASSET_HOST}, with CORS headers. */
+/**
+ * Answers the downloads from {@link ENV_ASSET_HOST} and the built-in maps of
+ * {@link HDR} from {@link BUILT_IN_ENV_HOST}, with CORS headers.
+ */
 export async function serveEnvironmentAssets(page: Pick<Page, "route">) {
-	await page.route(`${ENV_ASSET_HOST}/**`, (route) => {
+	const handler = (route: Route) => {
 		const asset = ASSETS[route.request().url()];
 		return asset
 			? route.fulfill({
@@ -179,7 +205,9 @@ export async function serveEnvironmentAssets(page: Pick<Page, "route">) {
 					status: 404,
 					headers: {"access-control-allow-origin": "*"},
 				});
-	});
+	};
+	await page.route(`${ENV_ASSET_HOST}/**`, handler);
+	await page.route(`${BUILT_IN_ENV_HOST}/**`, handler);
 }
 
 /**
@@ -205,6 +233,8 @@ export type WorkerMode =
  *   the decoded pixels of the map being loaded (`env.expectPixels`).
  * - `programsLinked`, `pmremProgramsLinked`: `gl.linkProgram` calls, all and
  *   for the prefilter programs (shaders with `vOutputDirection`).
+ * - `ggxProgramsLinked`, `equirectProgramsLinked`: links of the GGX blur
+ *   program (one per cube size) and of the equirect program, by shader name.
  * - `pmremProgramsCreated`: prefilter programs given shaders.
  * - `blockingProgramQueries`: `getProgramParameter` (not
  *   `COMPLETION_STATUS_KHR`) and `getProgramInfoLog` on a prefilter program
@@ -224,6 +254,8 @@ export function installEnvironmentMapProbe() {
 		hdrDecodesOnMainThread: 0,
 		programsLinked: 0,
 		pmremProgramsLinked: 0,
+		ggxProgramsLinked: 0,
+		equirectProgramsLinked: 0,
 		pmremProgramsCreated: 0,
 		blockingProgramQueries: 0,
 	};
@@ -308,6 +340,7 @@ export function installEnvironmentMapProbe() {
 	// programs
 	const shaderSources = new WeakMap<WebGLShader, string>();
 	const pmremPrograms = new WeakSet<WebGLProgram>();
+	const programKinds = new WeakMap<WebGLProgram, "ggx" | "equirect">();
 	const shaderSource = gl.shaderSource.bind(gl);
 	gl.shaderSource = (shader: WebGLShader, source: string) => {
 		shaderSources.set(shader, source);
@@ -323,12 +356,19 @@ export function installEnvironmentMapProbe() {
 			pmremPrograms.add(program);
 			counters.pmremProgramsCreated++;
 		}
+		if (source.includes("SHADER_NAME PMREMGGXConvolution"))
+			programKinds.set(program, "ggx");
+		else if (source.includes("SHADER_NAME EquirectangularToCubeUV"))
+			programKinds.set(program, "equirect");
 		return attachShader(program, shader);
 	};
 	const linkProgram = gl.linkProgram.bind(gl);
 	gl.linkProgram = (program: WebGLProgram) => {
 		counters.programsLinked++;
 		if (pmremPrograms.has(program)) counters.pmremProgramsLinked++;
+		const kind = programKinds.get(program);
+		if (kind === "ggx") counters.ggxProgramsLinked++;
+		else if (kind === "equirect") counters.equirectProgramsLinked++;
 		return linkProgram(program);
 	};
 	const getProgramParameter = gl.getProgramParameter.bind(gl);

@@ -2,6 +2,7 @@ import {
 	type ISceneChanges,
 	type ITreeNode,
 } from "@shapediver/viewer.shared.types";
+import {currentEditCount} from "./version";
 
 /** A node and what the index computed for it. */
 export interface ITreeNodeIndexEntry<T> {
@@ -31,6 +32,8 @@ export class TreeNodeIndex<T> {
 	/** What the next list of entries has to do: nothing, filter or walk. */
 	private _order: "kept" | "filter" | "walk" = "walk";
 	private _version = 0;
+	/** The edit count the entries were last made or updated for. */
+	private _editCount: number | undefined;
 
 	constructor(
 		private readonly _compute: (node: ITreeNode) => T | undefined,
@@ -73,6 +76,22 @@ export class TreeNodeIndex<T> {
 			if (this.isAttached(node, root)) this.update(node);
 	}
 
+	/**
+	 * Compute every node of the tree again, unless the index was made by
+	 * `rebuild` and no node was edited since (new version, structure change
+	 * or noted change, versioned or not): the entries are still right
+	 * (SS-10649). `apply` does not count: an edit without a version before it
+	 * may not be in its nodes.
+	 */
+	public refresh(root: ITreeNode): void {
+		if (
+			this._editCount !== undefined &&
+			this._editCount === currentEditCount()
+		)
+			return;
+		this.rebuild(root);
+	}
+
 	/** The entries in tree order. */
 	public entries(root: ITreeNode): readonly ITreeNodeIndexEntry<T>[] {
 		if (this._ordered === undefined || this._order === "walk") {
@@ -102,6 +121,7 @@ export class TreeNodeIndex<T> {
 		this._ordered = undefined;
 		this._order = "walk";
 		this._version++;
+		this._editCount = currentEditCount();
 	}
 
 	private isAttached(node: ITreeNode, root: ITreeNode): boolean {

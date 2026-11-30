@@ -153,9 +153,9 @@ export class IntersectionManager implements IIntersectionEngine {
 				if (!this._indexBuilt) return;
 				const changes = (<IViewportUpdatedEvent>e).sceneChanges;
 				// Without the nodes a scene update went through, the
-				// whole tree is read.
+				// whole tree is read, unless no node got a new version.
 				if (changes) this._index.apply(changes, this._tree.root);
-				else this._index.rebuild(this._tree.root);
+				else this._index.refresh(this._tree.root);
 			},
 		);
 	}
