@@ -69,6 +69,7 @@ describe("settings V7.2", () => {
 			physicalGemFresnel: false,
 			gemExitRefraction: "legacy",
 			gemEnvironmentMapLookup: "metal",
+			gemExitPointSearch: "legacy",
 			gemInternalLight: "legacy",
 			gemLighting: "all",
 			gemEnvironmentMapIntensity: 1,
@@ -232,6 +233,7 @@ describe("settings V7.2", () => {
 			(s) => delete (s.material as any).physicalGemFresnel,
 			(s) => delete (s.material as any).gemExitRefraction,
 			(s) => delete (s.material as any).gemEnvironmentMapLookup,
+			(s) => delete (s.material as any).gemExitPointSearch,
 			(s) => delete (s.material as any).gemInternalLight,
 			(s) => delete (s.material as any).gemLighting,
 			(s) => delete (s.material as any).gemEnvironmentMapIntensity,
@@ -283,6 +285,8 @@ describe("settings V7.2", () => {
 			(s) => ((s.material as any).gemExitRefraction = true),
 			(s) => ((s.material as any).gemEnvironmentMapLookup = "reflected"),
 			(s) => ((s.material as any).gemEnvironmentMapLookup = true),
+			(s) => ((s.material as any).gemExitPointSearch = "closest"),
+			(s) => ((s.material as any).gemExitPointSearch = true),
 			(s) => ((s.material as any).gemInternalLight = "reference"),
 			(s) => ((s.material as any).gemInternalLight = false),
 			(s) => ((s.material as any).gemLighting = 5),
@@ -352,6 +356,7 @@ describe("settings V7.2", () => {
 		expect(converted.material.physicalGemFresnel).toBe(false);
 		expect(converted.material.gemExitRefraction).toBe("legacy");
 		expect(converted.material.gemEnvironmentMapLookup).toBe("metal");
+		expect(converted.material.gemExitPointSearch).toBe("legacy");
 		expect(converted.material.gemInternalLight).toBe("legacy");
 		expect(converted.material.gemLighting).toBe("all");
 		expect(converted.material.gemEnvironmentMapIntensity).toBe(1);
@@ -408,6 +413,7 @@ describe("settings V7.2", () => {
 		settingsV7_1.material.physicalGemFresnel = true;
 		settingsV7_1.material.gemExitRefraction = "physical";
 		settingsV7_1.material.gemEnvironmentMapLookup = "mirrored";
+		settingsV7_1.material.gemExitPointSearch = "exact";
 		settingsV7_1.material.gemInternalLight = "lossy";
 		settingsV7_1.material.gemLighting = "environment";
 		settingsV7_1.material.gemEnvironmentMapIntensity = 1.5;
@@ -449,6 +455,7 @@ describe("settings V7.2", () => {
 		expect(converted.material.physicalGemFresnel).toBe(true);
 		expect(converted.material.gemExitRefraction).toBe("physical");
 		expect(converted.material.gemEnvironmentMapLookup).toBe("mirrored");
+		expect(converted.material.gemExitPointSearch).toBe("exact");
 		expect(converted.material.gemInternalLight).toBe("lossy");
 		expect(converted.material.gemLighting).toBe("environment");
 		expect(converted.material.gemEnvironmentMapIntensity).toBe(1.5);
@@ -532,6 +539,7 @@ describe("settings V7.2", () => {
 		expect(converted.material).not.toHaveProperty(
 			"gemEnvironmentMapLookup",
 		);
+		expect(converted.material).not.toHaveProperty("gemExitPointSearch");
 		expect(converted.material).not.toHaveProperty("gemInternalLight");
 		expect(converted.material).not.toHaveProperty("gemLighting");
 		expect(converted.material).not.toHaveProperty(

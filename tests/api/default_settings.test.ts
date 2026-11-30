@@ -29,6 +29,7 @@ const readOptions = () => {
 		physicalGemFresnel: viewport.physicalGemFresnel,
 		gemExitRefraction: viewport.gemExitRefraction,
 		gemEnvironmentMapLookup: viewport.gemEnvironmentMapLookup,
+		gemExitPointSearch: viewport.gemExitPointSearch,
 		gemInternalLight: viewport.gemInternalLight,
 		gemLighting: viewport.gemLighting,
 		gemEnvironmentMapIntensity: viewport.gemEnvironmentMapIntensity,
@@ -75,6 +76,7 @@ const OLD_LOOK = {
 	physicalGemFresnel: false,
 	gemExitRefraction: "legacy",
 	gemEnvironmentMapLookup: "metal",
+	gemExitPointSearch: "legacy",
 	gemInternalLight: "legacy",
 	gemLighting: "all",
 	gemEnvironmentMapIntensity: 1,
@@ -109,6 +111,8 @@ const NEW_LOOK = {
 	gemExitRefraction: "legacy",
 	// the mirrored environment lookup is an option (SS-10718)
 	gemEnvironmentMapLookup: "metal",
+	// only the jewelry preset reads the exit facet again at the hit point (SS-10719)
+	gemExitPointSearch: "legacy",
 	// only the jewelry preset uses the lossy inner light model (SS-10705)
 	gemInternalLight: "legacy",
 	gemLighting: "environment",
@@ -181,6 +185,8 @@ test.describe("Default settings", () => {
 			environmentMapSquaredRoughnessBend: true,
 			// rays leave the stones by Snell's law (SS-10704)
 			gemExitRefraction: "physical",
+			// the exit facet is read again at the hit point (SS-10719)
+			gemExitPointSearch: "reference",
 			// light inside gems is lost at every bounce (SS-10705)
 			gemInternalLight: "lossy",
 			hdr: true,
