@@ -58,6 +58,17 @@ export function currentSerial(): number {
 }
 
 /**
+ * Counts an edit that has no new version or noted kind, for a property that
+ * the indexes of the tree read (`intersectionTest`, `excludeViewports`,
+ * `restrictViewports`, an interaction group).
+ *
+ * @internal
+ */
+export function markEdit(): void {
+	clock.edits++;
+}
+
+/**
  * The number of edits so far: every new version of a node or its data and
  * every change kind a node notes, recorded or not. A reader that keeps it knows later that no
  * node was edited since (SS-10649): unlike the clock, it does not move when

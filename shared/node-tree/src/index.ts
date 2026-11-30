@@ -57,6 +57,7 @@ import {
 import {
 	currentEditCount,
 	currentSerial,
+	markEdit,
 	markTreeRead,
 	nextRevision,
 	nextSerial,
@@ -104,6 +105,7 @@ export {
 	currentEditCount,
 	currentSerial,
 	dataChangeKind,
+	markEdit,
 	markTreeRead,
 	nextRevision,
 	nextSerial,

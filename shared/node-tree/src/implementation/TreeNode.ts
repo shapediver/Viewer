@@ -19,6 +19,7 @@ import {
 import {
 	currentSerial,
 	lastReadSerial,
+	markEdit,
 	markTreeRead,
 	nextSerial,
 	nextSerialIfRead,
@@ -190,6 +191,7 @@ export class TreeNode implements ITreeNode {
 
 	public set excludeViewports(value: string[]) {
 		this._excludeViewports = value;
+		markEdit();
 	}
 
 	public get id(): string {
@@ -202,6 +204,7 @@ export class TreeNode implements ITreeNode {
 
 	public set intersectionTest(value: boolean) {
 		this._intersectionTest = value;
+		markEdit();
 	}
 
 	public get name(): string {
@@ -262,6 +265,7 @@ export class TreeNode implements ITreeNode {
 
 	public set restrictViewports(value: string[]) {
 		this._restrictViewports = value;
+		markEdit();
 	}
 
 	/**
