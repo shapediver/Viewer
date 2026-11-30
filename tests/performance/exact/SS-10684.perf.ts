@@ -78,7 +78,11 @@ test.describe("SS-10684 one prefilter program per .hdr", () => {
 		const {result, counters} = await load(page, HDR.c.url);
 		const detail = JSON.stringify({result, counters});
 		expect(result.status, detail).toBe("end");
-		// documents the fallback: the guess (256) and the real size (128)
-		expect(counters.ggxProgramsLinked, detail).toBe(2);
+		// documents the fallback: the guess (256) and the real size (128).
+		// Without parallel compile (SwiftShader) the guess links nothing.
+		const parallel = await page.evaluate(
+			() => (window as any).__perf.env.parallel,
+		);
+		expect(counters.ggxProgramsLinked, detail).toBe(parallel ? 2 : 1);
 	});
 });
