@@ -229,9 +229,11 @@ export class GeometryLoader implements ILoader {
 		const occurrenceKey = `${parentNode.id}:${geometry.id}`;
 		const occurrenceEffect = geometry.effectMaterialFor(parentNode.id);
 		if (occurrenceEffect) {
-			const effectMaterial = this._renderingEngine.materialLoader
-				.load(occurrenceEffect, materialSettings)
-				.clone();
+			// the group clones it once and keeps the clone
+			const effectMaterial = this._renderingEngine.materialLoader.load(
+				occurrenceEffect,
+				materialSettings,
+			);
 			this._renderingEngine.instanceGroupManager.setMaterialOverride(
 				geometry.id,
 				effectMaterial,
@@ -253,9 +255,11 @@ export class GeometryLoader implements ILoader {
 					occurrenceKey,
 				)
 			) {
-				const overrideMaterial = this._renderingEngine.materialLoader
-					.load(incomingMaterialData, materialSettings)
-					.clone();
+				const overrideMaterial =
+					this._renderingEngine.materialLoader.load(
+						incomingMaterialData,
+						materialSettings,
+					);
 				this._renderingEngine.instanceGroupManager.setMaterialOverride(
 					geometry.id,
 					overrideMaterial,
@@ -909,12 +913,11 @@ export class GeometryLoader implements ILoader {
 				(this._renderingEngine.type === RENDERER_TYPE.ATTRIBUTES &&
 					(incomingMaterialData?.opacity ?? 1) < 1)
 			) {
-				const overrideMaterial = this._renderingEngine.materialLoader
-					.load(
+				const overrideMaterial =
+					this._renderingEngine.materialLoader.load(
 						incomingMaterialData || geometry,
 						instancedMaterialSettings,
-					)
-					.clone();
+					);
 				this._renderingEngine.instanceGroupManager.setMaterialOverride(
 					geometry.id,
 					overrideMaterial,
@@ -987,9 +990,11 @@ export class GeometryLoader implements ILoader {
 					occurrenceKey,
 				)
 			) {
-				const overrideMaterial = this._renderingEngine.materialLoader
-					.load(incomingMaterialData, instancedMaterialSettings)
-					.clone();
+				const overrideMaterial =
+					this._renderingEngine.materialLoader.load(
+						incomingMaterialData,
+						instancedMaterialSettings,
+					);
 				this._renderingEngine.instanceGroupManager.setMaterialOverride(
 					geometry.id,
 					overrideMaterial,

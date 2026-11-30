@@ -1,13 +1,18 @@
-import {type IMaterialAbstractData, type IViewportApi} from "@shapediver/viewer";
+import {
+	type IMaterialAbstractData,
+	type IViewportApi,
+} from "@shapediver/viewer";
 import {type ITreeNode, Tree} from "@shapediver/viewer.shared.node-tree";
 import {
 	EventEngine,
 	EVENTTYPE,
-	Logger} from "@shapediver/viewer.shared.services";
+	Logger,
+} from "@shapediver/viewer.shared.services";
 import {
 	type IIntersectionDefinition,
 	type IRay,
-	type IRayTracingIntersection} from "@shapediver/viewer.shared.types";
+	type IRayTracingIntersection,
+} from "@shapediver/viewer.shared.types";
 
 import {type IMultiSelectEvent} from "../../interfaces/events/IMultiSelectEvent";
 import {INTERACTION_STATE} from "../../interfaces/IInteractionEngine";
@@ -355,13 +360,7 @@ export class MultiSelectManager extends AbstractInteractionManager {
 		this.#interactionEffectTokens.push(token);
 		this.#groupInteractionEffectToken[this.#nodes.length - 1] = groupTokens;
 
-		InteractionManagerUtils.updateViewport(
-			this.viewport,
-			intersection.node,
-			this.#groupedNodes
-				? this.#groupedNodes[this.#nodes.length - 1]
-				: undefined,
-		);
+		InteractionManagerUtils.updateViewport(this.viewport);
 		this.#eventEngine.emitEvent(EVENTTYPE.INTERACTION.MULTI_SELECT_ON, {
 			viewportId: this.viewport.id,
 			nodes: this.#nodes,
@@ -412,11 +411,7 @@ export class MultiSelectManager extends AbstractInteractionManager {
 			this.interactionEffectUtils,
 		);
 
-		InteractionManagerUtils.updateViewport(
-			this.viewport!,
-			node,
-			this.#groupedNodes[index],
-		);
+		InteractionManagerUtils.updateViewport(this.viewport!);
 
 		// Store the grouped nodes before removing from arrays for the event
 		const groupedNodes = this.#groupedNodes[index];
