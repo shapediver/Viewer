@@ -180,6 +180,7 @@ export const materialSettingsSchemaV7_2 = materialSettingsSchema.extend({
 	physicalGemDispersion: z.boolean(),
 	physicalGemFresnel: z.boolean(),
 	gemExitRefraction: z.enum(["legacy", "physical"]),
+	gemEnvironmentMapLookup: z.enum(["metal", "mirrored"]),
 	gemInternalLight: z.enum(["legacy", "lossy"]),
 	gemLighting: z.enum(["all", "firstSurface", "environment"]),
 	gemEnvironmentMapIntensity: z.number().min(0),

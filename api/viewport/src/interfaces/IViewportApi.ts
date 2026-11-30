@@ -304,6 +304,12 @@ export interface IViewportApi {
 	 */
 	gemExitRefraction: "legacy" | "physical";
 	/**
+	 * How a gem looks up the environment map. (default: "metal", the legacy look)
+	 * "metal" shows the environment in the same direction as the polished metal next to the gem.
+	 * "mirrored" looks up the outer reflection at the opposite direction and negates the vertical component (world z) of every lookup for light leaving the gem. The gem then shows the environment mirrored compared with the metal, as other gem renderers do, and other facets light up. On an environment that differs between top and bottom (sky above, floor below), the gem shows the floor where the sky is expected.
+	 */
+	gemEnvironmentMapLookup: "metal" | "mirrored";
+	/**
 	 * How light is weighted inside gems. (default: "legacy", the legacy look)
 	 * "legacy" uses Schlick Fresnel weights, and after the last bounce the rest of the light always continues along the reflected direction.
 	 * "lossy" uses Fresnel weights from an approximation of the environment BRDF at roughness 0. Less light is carried on at every bounce than in "legacy", light may already leave at the first inner hit, and after the last bounce only totally reflected light continues, along its unreflected direction. Other facets light up and the stones get slightly darker. It replaces the weights of `physicalGemFresnel`.

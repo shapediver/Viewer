@@ -200,9 +200,9 @@ ${sceneAmbient}
         #endif
     #endif
     #if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )
-        radiance += getIBLRadianceVariation( currentGeometryViewDir, currentGeometryNormal, material.roughness );
+        radiance += getIBLRadianceVariation( currentGeometryViewDir, currentGeometryNormal, material.roughness, depth < 0 );
         #ifdef USE_CLEARCOAT
-            clearcoatRadiance += getIBLRadianceVariation( currentGeometryViewDir, currentGeometryClearcoatNormal, material.clearcoatRoughness );
+            clearcoatRadiance += getIBLRadianceVariation( currentGeometryViewDir, currentGeometryClearcoatNormal, material.clearcoatRoughness, depth < 0 );
         #endif
     #endif
 
@@ -399,12 +399,21 @@ uniform float gemEnvMapIntensity;
 // space (no inverseTransformDirection with the view matrix, which would turn the
 // environment with the camera). The rotation and the LDR axis swap are the ones
 // of the patched envmap_physical_pars_fragment, so a gem sees the environment in
-// the same direction as the metal next to it.
-vec3 getIBLRadianceVariation( const in vec3 viewDir, const in vec3 normal, const in float roughness ) {
+// the same direction as the metal next to it (unless GEM_MIRRORED_LOOKUP is defined;
+// outer tells the outer reflection from the light leaving the stone).
+vec3 getIBLRadianceVariation( const in vec3 viewDir, const in vec3 normal, const in float roughness, const in bool outer ) {
 	#if defined( ENVMAP_TYPE_CUBE_UV )
 		vec3 reflectVec = reflect( - viewDir, normal );
 		// Mixing the reflection with the normal is more accurate and keeps rough objects from gathering light from behind their tangent plane.
 		reflectVec = normalize( mix( reflectVec, normal, pow4( roughness ) ) );
+		#ifdef GEM_MIRRORED_LOOKUP
+			// gemEnvironmentMapLookup "mirrored": the outer reflection looks up the opposite direction, light leaving the stone has its vertical component (world z) negated
+			if ( outer ) {
+				reflectVec = - reflectVec;
+			} else {
+				reflectVec.z = - reflectVec.z;
+			}
+		#endif
 		#ifdef ENVMAP_TYPE_LDR
 			vec3 rotatedReflectVec = vec3( envMapRotation * reflectVec ).xzy;
 			vec4 envMapColor = textureCubeUV( envMap, vec3( rotatedReflectVec.xy, -rotatedReflectVec.z ), roughness );

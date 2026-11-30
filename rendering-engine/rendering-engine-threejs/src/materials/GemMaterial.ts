@@ -25,6 +25,9 @@ const GEM_LIGHTING_DEFINES: {[key in GemLighting]?: string} = {
  */
 export type GemExitRefraction = "legacy" | "physical";
 
+/** How a gem looks up the environment map, see {@link GemMaterial.environmentMapLookup}. */
+export type GemEnvironmentMapLookup = "metal" | "mirrored";
+
 /**
  * How light is weighted inside a gem.
  * "legacy": Schlick Fresnel weights; after the last bounce the rest of the
@@ -59,6 +62,8 @@ export interface GemMaterialParameters extends MeshPhysicalMaterialParameters {
 	physicalFresnel?: boolean | undefined;
 	/** See {@link GemMaterial.exitRefraction}. */
 	exitRefraction?: GemExitRefraction | undefined;
+	/** See {@link GemMaterial.environmentMapLookup}. */
+	environmentMapLookup?: GemEnvironmentMapLookup | undefined;
 	/** See {@link GemMaterial.internalLight}. */
 	internalLight?: GemInternalLight | undefined;
 	/** See {@link GemMaterial.lighting}. */
@@ -117,6 +122,10 @@ export class GemMaterial extends MeshPhysicalMaterial {
 	public physicalFresnel: boolean = false;
 	/** How a ray bends when it leaves the stone, see {@link GemExitRefraction}. */
 	public exitRefraction: GemExitRefraction = "legacy";
+	/**
+	 * How the stone looks up the environment map. "metal": like the metal next to it. "mirrored": the outer reflection looks up the opposite direction and light leaving the stone has its vertical component negated.
+	 */
+	public environmentMapLookup: GemEnvironmentMapLookup = "metal";
 	/** How light is weighted inside the stone, see {@link GemInternalLight}. */
 	public internalLight: GemInternalLight = "legacy";
 	/** Which lights shade the gem, see {@link GemLighting}. */
@@ -161,6 +170,7 @@ export class GemMaterial extends MeshPhysicalMaterial {
 		let physicalDispersion = false;
 		let physicalFresnel = false;
 		let exitRefraction: GemExitRefraction = "legacy";
+		let environmentMapLookup: GemEnvironmentMapLookup = "metal";
 		let internalLight: GemInternalLight = "legacy";
 		let lighting: GemLighting = "all";
 
@@ -369,6 +379,25 @@ export class GemMaterial extends MeshPhysicalMaterial {
 					this.needsUpdate = true;
 				},
 			},
+			environmentMapLookup: {
+				get: function () {
+					return environmentMapLookup;
+				},
+				set: function (v) {
+					environmentMapLookup =
+						v === "mirrored" ? "mirrored" : "metal";
+					// compare with the define, see physicalDispersion
+					const wanted = environmentMapLookup === "mirrored";
+					const defined = "GEM_MIRRORED_LOOKUP" in this.defines;
+					if (wanted === defined) return;
+					if (wanted) {
+						this.defines.GEM_MIRRORED_LOOKUP = "";
+					} else {
+						delete this.defines.GEM_MIRRORED_LOOKUP;
+					}
+					this.needsUpdate = true;
+				},
+			},
 			internalLight: {
 				get: function () {
 					return internalLight;
@@ -481,6 +510,7 @@ export class GemMaterial extends MeshPhysicalMaterial {
 		this.physicalDispersion = params.physicalDispersion || false;
 		this.physicalFresnel = params.physicalFresnel || false;
 		this.exitRefraction = params.exitRefraction || "legacy";
+		this.environmentMapLookup = params.environmentMapLookup || "metal";
 		this.internalLight = params.internalLight || "legacy";
 		this.lighting = params.lighting || "all";
 		this.gemEnvMapIntensity = params.gemEnvMapIntensity ?? 1;
@@ -520,6 +550,7 @@ export class GemMaterial extends MeshPhysicalMaterial {
 		this.physicalDispersion = source.physicalDispersion;
 		this.physicalFresnel = source.physicalFresnel;
 		this.exitRefraction = source.exitRefraction;
+		this.environmentMapLookup = source.environmentMapLookup;
 		this.internalLight = source.internalLight;
 		this.lighting = source.lighting;
 		this.gemEnvMapIntensity = source.gemEnvMapIntensity;
