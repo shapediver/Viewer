@@ -299,6 +299,9 @@ export class InstanceGroupManager {
 		const group = this._groups.get(instanceHash);
 		if (!group) return false;
 
+		// The override is gone with the node: no other effect may move it
+		// into an override mesh while the effects are removed.
+		group.materialOverrides.delete(nodeId);
 		// Remove from effect first if applicable
 		const effectKeys = [...(group.nodeEffects.get(nodeId) ?? [])];
 		for (const effectKey of effectKeys)
@@ -374,6 +377,7 @@ export class InstanceGroupManager {
 			if (effectMesh && !meshes.includes(effectMesh))
 				meshes.push(effectMesh);
 		}
+		this.commitBounds();
 		return meshes;
 	}
 
@@ -391,6 +395,7 @@ export class InstanceGroupManager {
 			this._removeKeyFromEffect(group, node, nodeId, effectKey);
 			this._renderingEngine.sceneTreeManager.recordChannel("material");
 		}
+		this.commitBounds();
 	}
 
 	/**
@@ -838,7 +843,10 @@ export class InstanceGroupManager {
 		let drawCallCount = 0;
 		this._groups.forEach((group) => {
 			instanceCount += group.nodeMatrices.size;
-			effectMeshCount += group.effectMeshes.size;
+			// kept empty highlight meshes are not active
+			group.effectMeshes.forEach((mesh) => {
+				if (mesh.count > 0) effectMeshCount++;
+			});
 			if (group.defaultMesh.count > 0) drawCallCount++;
 			group.effectMeshes.forEach((mesh) => {
 				if (mesh.count > 0) drawCallCount++;
@@ -1240,6 +1248,10 @@ export class InstanceGroupManager {
 		);
 		effectMesh.userData.hasMaterialOverride =
 			overrideMaterial !== undefined;
+		// tells the loader this is an effect material, not a default copy
+		if (overrideMaterial)
+			(effectMesh.material as THREE.Material).userData.highlightOverride =
+				true;
 		effectMesh.count = 0;
 		effectMesh.frustumCulled = true;
 		effectMesh.matrixAutoUpdate = false;
