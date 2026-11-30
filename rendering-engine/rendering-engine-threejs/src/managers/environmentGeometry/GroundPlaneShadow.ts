@@ -52,6 +52,11 @@ export class GroundPlaneShadow implements IEnvironmentGeometry {
 		this.assignGroundPlaneShadowColor(value);
 	}
 
+	/** The object that holds the ground plane shadow. */
+	public get object(): SDObject {
+		return this._groundPlaneShadowObject;
+	}
+
 	public get visible(): boolean {
 		return this._groundPlaneShadow.visible;
 	}

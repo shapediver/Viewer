@@ -272,6 +272,7 @@ export class SettingsManager {
 				accumulationMode?: "display" | "hdr";
 				ambientOcclusionWhileMoving?: boolean;
 				softShadowsWhileMoving?: boolean;
+				shadowFilter?: "smooth" | "hard";
 				maximumRenderingSize?: {width: number; height: number};
 				maximumRenderingSizeMobile?: {width: number; height: number};
 			};
@@ -285,6 +286,7 @@ export class SettingsManager {
 				rendering.ambientOcclusionWhileMoving;
 			currentRendering.softShadowsWhileMoving =
 				rendering.softShadowsWhileMoving;
+			currentRendering.shadowFilter = rendering.shadowFilter;
 			currentRendering.maximumRenderingSize =
 				rendering.maximumRenderingSize;
 			currentRendering.maximumRenderingSizeMobile =

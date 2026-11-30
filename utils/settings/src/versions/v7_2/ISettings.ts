@@ -117,6 +117,14 @@ export interface ISettings extends IGlobalSettings {
 		 */
 		softShadowsWhileMoving: boolean;
 		/**
+		 * How the shadow of a light is filtered.
+		 * "smooth": the shadow edge is smoothed (3×3 filter, 16 shadow-map reads per pixel).
+		 * "hard": one shadow-map read per pixel, a hard (aliased) edge, and no soft shadows;
+		 * `softShadows` has no effect then. The programs are smaller and faster to compile.
+		 * Settings converted from before 7.2 use "smooth".
+		 */
+		shadowFilter: "smooth" | "hard";
+		/**
 		 * The largest drawing buffer on desktop devices, in physical pixels
 		 * (after the device pixel ratio). A larger viewport is rendered at this size and scaled up.
 		 * Settings converted from before 7.2 use 1920x1080.

@@ -109,6 +109,10 @@ float getShadow( sampler2D shadowMap, vec2 shadowMapSize, float shadowIntensity,
     bool frustumTest = inFrustum && shadowCoord.z <= 1.0;
 
     if ( frustumTest ) {
+        #ifdef SDV_HARD_SHADOWS
+        // shadowFilter "hard": one shadow-map read (SS-10690)
+        float pcfShadow = getPCSSDepthCompare( shadowMap, shadowCoord.xy, shadowCoord.z );
+        #else
         vec2 texelSize = vec2( 1.0 / 1024.0 );
         float dx = texelSize.x;
         float dy = texelSize.y;
@@ -141,6 +145,7 @@ float getShadow( sampler2D shadowMap, vec2 shadowMapSize, float shadowIntensity,
                       f.x ),
                  f.y )
         ) * ( 1.0 / 9.0 );
+        #endif
 
         #ifdef SDV_SOFT_SHADOWS
             if ( blending == 0.0 ) pcfShadow = mix( 1.0, pcfShadow, shadowIntensity );

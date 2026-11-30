@@ -36,21 +36,42 @@ import {
 const IDENTITY_TOLERANCE = 1e-4;
 
 /**
+ * Translation tolerance per unit of distance of the object from the origin.
+ * The translation of a tool at rest is off by about 2-3e-8 times that
+ * distance (float32 coordinates), so 1e-6 leaves a margin of more than 30
+ * and still lets a move of 0.015 units at 15,000 units through.
+ */
+const TRANSLATION_TOLERANCE = 1e-6;
+
+/**
  * The identity matrix if the given matrix is the identity up to rounding
  * errors (see {@link IDENTITY_TOLERANCE}), the given matrix otherwise.
+ * The matrix is snapped as a whole: one entry outside its tolerance returns
+ * the given matrix.
  *
  * @param extent The distance of the object from the origin: the rounding
  * errors of the translation grow with it (the rotation errors applied around
- * the position of the object, float32 coordinates).
+ * the position of the object, float32 coordinates). The translation
+ * tolerance is (TRANSLATION_TOLERANCE + linear deviation) * max(1, extent):
+ * the linear deviation is the largest distance of an entry of the 3x3 part
+ * from the identity, because rotation noise around a far pivot shows up as
+ * a translation of about that deviation times the distance.
  */
 const snapToIdentity = (matrix: mat4, extent: number): mat4 => {
 	const identity = mat4.create();
+	let linearDeviation = 0;
+	for (const i of [0, 1, 2, 4, 5, 6, 8, 9, 10])
+		linearDeviation = Math.max(
+			linearDeviation,
+			Math.abs(matrix[i] - identity[i]),
+		);
 	for (let i = 0; i < 16; i++) {
 		// the translation (identity 0) against the distance of the object,
 		// the other entries relative to their value
 		const tolerance =
 			i >= 12 && i <= 14
-				? IDENTITY_TOLERANCE * Math.max(1, extent)
+				? (TRANSLATION_TOLERANCE + linearDeviation) *
+					Math.max(1, extent)
 				: IDENTITY_TOLERANCE * Math.max(1, Math.abs(matrix[i]));
 		if (Math.abs(matrix[i] - identity[i]) > tolerance) return matrix;
 	}
