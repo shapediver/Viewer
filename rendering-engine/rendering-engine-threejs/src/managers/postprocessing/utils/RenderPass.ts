@@ -7,21 +7,39 @@
 import {ClearPass, OverrideMaterialManager, Pass} from "postprocessing";
 import {
 	Camera,
-	Line,
-	LineLoop,
-	LineSegments,
 	Material,
 	Mesh,
-	MeshPhysicalMaterial,
-	MeshStandardMaterial,
-	Object3D,
-	Points,
 	Scene,
 	WebGLRenderer,
 	WebGLRenderTarget,
 } from "three";
-import {GemMaterial} from "../../../materials/GemMaterial";
-import {SpecularGlossinessMaterial} from "../../../materials/SpecularGlossinessMaterial";
+import {
+	getRenderDepth,
+	setVisibleDuringRender,
+} from "../../../objects/SDObject";
+import {
+	type SceneCacheChannel,
+	SceneCacheGuard,
+	sceneOwner,
+} from "../../sceneTree/SceneCacheGuard";
+import {
+	buildNormalPassList,
+	isListStale,
+	type NormalPassList,
+} from "./NormalPassList";
+
+/** The channels of the scene state that change what the normal pass draws. */
+const WATCHED_CHANNELS: readonly SceneCacheChannel[] = [
+	"geometry",
+	"material",
+	"visibility",
+	"structure",
+	"environmentGeometry",
+	"materialSettings",
+	"rendererType",
+	"postProcessing",
+	"drawSet",
+];
 
 export class RenderPass extends Pass {
 	clearPass: ClearPass;
@@ -29,6 +47,38 @@ export class RenderPass extends Pass {
 	ignoreBackground: boolean;
 	skipShadowMapUpdate: boolean;
 	selection: any;
+
+	/**
+	 * Reuse the list of what this pass draws while the scene does not change
+	 * (SS-10620). `false` walks the scene in every frame, which gives the
+	 * reference picture for tests.
+	 *
+	 * @internal
+	 */
+	reuseList = true;
+	/** The pass also draws the gem mask, so the list holds the gem lists. */
+	collectGems = false;
+	/** Objects entered by the walk that built the list in the last render; 0 when it was reused. */
+	walkVisits = 0;
+	/** List builds since creation: scene changes, dynamic frames and stale lists. */
+	listBuilds = 0;
+	/** Times the render-list check found the list stale and the pass drew again. */
+	staleDetected = 0;
+	/** The number of objects the last list hides or swaps. */
+	get listLength(): number {
+		const list = this._list;
+		return list ? list.excluded.length + list.swap.length : 0;
+	}
+
+	private _list: NormalPassList | null = null;
+	private _guard: SceneCacheGuard | null | undefined;
+	private _guardScene: Scene | null = null;
+	/** The list of the render that runs now, for the gem mask that follows it. */
+	private _frameList: NormalPassList | null = null;
+	private _frameReused = false;
+	private _inputBuffer: WebGLRenderTarget | null = null;
+	private _cloneSet: Set<Material> | null = null;
+	private _cloneSource: Material[] | null = null;
 
 	/**
 	 * Constructs a new render pass.
@@ -270,53 +320,28 @@ export class RenderPass extends Pass {
 		deltaTime: number,
 		stencilTest: boolean,
 	) {
-		const materialsNotRenderer: Object3D[] = [];
-		this.scene.traverse(function (object: Object3D) {
-			if (object.visible === true) {
-				if (object instanceof Mesh && object.material) {
-					// a back and front pair has the same properties in both
-					const material = Array.isArray(object.material)
-						? object.material[0]
-						: object.material;
-					// physical, and the plain materials of the material
-					// loader that are standard since SS-10395 (they carry a
-					// cache key); not gems or specular-glossiness
-					if (
-						(material instanceof MeshPhysicalMaterial ||
-							(material instanceof MeshStandardMaterial &&
-								typeof material.userData.cacheKey ===
-									"string")) &&
-						!(material instanceof GemMaterial) &&
-						!(material instanceof SpecularGlossinessMaterial) &&
-						material.transparent
-					) {
-						materialsNotRenderer.push(object);
-						object.visible = false;
-					}
-				}
-				if (
-					object instanceof Line ||
-					object instanceof LineLoop ||
-					object instanceof LineSegments ||
-					object instanceof Points
-				) {
-					materialsNotRenderer.push(object);
-					object.visible = false;
-				}
-				if (object.userData.ambientOcclusion === false) {
-					materialsNotRenderer.push(object);
-					object.visible = false;
-				}
-			}
-		});
+		this.walkVisits = 0;
+		this._frameList = this.acquireList();
+		this._inputBuffer = inputBuffer;
 
+		// A drawn object that is not in the list (added without a signal)
+		// is found after the draw: build the list again and draw again.
+		if (this.drawWithState(renderer, true)) {
+			this.staleDetected++;
+			this.buildList(this._frameList!.cut);
+			this.drawWithState(renderer, false);
+		}
+		if (!this.collectGems) this._frameList = null;
+	}
+
+	/** {@link drawFrame} with the camera layer, background and shadow map settings of this pass. */
+	private drawWithState(renderer: WebGLRenderer, check: boolean): boolean {
 		const scene = this.scene;
 		const camera = this.camera;
 		const selection = this.selection;
 		const mask = camera.layers.mask;
 		const background = scene.background;
 		const shadowMapAutoUpdate = renderer.shadowMap.autoUpdate;
-		const renderTarget = this.renderToScreen ? null : inputBuffer;
 
 		if (selection !== null) {
 			camera.layers.set(selection.getLayer());
@@ -333,24 +358,229 @@ export class RenderPass extends Pass {
 			scene.background = null;
 		}
 
+		try {
+			return this.drawFrame(renderer, check);
+		} finally {
+			// Restore original values.
+			camera.layers.mask = mask;
+			scene.background = background;
+			renderer.shadowMap.autoUpdate = shadowMapAutoUpdate;
+		}
+	}
+
+	/**
+	 * The list of what this pass draws: reused while the scene does not
+	 * change, built by one walk otherwise.
+	 */
+	private acquireList(): NormalPassList {
+		const scene = this.scene;
+		const owner = sceneOwner(scene);
+		const cut = owner?.renderListCut ?? false;
+		this._frameReused = false;
+
+		if (this.reuseList && owner && getRenderDepth() === 0) {
+			if (this._guardScene !== scene) {
+				this._guardScene = scene;
+				this._guard = SceneCacheGuard.forScene(scene, WATCHED_CHANNELS);
+			}
+			const list = this._list;
+			if (
+				list &&
+				this._guard?.isValid() &&
+				list.cacheable &&
+				list.cut === cut &&
+				(list.withGems || !this.collectGems) &&
+				!isListStale(list)
+			) {
+				this._frameReused = true;
+				return list;
+			}
+		}
+
+		return this.buildList(cut);
+	}
+
+	private buildList(cut: boolean): NormalPassList {
+		const {list, visits} = buildNormalPassList(
+			this.scene,
+			cut,
+			this.collectGems,
+		);
+		this.walkVisits = visits;
+		this.listBuilds++;
+		this._list = list;
+		this._frameList = list;
+		this._frameReused = false;
+		// a scene that is not owned by the Viewer has no guard: never reused
+		this._guard?.markBuilt();
+		return list;
+	}
+
+	/**
+	 * Clear the target, hide what the normal pass leaves out, draw the
+	 * swapped scene and restore everything.
+	 *
+	 * @param check look for a drawn object that the list does not hold
+	 * @returns whether such an object was found
+	 */
+	private drawFrame(renderer: WebGLRenderer, check: boolean): boolean {
+		const manager = this.overrideMaterialManager;
+		const scene = this.scene;
+		const camera = this.camera;
+		const list = this._frameList!;
+		const reused = this._frameReused;
+		const excluded = list.excluded;
+		const workaround = OverrideMaterialManager.workaroundEnabled;
+		const inputBuffer = this._inputBuffer!;
+
 		if (this.clearPass.enabled) {
 			this.clearPass.render(renderer, inputBuffer, inputBuffer);
 		}
+		renderer.setRenderTarget(this.renderToScreen ? null : inputBuffer);
 
-		renderer.setRenderTarget(renderTarget);
-
-		if (this.overrideMaterialManager !== null) {
-			(<any>this.overrideMaterialManager).render(renderer, scene, camera);
-		} else {
-			renderer.render(scene, camera);
+		for (let i = 0; i < excluded.length; i++)
+			setVisibleDuringRender(excluded[i], false);
+		try {
+			if (manager === null) {
+				renderer.render(scene, camera);
+			} else if (workaround) {
+				const shadowMapEnabled = renderer.shadowMap.enabled;
+				renderer.shadowMap.enabled = false;
+				try {
+					const swap = list.swap;
+					// the override material manager's own swap, without its walk
+					const m = manager as any;
+					m.meshCount = 0;
+					for (let i = 0; i < swap.length; i++)
+						m.replaceMaterial(swap[i]);
+					renderer.render(scene, camera);
+				} finally {
+					const originals = (manager as any).originalMaterials as Map<
+						Mesh,
+						Material | Material[]
+					>;
+					for (const entry of originals) entry[0].material = entry[1];
+					originals.clear();
+					renderer.shadowMap.enabled = shadowMapEnabled;
+				}
+			} else {
+				(<any>manager).render(renderer, scene, camera);
+			}
+		} finally {
+			for (let i = 0; i < excluded.length; i++)
+				setVisibleDuringRender(excluded[i], true);
 		}
 
-		// Restore original values.
-		camera.layers.mask = mask;
-		scene.background = background;
-		renderer.shadowMap.autoUpdate = shadowMapAutoUpdate;
+		return (
+			check &&
+			reused &&
+			manager !== null &&
+			workaround &&
+			this.hasForeignItem(renderer, manager)
+		);
+	}
 
-		for (let i = 0; i < materialsNotRenderer.length; i++)
-			materialsNotRenderer[i].visible = true;
+	/** An item of the last render list of the scene that carries none of the normal materials. */
+	private hasForeignItem(
+		renderer: WebGLRenderer,
+		manager: OverrideMaterialManager,
+	): boolean {
+		const lists = (renderer as any).renderLists;
+		if (!lists) return false;
+		const renderList = lists.get(this.scene, 0);
+		const m = manager as any;
+		if (this._cloneSource !== m.materials) {
+			this._cloneSource = m.materials;
+			this._cloneSet = new Set<Material>([
+				...m.materials,
+				...m.materialsBackSide,
+				...m.materialsDoubleSide,
+				...m.materialsFlatShaded,
+				...m.materialsFlatShadedBackSide,
+				...m.materialsFlatShadedDoubleSide,
+			]);
+		}
+		const clones = this._cloneSet!;
+		for (const items of [
+			renderList.opaque,
+			renderList.transmissive,
+			renderList.transparent,
+		]) {
+			for (let i = 0; i < items.length; i++) {
+				const item = items[i];
+				if (item.object.isSprite) continue;
+				if (!clones.has(item.material)) return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Marks the pixels covered by gems with the given material, from the
+	 * list of this pass. Call right after {@link render}.
+	 */
+	renderGemMask(
+		renderer: WebGLRenderer,
+		maskMaterial: Material,
+		renderTarget: WebGLRenderTarget,
+	) {
+		this._frameList ??= this.acquireList();
+		for (let attempt = 0; attempt < 2; attempt++) {
+			const list = this._frameList;
+			if (list.gems.length === 0) break;
+			if (!this.drawGems(renderer, list, maskMaterial, renderTarget))
+				break;
+			if (attempt > 0 || !this._frameReused) break;
+			// the normal draw used the same stale list: draw both again
+			this.staleDetected++;
+			this.buildList(list.cut);
+			this.drawWithState(renderer, false);
+		}
+		this._frameList = null;
+	}
+
+	/** @returns whether the draw met an object that is not a listed gem */
+	private drawGems(
+		renderer: WebGLRenderer,
+		list: NormalPassList,
+		maskMaterial: Material,
+		renderTarget: WebGLRenderTarget,
+	): boolean {
+		const scene = this.scene;
+		const hidden = list.gemHidden;
+		for (let i = 0; i < hidden.length; i++)
+			setVisibleDuringRender(hidden[i], false);
+		const background = scene.background;
+		const overrideMaterial = scene.overrideMaterial;
+		const autoClear = renderer.autoClear;
+		const shadowMapAutoUpdate = renderer.shadowMap.autoUpdate;
+		try {
+			scene.overrideMaterial = maskMaterial;
+			scene.background = null;
+			renderer.autoClear = false;
+			renderer.shadowMap.autoUpdate = false;
+			renderer.setRenderTarget(renderTarget);
+			renderer.render(scene, this.camera);
+		} finally {
+			scene.overrideMaterial = overrideMaterial;
+			scene.background = background;
+			renderer.autoClear = autoClear;
+			renderer.shadowMap.autoUpdate = shadowMapAutoUpdate;
+			for (let i = 0; i < hidden.length; i++)
+				setVisibleDuringRender(hidden[i], true);
+		}
+		if (!this._frameReused) return false;
+		const lists = (renderer as any).renderLists;
+		if (!lists) return false;
+		const renderList = lists.get(scene, 0);
+		const gems = list.gemSet;
+		for (const items of [
+			renderList.opaque,
+			renderList.transmissive,
+			renderList.transparent,
+		])
+			for (let i = 0; i < items.length; i++)
+				if (!gems.has(items[i].object)) return true;
+		return false;
 	}
 }
