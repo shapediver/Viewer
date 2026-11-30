@@ -2,7 +2,8 @@ import {type Color} from "../../../types";
 import {type IMapData, type IMapDataPropertiesDefinition} from "./IMapData";
 import {
 	type IMaterialAbstractData,
-	type IMaterialAbstractDataPropertiesGeneric} from "./IMaterialAbstractData";
+	type IMaterialAbstractDataPropertiesGeneric,
+} from "./IMaterialAbstractData";
 
 // #region Type aliases (2)
 
@@ -18,7 +19,8 @@ export type IMaterialStandardDataPropertiesDefinition = Partial<
 // #region Interfaces (2)
 
 export interface IMaterialStandardData
-	extends IMaterialStandardDataPropertiesGeneric<IMapData>,
+	extends
+		IMaterialStandardDataPropertiesGeneric<IMapData>,
 		IMaterialAbstractData {
 	// #region Public Methods (2)
 
@@ -28,8 +30,9 @@ export interface IMaterialStandardData
 	// #endregion Public Methods (2)
 }
 
-interface IMaterialStandardDataPropertiesGeneric<T>
-	extends IMaterialAbstractDataPropertiesGeneric<T> {
+interface IMaterialStandardDataPropertiesGeneric<
+	T,
+> extends IMaterialAbstractDataPropertiesGeneric<T> {
 	// #region Properties (30)
 
 	attenuationColor: Color;
@@ -47,6 +50,12 @@ interface IMaterialStandardDataPropertiesGeneric<T>
 	metalness: number;
 	metalnessMap?: T;
 	metalnessRoughnessMap?: T;
+	/**
+	 * Whether the material receives screen space reflections (post-processing
+	 * effect `ssr`). Set it to `false` to render the material as without the
+	 * effect. Unset or `true`: the material receives them (default).
+	 */
+	receiveScreenSpaceReflections?: boolean;
 	roughness: number;
 	roughnessMap?: T;
 	sheen: number;

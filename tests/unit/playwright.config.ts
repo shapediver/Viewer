@@ -3,7 +3,7 @@ import {defineConfig} from "@playwright/test";
 /**
  * Node-only unit tests run by the Playwright runner. They import source files
  * and workspace packages (resolved to `dist/`), so build those first:
- * `npx lerna run build --scope @shapediver/viewer.rendering-engine.rendering-engine-threejs --include-dependencies`.
+ * `npx lerna run build --scope @shapediver/viewer.rendering-engine.rendering-engine-threejs --scope @shapediver/viewer.data-engine.material-engine --include-dependencies`.
  * No browser, no deployed viewer. `pnpm test` (tests/playwright.config.ts)
  * does not load this folder.
  */

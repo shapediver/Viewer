@@ -181,6 +181,8 @@ export class EnvironmentMapLoader implements ILoader {
 			type: ENVIRONMENT_MAP_TYPE;
 			isBuiltIn?: boolean;
 			resolved?: boolean;
+			/** SS-10504: prefilters the map again into its own target. */
+			refill?: () => Promise<void>;
 		};
 	} = {};
 	private readonly _eventEngine: EventEngine = EventEngine.instance;
@@ -317,6 +319,27 @@ export class EnvironmentMapLoader implements ILoader {
 		this._pmremGenerator?.dispose();
 		this._gaussianPmremGenerator?.dispose();
 		this._gaussianPmremGenerator = undefined;
+	}
+
+	/**
+	 * SS-10504: after a loss of the WebGL context, prefilter every loaded
+	 * `.hdr` map again into the target the materials already use. Six-image
+	 * maps keep their images and are prefiltered again by three.js itself.
+	 * Maps that are still loading prefilter on the restored context anyway.
+	 */
+	public async restorePrefilteredMaps(): Promise<void> {
+		if (this._disposed) return;
+		const refills: Promise<void>[] = [];
+		for (const name in this._environmentMaps) {
+			const refill = this._environmentMaps[name].refill;
+			if (refill) refills.push(refill());
+		}
+		const results = await Promise.allSettled(refills);
+		const failed = results.find(
+			(result): result is PromiseRejectedResult =>
+				result.status === "rejected",
+		);
+		if (failed) throw failed.reason;
 	}
 
 	public async load(name: string | string[]): Promise<boolean> {
@@ -663,12 +686,35 @@ export class EnvironmentMapLoader implements ILoader {
 								"equirect",
 							);
 							const texture = createHdrTexture(decoded);
-							const map =
-								pmremGenerator.fromEquirectangular(
-									texture,
-								).texture;
+							const target =
+								pmremGenerator.fromEquirectangular(texture);
+							const map = target.texture;
 							texture.dispose();
 							pmremGenerator.releaseTargets();
+							// SS-10504: the prefiltered map is the content of
+							// a render target, which a context loss empties.
+							// The source is not kept: the HTTP client usually
+							// still caches the response, else it is fetched.
+							this._environmentMaps[name].refill = async () => {
+								const response: HttpResponse<ArrayBuffer> =
+									(await this._httpClient.get(
+										url,
+										undefined,
+										true,
+									)) as HttpResponse<ArrayBuffer>;
+								const decoded = await getRgbeDecoder().decode(
+									response.data,
+								);
+								// the viewport closed meanwhile
+								if (this._disposed) return;
+								const source = createHdrTexture(decoded);
+								try {
+									pmremGenerator.refill(source, target);
+								} finally {
+									source.dispose();
+									pmremGenerator.releaseTargets();
+								}
+							};
 							this._environmentMaps[name].resolved = true;
 							resolve(map);
 						} else {
