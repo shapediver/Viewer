@@ -597,6 +597,7 @@ export class RenderingManager implements IManager {
 		// that do not cast get no material while it runs, so only the depth
 		// programs are built.
 		const swapped: [THREE.Mesh, THREE.Material | THREE.Material[]][] = [];
+		const seen = new Set<string>();
 		let depthCount = 0;
 		root.traverse((object) => {
 			const mesh = object as THREE.Mesh;
@@ -627,6 +628,13 @@ export class RenderingManager implements IManager {
 				if (list && !(Array.isArray(list) && list.length === 0))
 					depth = list;
 			}
+			// One object per program variant: the depth program depends on
+			// the kind of object, the sides and the geometry attributes.
+			if (depth) {
+				const key = this.shadowDepthKey(mesh, depth);
+				if (seen.has(key)) depth = null;
+				else seen.add(key);
+			}
 			swapped.push([mesh, material]);
 			(mesh as {material: unknown}).material = depth;
 			if (depth) depthCount++;
@@ -653,6 +661,45 @@ export class RenderingManager implements IManager {
 			this._compileRenderTarget.dispose();
 			restore();
 		}
+	}
+
+	/**
+	 * What the program of the depth material depends on, besides the
+	 * material: the kind of object and the geometry attributes.
+	 */
+	private shadowDepthKey(
+		mesh: THREE.Mesh,
+		depth: THREE.Material | THREE.Material[],
+	): string {
+		const object = mesh as THREE.Mesh &
+			Partial<{
+				isBatchedMesh: boolean;
+				isInstancedMesh: boolean;
+				isSkinnedMesh: boolean;
+				isLine: boolean;
+				isPoints: boolean;
+				instanceColor: unknown;
+				_colorsTexture: unknown;
+				morphTargetInfluences: unknown[];
+			}>;
+		const geometry = mesh.geometry as THREE.BufferGeometry | undefined;
+		return [
+			(Array.isArray(depth) ? depth : [depth])
+				.map((item) => item.side)
+				.join(","),
+			object.isBatchedMesh ? "b" : "",
+			object.isInstancedMesh ? "i" : "",
+			object.isSkinnedMesh ? "s" : "",
+			object.isLine ? "l" : "",
+			object.isPoints ? "p" : "",
+			object.instanceColor ? "ic" : "",
+			object._colorsTexture ? "bc" : "",
+			object.morphTargetInfluences?.length ?? 0,
+			geometry ? Object.keys(geometry.attributes).sort().join(",") : "",
+			geometry
+				? Object.keys(geometry.morphAttributes).sort().join(",")
+				: "",
+		].join("|");
 	}
 
 	/**

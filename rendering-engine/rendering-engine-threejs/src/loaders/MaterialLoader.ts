@@ -769,7 +769,10 @@ reflectedLight.indirectSpecular = mix( reflectedLight.indirectSpecular, saturate
 	 * only while softShadows is on (SS-10683). The define is part of the
 	 * program key, so both states have their own programs.
 	 */
-	private assignSoftShadowsToMaterial(material: THREE.Material): void {
+	private assignSoftShadowsToMaterial(
+		material: THREE.Material,
+		bump = false,
+	): void {
 		const materialWithDefines = material as THREE.Material & {
 			defines?: {[key: string]: string};
 		};
@@ -781,7 +784,8 @@ reflectedLight.indirectSpecular = mix( reflectedLight.indirectSpecular, saturate
 		materialWithDefines.defines ??= {};
 		if (enabled) materialWithDefines.defines["SDV_SOFT_SHADOWS"] = "";
 		else delete materialWithDefines.defines["SDV_SOFT_SHADOWS"];
-		material.needsUpdate = true;
+		// a material that was not compiled yet needs no new version
+		if (bump) material.needsUpdate = true;
 	}
 
 	/**
@@ -796,6 +800,7 @@ reflectedLight.indirectSpecular = mix( reflectedLight.indirectSpecular, saturate
 		for (const cacheKey in this._materialCache)
 			this.assignSoftShadowsToMaterial(
 				this._materialCache[cacheKey].material,
+				true,
 			);
 		return true;
 	}
