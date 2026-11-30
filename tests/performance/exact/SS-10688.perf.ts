@@ -121,6 +121,26 @@ for (const type of STATIC) {
 	});
 }
 
+for (const type of STATIC) {
+	test(`SS-10688 ${type}: the picture after 1 frame equals the one after 1.5 s`, async ({
+		page,
+	}) => {
+		await prepare(page, {type});
+		await page.evaluate(() => {
+			const root = (window as any).SDV.sceneTree.root;
+			const node = root.children.find((n: any) => n.name === "box1");
+			node.visible = false;
+			node.updateVersion();
+			(window as any).__perf.viewport.update();
+		});
+		await page.clock.runFor(100);
+		const early = await page.locator("canvas").first().screenshot();
+		await page.clock.runFor(1500);
+		const late = await page.locator("canvas").first().screenshot();
+		expect(early.equals(late)).toBe(true);
+	});
+}
+
 const CHANGING = ["SSAO", "HBAO", "NOISE"];
 
 for (const type of CHANGING) {
