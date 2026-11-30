@@ -324,6 +324,18 @@ export class RenderPass extends Pass {
 		this._frameList = this.acquireList();
 		this._inputBuffer = inputBuffer;
 
+		// A drawn object that is not in the list (added without a signal)
+		// is found after the draw: build the list again and draw again.
+		if (this.drawWithState(renderer, true)) {
+			this.staleDetected++;
+			this.buildList(this._frameList!.cut);
+			this.drawWithState(renderer, false);
+		}
+		if (!this.collectGems) this._frameList = null;
+	}
+
+	/** {@link drawFrame} with the camera layer, background and shadow map settings of this pass. */
+	private drawWithState(renderer: WebGLRenderer, check: boolean): boolean {
 		const scene = this.scene;
 		const camera = this.camera;
 		const selection = this.selection;
@@ -347,20 +359,13 @@ export class RenderPass extends Pass {
 		}
 
 		try {
-			// A drawn object that is not in the list (added without a signal)
-			// is found after the draw: build the list again and draw again.
-			if (this.drawFrame(renderer, true)) {
-				this.staleDetected++;
-				this.buildList(this._frameList!.cut);
-				this.drawFrame(renderer, false);
-			}
+			return this.drawFrame(renderer, check);
 		} finally {
 			// Restore original values.
 			camera.layers.mask = mask;
 			scene.background = background;
 			renderer.shadowMap.autoUpdate = shadowMapAutoUpdate;
 		}
-		if (!this.collectGems) this._frameList = null;
 	}
 
 	/**
@@ -529,7 +534,7 @@ export class RenderPass extends Pass {
 			// the normal draw used the same stale list: draw both again
 			this.staleDetected++;
 			this.buildList(list.cut);
-			this.drawFrame(renderer, false);
+			this.drawWithState(renderer, false);
 		}
 		this._frameList = null;
 	}
