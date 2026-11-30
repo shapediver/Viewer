@@ -22,6 +22,11 @@ import {test} from "./harness";
  * safe.
  */
 
+/** One frame of the orbit: shorter than the beauty delay, so the accumulation does not start. */
+const FRAME_MS = 40;
+// the software renderer needs about a minute for some of them
+test.describe.configure({timeout: 300_000});
+
 const SSAO: SceneVariant = {id: "SS-10620", shadows: false, ssao: true};
 const BLENDED: AecSceneOptions = {...AEC_DEFAULT, glassBlend: true};
 
@@ -51,7 +56,7 @@ async function frame(page: Page, action?: () => unknown) {
 	const before = await counters(page);
 	if (action) await page.evaluate(action);
 	await page.evaluate(() => (window as any).__probe.orbit(1));
-	await page.clock.runFor(SETTLE_MS);
+	await page.clock.runFor(FRAME_MS);
 	const after = await counters(page);
 	return {
 		traverseVisits: after.traverseVisits - before.traverseVisits,
@@ -78,7 +83,7 @@ async function referenceHash(page: Page) {
 		probe.ssaoEffect().normalPass.renderPass.reuseList = false;
 		probe.viewport.update();
 	});
-	await page.clock.runFor(SETTLE_MS);
+	await page.clock.runFor(FRAME_MS);
 	const hash = await normalHash(page);
 	await page.evaluate(() => {
 		(window as any).__probe.ssaoEffect().normalPass.renderPass.reuseList =
@@ -96,7 +101,7 @@ async function orbit(page: Page, steps: number) {
 	for (let i = 0; i < steps; i++) {
 		const before = await counters(page);
 		await page.evaluate(() => (window as any).__probe.orbit(1));
-		await page.clock.runFor(SETTLE_MS);
+		await page.clock.runFor(FRAME_MS);
 		const after = await counters(page);
 		traverseVisits += after.traverseVisits - before.traverseVisits;
 		walkVisits += after.walkVisits;
