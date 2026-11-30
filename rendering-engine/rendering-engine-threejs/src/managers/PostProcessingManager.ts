@@ -390,6 +390,49 @@ export class PostProcessingManager implements IManager {
 		return this._initialized;
 	}
 
+	/**
+	 * Whether the picture of the effects differs from frame to frame on a
+	 * still scene (SS-10688). Ambient occlusion varies its noise per frame,
+	 * reflections read the previous frame, the noise effect is random and a
+	 * pulsing outline depends on time. Manual passes are treated as changing.
+	 * Bloom, outline, vignette, colour adjustments and the like draw the same
+	 * picture every frame.
+	 */
+	public get effectsChangeBetweenFrames(): boolean {
+		return (
+			this._manualPostProcessing ||
+			this._effectDefinitions.some(({definition}) => {
+				switch (definition.type) {
+					case POST_PROCESSING_EFFECT_TYPE.BLOOM:
+					case POST_PROCESSING_EFFECT_TYPE.CHROMATIC_ABERRATION:
+					case POST_PROCESSING_EFFECT_TYPE.DEPTH_OF_FIELD:
+					case POST_PROCESSING_EFFECT_TYPE.DOT_SCREEN:
+					case POST_PROCESSING_EFFECT_TYPE.GOD_RAYS:
+					case POST_PROCESSING_EFFECT_TYPE.GRID:
+					case POST_PROCESSING_EFFECT_TYPE.HUE_SATURATION:
+					case POST_PROCESSING_EFFECT_TYPE.PIXELATION:
+					case POST_PROCESSING_EFFECT_TYPE.SCANLINE:
+					case POST_PROCESSING_EFFECT_TYPE.SELECTIVE_BLOOM:
+					case POST_PROCESSING_EFFECT_TYPE.SEPIA:
+					case POST_PROCESSING_EFFECT_TYPE.TILT_SHIFT:
+					case POST_PROCESSING_EFFECT_TYPE.VIGNETTE:
+						return false;
+					case POST_PROCESSING_EFFECT_TYPE.OUTLINE:
+						return (
+							((<IOutlineEffectDefinition>definition).properties
+								?.pulseSpeed || 0) > 0
+						);
+					case POST_PROCESSING_EFFECT_TYPE.HBAO:
+					case POST_PROCESSING_EFFECT_TYPE.SSAO:
+					case POST_PROCESSING_EFFECT_TYPE.SSR:
+					case POST_PROCESSING_EFFECT_TYPE.NOISE:
+					default:
+						return true;
+				}
+			})
+		);
+	}
+
 	public get manualPostProcessing(): boolean {
 		return this._manualPostProcessing;
 	}
