@@ -72,6 +72,7 @@ test.describe("hdr and bloom options", () => {
 			});
 			await w.capture("plain");
 			w.mask("model", "plain", [255, 255, 255]);
+			w.invertMask("background", "model");
 			// below white, so that the white background passes the threshold
 			// (at the stock threshold of 1 it never blooms)
 			const bloom = (properties: object) =>
@@ -96,7 +97,7 @@ test.describe("hdr and bloom options", () => {
 				explicitTrue: w.compare("unset", "true"),
 				washedTrue: w.compare("plain", "unset", "model"),
 				washedFalse: w.compare("plain", "false", "model"),
-				whole: w.compare("plain", "false"),
+				background: w.compare("plain", "false", "background"),
 			};
 		});
 		test.info().annotations.push({
@@ -111,8 +112,13 @@ test.describe("hdr and bloom options", () => {
 		const washFalse = result.washedFalse.meanB - result.washedFalse.meanA;
 		expect(washTrue).toBeGreaterThan(washFalse + 5);
 		// the background stays white
-		expect(result.whole.whiteB).toBeGreaterThanOrEqual(
-			result.whole.count - result.washedTrue.count,
+		expect(result.background.count).toBeGreaterThan(100000);
+		// (a few anti-aliased edge pixels next to the model are almost white)
+		expect(result.background.whiteB).toBeGreaterThanOrEqual(
+			result.background.whiteA,
+		);
+		expect(result.background.whiteB).toBeGreaterThan(
+			result.background.count - 50,
 		);
 		expect(errors).toEqual([]);
 	});

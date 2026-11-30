@@ -312,6 +312,20 @@ export const openScenePage = async (
 		deviceScaleFactor: 1,
 	});
 	const page = await context.newPage();
+	try {
+		await setUpScene(page, options);
+	} catch (error) {
+		await context.close();
+		throw error;
+	}
+	return page;
+};
+
+/** Routes the generated assets, loads the viewer and the scene. */
+const setUpScene = async (
+	page: Page,
+	options: {hideFloatColorBuffers?: boolean},
+) => {
 	if (options.hideFloatColorBuffers)
 		await page.addInitScript(hideFloatColorBufferExtensions);
 
@@ -475,6 +489,11 @@ export const openScenePage = async (
 				masks[name] = mask;
 			};
 
+			/** Keeps the pixels that are not in mask `source` as the mask `name`. */
+			w.invertMask = (name: string, source: string) => {
+				masks[name] = masks[source].map((v) => 1 - v);
+			};
+
 			/**
 			 * Compares two captures on the pixels of `mask` (all pixels without
 			 * one): pixel count, pixels that differ by more than 2 levels in a
@@ -532,7 +551,6 @@ export const openScenePage = async (
 		},
 		{sceneUrl: SCENE_URL, hdrUrl: STUDIO_HDR_URL},
 	);
-	return page;
 };
 
 /** A test whose worker shares one scene page, as the gem tests do. */

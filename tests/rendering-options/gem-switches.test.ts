@@ -102,6 +102,7 @@ test.describe("gem switches", () => {
 			const w = <any>window;
 			const viewer = w.viewer;
 			const defaultValue = viewer.gemLighting;
+			const ownScene = !viewer.lightScene;
 			const lightScene =
 				viewer.lightScene ?? viewer.createLightScene({standard: false});
 			// a strong red light from the camera side
@@ -123,6 +124,7 @@ test.describe("gem switches", () => {
 			}
 			viewer.gemLighting = defaultValue;
 			lightScene.removeLight(light.id);
+			if (ownScene) viewer.removeLightScene(lightScene.id);
 			await w.show("all");
 			return {defaultValue, lit};
 		});

@@ -1,4 +1,4 @@
-import {expect} from "@playwright/test";
+import {expect, Page} from "@playwright/test";
 
 import {collectErrors, openScenePage, test} from "./scene";
 
@@ -81,11 +81,13 @@ test.describe("gem tracing", () => {
 				await w.rendered();
 			})();
 		const normal = await openScenePage(browser);
-		const hidden = await openScenePage(browser, {
-			hideFloatColorBuffers: true,
-		});
+		let hidden: Page | undefined;
 		try {
-			const errors = [...collectErrors(normal), ...collectErrors(hidden)];
+			hidden = await openScenePage(browser, {
+				hideFloatColorBuffers: true,
+			});
+			const normalErrors = collectErrors(normal);
+			const hiddenErrors = collectErrors(hidden);
 			await normal.evaluate(lit);
 			await hidden.evaluate(lit);
 			const result = {
@@ -105,10 +107,10 @@ test.describe("gem tracing", () => {
 			expect(result.hidden.sphere.max).toBe(0);
 			expect(result.hidden.facets.max).toBe(0);
 			expect(result.hidden.back.max).toBe(0);
-			expect(errors).toEqual([]);
+			expect([...normalErrors, ...hiddenErrors]).toEqual([]);
 		} finally {
 			await normal.context().close();
-			await hidden.context().close();
+			await hidden?.context().close();
 		}
 	});
 
