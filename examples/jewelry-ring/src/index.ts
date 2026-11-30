@@ -37,6 +37,7 @@ const PRESET = SDV.defaultSettings.jewelry() as unknown as {
 		physicalGemDispersion: boolean;
 		physicalGemFresnel: boolean;
 		gemExitRefraction: "legacy" | "physical";
+		gemEnvironmentMapLookup: "metal" | "mirrored";
 		gemInternalLight: "legacy" | "lossy";
 		gemLighting: "all" | "firstSurface" | "environment";
 		gemEnvironmentMapIntensity: number;
@@ -88,6 +89,12 @@ const GEM_EXIT_REFRACTION =
 		PRESET.material.gemExitRefraction) === "physical"
 		? "physical"
 		: "legacy";
+// `?gemEnvironmentMapLookup=metal|mirrored`: how a stone looks up the environment
+const GEM_ENVIRONMENT_MAP_LOOKUP =
+	(urlParameters.get("gemEnvironmentMapLookup") ??
+		PRESET.material.gemEnvironmentMapLookup) === "mirrored"
+		? "mirrored"
+		: "metal";
 // `?gemInternalLight=legacy|lossy`: how light is weighted inside a stone
 const GEM_INTERNAL_LIGHT =
 	(urlParameters.get("gemInternalLight") ??
@@ -208,6 +215,7 @@ const createGemMaterial = () =>
 	viewport.physicalGemDispersion = PHYSICAL_DISPERSION;
 	viewport.physicalGemFresnel = PHYSICAL_FRESNEL;
 	viewport.gemExitRefraction = GEM_EXIT_REFRACTION;
+	viewport.gemEnvironmentMapLookup = GEM_ENVIRONMENT_MAP_LOOKUP;
 	viewport.gemInternalLight = GEM_INTERNAL_LIGHT;
 	viewport.gemEnvironmentMapIntensity = GEM_INTENSITY;
 	viewport.gemLighting = GEM_LIGHTING;
