@@ -97,6 +97,10 @@ export const JewelryDefaults: () => ISettings = () => {
 						// weighted and combined like the reference renderer's
 						// reflections (SS-10654)
 						compositing: "specular",
+						// the colour at the first step behind the surface, not the
+						// refined hit: in gaps and grooves the refined hit lands on
+						// the nearby dark walls (SS-10692)
+						refineHits: false,
 						enableOnMobile: false,
 					},
 					type: "ssr",
