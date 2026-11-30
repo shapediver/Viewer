@@ -152,8 +152,8 @@ const createGemMaterial = () =>
 		dispersion: PHYSICAL_DISPERSION ? 0.044 : 0.07,
 		tracingDepth: 5,
 		tracingOpacity: 1,
-		// tuned by eye against the reference, with facet-plane tracing
-		contrast: 1.4,
+		// the material default: no contrast step, like the reference (SS-10706)
+		contrast: 1,
 	});
 
 (async () => {
