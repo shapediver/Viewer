@@ -1742,8 +1742,10 @@ export class PostProcessingManager implements IManager {
 		return;
 	}
 
-	public getEffect(token: string): Effect {
-		return this.effects.find((e) => e.token === token)!.effect;
+	public getEffect(token: string): Effect | undefined {
+		// undefined for effects that were not created on this device
+		// (e.g. skipped on mobile or WebGL 1) and for unknown tokens
+		return this.effects.find((e) => e.token === token)?.effect;
 	}
 
 	public getEffectTokens(): {[key: string]: POST_PROCESSING_EFFECT_TYPE} {

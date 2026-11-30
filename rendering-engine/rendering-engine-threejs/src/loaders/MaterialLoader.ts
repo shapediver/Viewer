@@ -562,7 +562,8 @@ export class MaterialLoader implements ILoader {
 	/**
 	 * Turns the screen space reflections in the material shading on or off
 	 * for all cached materials. Only opaque metal / roughness materials
-	 * receive them; gems, transparent and unlit materials never do.
+	 * receive them; gems, transparent and unlit materials never do, nor do
+	 * materials whose data sets `receiveScreenSpaceReflections` to false.
 	 *
 	 * @param specular compositing "specular": the reflection replaces the
 	 * whole indirect specular light, clamped to 1, weighted like the
@@ -591,13 +592,34 @@ export class MaterialLoader implements ILoader {
 		return this._screenSSRUniforms;
 	}
 
+	/**
+	 * Records on the material whether its data excludes it from the screen
+	 * space reflections. Without material data the material follows the
+	 * viewport's default material.
+	 */
+	private markScreenSSRExclusion(
+		material: THREE.Material,
+		materialData: IMaterialAbstractData | null,
+	): void {
+		const data = materialData ?? this._defaultMaterialData;
+		if (
+			data instanceof MaterialStandardData &&
+			data.receiveScreenSpaceReflections === false
+		) {
+			material.userData.noScreenSSR = true;
+		} else {
+			delete material.userData.noScreenSSR;
+		}
+	}
+
 	private assignScreenSSRToMaterial(material: THREE.Material): void {
 		const eligible =
 			this._screenSSREnabled &&
 			material instanceof THREE.MeshStandardMaterial &&
 			!(material instanceof GemMaterial) &&
 			!(material instanceof SpecularGlossinessMaterial) &&
-			!material.transparent;
+			!material.transparent &&
+			material.userData.noScreenSSR !== true;
 		const materialWithDefines = material as THREE.Material & {
 			defines?: {[key: string]: string};
 		};
@@ -965,6 +987,8 @@ uniform vec3 sdvScreenAOColor;
 					material,
 					this._environmentMapPbrMode,
 				);
+				// copy replaced userData, which held the exclusion flag
+				this.markScreenSSRExclusion(material, null);
 				this.assignScreenAOToMaterial(material);
 				this.assignSoftShadowsToMaterial(material);
 				material.needsUpdate = true;
@@ -1822,6 +1846,7 @@ uniform vec3 sdvScreenAOColor;
 		);
 		this.assignPhysicalGemDispersionToMaterial(material);
 		this.assignGemLightSettingsToMaterial(material);
+		this.markScreenSSRExclusion(material, materialData);
 		this.assignScreenAOToMaterial(material);
 		this.assignSoftShadowsToMaterial(material);
 

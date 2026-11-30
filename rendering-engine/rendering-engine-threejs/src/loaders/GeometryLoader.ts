@@ -1490,13 +1490,22 @@ export class GeometryLoader implements ILoader {
 		return {resolution, planeTracing};
 	}
 
+	/**
+	 * @param into an existing map to draw into, with the resolution and
+	 * tracing mode it was captured with (SS-10504: refill after a context loss)
+	 */
 	private captureGemCubeNormalMap(
 		geometryData: GeometryData,
 		geometry: THREE.BufferGeometry,
 		requestedResolution: number | undefined,
+		into?: {
+			renderTarget: THREE.WebGLCubeRenderTarget;
+			resolution: number;
+			planeTracing: boolean;
+		},
 	) {
 		const {resolution, planeTracing} =
-			this.resolveGemCaptureSettings(requestedResolution);
+			into ?? this.resolveGemCaptureSettings(requestedResolution);
 
 		// the capture needs a depth buffer, the kept map does not
 		const captureTarget = this.createGemCubeRenderTarget(
@@ -1610,18 +1619,17 @@ export class GeometryLoader implements ILoader {
 		mesh.geometry.dispose();
 		mesh.material.dispose();
 
-		const renderTarget = this.createGemCubeRenderTarget(
-			resolution,
-			planeTracing,
-			false,
-		);
+		const renderTarget =
+			into?.renderTarget ??
+			this.createGemCubeRenderTarget(resolution, planeTracing, false);
 		this.copyGemCubeFaces(captureTarget, renderTarget, resolution);
 		captureTarget.dispose();
 
-		renderTarget.texture.userData = {
-			SDid: geometryData.primitive.id,
-			SDversion: geometryData.primitive.version,
-		};
+		if (!into)
+			renderTarget.texture.userData = {
+				SDid: geometryData.primitive.id,
+				SDversion: geometryData.primitive.version,
+			};
 
 		return {
 			renderTarget,
@@ -1684,6 +1692,29 @@ export class GeometryLoader implements ILoader {
 		renderer.state.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
 		// three bound the framebuffer of this target last, bring it back
 		renderer.setRenderTarget(previous, previousFace, previousLevel);
+	}
+
+	/**
+	 * SS-10504: after a loss of the WebGL context the kept maps exist again
+	 * but are empty. Capture each one again into its own target, with the
+	 * resolution and tracing mode it had, so the materials keep their maps.
+	 * Maps that were freed are not in the cache; a stone that uses its
+	 * material again captures a new one, as it does without a loss.
+	 */
+	public restoreGemNormalMaps(): void {
+		for (const key in this._gemSphericalMapsCache) {
+			const entry = this._gemSphericalMapsCache[key];
+			this.captureGemCubeNormalMap(
+				entry.geometryData,
+				entry.geometry,
+				entry.requestedResolution,
+				{
+					renderTarget: entry.renderTarget,
+					resolution: entry.resolution,
+					planeTracing: entry.planeTracing,
+				},
+			);
+		}
 	}
 
 	/**

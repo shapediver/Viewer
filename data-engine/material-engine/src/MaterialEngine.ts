@@ -451,6 +451,8 @@ export class MaterialEngine {
 						return map;
 					}),
 				);
+				standardProperties.receiveScreenSpaceReflections =
+					standardDefinition.receiveScreenSpaceReflections;
 				standardProperties.thickness = standardDefinition.thickness;
 				promises.push(
 					this.loadMapFromDefinition(

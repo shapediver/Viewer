@@ -41,6 +41,12 @@ import {SceneTreeManager} from "./SceneTreeManager";
 /** Objects waiting for a compile at which the set is first pruned. */
 const COMPILE_SET_PRUNE = 1024;
 
+/**
+ * SS-10504: how long the first frame after a restored WebGL context waits
+ * for the environment maps to be prefiltered again, in milliseconds.
+ */
+const CONTEXT_RESTORE_MAP_WAIT = 5000;
+
 /** The part of a three.js WebGLProgram that the compile gate reads. */
 interface IProgramStatus {
 	isReady(): boolean;
@@ -98,6 +104,15 @@ export class RenderingManager implements IManager {
 	private _lightSignature: string | null = null;
 	/** The lights of the scene, see {@link trackLight}. */
 	private readonly _lights = new Set<THREE.Light>();
+	/** The canvas whose WebGL context events are handled (SS-10504). */
+	private _contextCanvas?: HTMLCanvasElement;
+	/**
+	 * SS-10504: nothing is drawn from the loss of the WebGL context until
+	 * the content three.js cannot restore by itself is drawn again.
+	 */
+	private _contextUnavailable: boolean = false;
+	/** Counts restores, so that a late end of an older one is ignored. */
+	private _contextRestoreCount: number = 0;
 	private _continuousRendering: boolean = false;
 	private _continuousShadowMapUpdate: boolean = false;
 	private _height: number = 0;
@@ -342,8 +357,81 @@ export class RenderingManager implements IManager {
 		this._maxTextureUnits = renderer
 			.getContext()
 			.getParameter(renderer.getContext().MAX_TEXTURE_IMAGE_UNITS);
+		// three.js registered its own handlers in the constructor: they run
+		// first, so the renderer has its new GL state when ours run
+		canvas.addEventListener("webglcontextlost", this.onContextLost);
+		canvas.addEventListener("webglcontextrestored", this.onContextRestored);
+		this._contextCanvas = canvas;
 		return renderer;
 	}
+
+	/**
+	 * SS-10504: three.js prevents the default (so the browser may restore
+	 * the context) and skips its draws while the context is lost. The
+	 * viewer stops drawing until the context is back and its content redrawn.
+	 */
+	private readonly onContextLost = (): void => {
+		if (this._renderingEngine.closed) return;
+		this._contextUnavailable = true;
+		// a restore that is still running finishes without drawing
+		this._contextRestoreCount++;
+		this._logger.warn(
+			"RenderingManager: The WebGL context was lost. Rendering pauses until the browser restores it.",
+		);
+	};
+
+	/**
+	 * SS-10504: three.js uploads textures and geometry again and creates
+	 * render targets on their next use, but their content is gone. Draw
+	 * again what the viewer renders only once: the gem normal maps, the
+	 * prefiltered environment maps, the shadow map and the contact shadow.
+	 * Frames drawn on every render refill themselves.
+	 */
+	private readonly onContextRestored = (): void => {
+		if (this._renderingEngine.closed) return;
+		const restore = ++this._contextRestoreCount;
+		this._logger.info(
+			"RenderingManager: The WebGL context was restored. Restoring the scene.",
+		);
+		const failed = (part: string) => (e: unknown) =>
+			this._logger.warn(
+				`RenderingManager: Could not restore the ${part} after the WebGL context was restored: ${e instanceof Error ? e.message : String(e)}`,
+			);
+		try {
+			this._renderingEngine.geometryLoader.restoreGemNormalMaps();
+		} catch (e) {
+			failed("gem normal maps")(e);
+		}
+		// lost again meanwhile, or the viewport closed
+		const current = () =>
+			restore === this._contextRestoreCount &&
+			!this._renderingEngine.closed;
+		const maps = this._renderingEngine.environmentMapLoader
+			.restorePrefilteredMaps()
+			.catch(failed("environment maps"));
+		// A map whose file is no longer cached is downloaded again. Do not
+		// wait for a slow network longer than this; draw again when it is in.
+		let timedOut = false;
+		const limit = new Promise<void>((resolve) =>
+			setTimeout(() => {
+				timedOut = true;
+				resolve();
+			}, CONTEXT_RESTORE_MAP_WAIT),
+		);
+		maps.then(() => {
+			if (timedOut && current() && !this._contextUnavailable)
+				this.render();
+		});
+		Promise.race([maps, limit]).then(() => {
+			if (!current()) return;
+			this._contextUnavailable = false;
+			this.updateShadowMap();
+			this.render();
+			this._logger.info(
+				"RenderingManager: The scene was restored after the loss of the WebGL context.",
+			);
+		});
+	};
 
 	public evaluateTextureUnitCount(value: number) {
 		if (value > this._maxTextureUnits) {
@@ -1059,6 +1147,15 @@ export class RenderingManager implements IManager {
 		for (const depth of this._shadowDepthMaterials.values())
 			depth.dispose();
 		this._shadowDepthMaterials.clear();
+		this._contextCanvas?.removeEventListener(
+			"webglcontextlost",
+			this.onContextLost,
+		);
+		this._contextCanvas?.removeEventListener(
+			"webglcontextrestored",
+			this.onContextRestored,
+		);
+		this._contextCanvas = undefined;
 		this._accumulator?.dispose();
 		this._accumulator = undefined;
 		this._stats?.stats.forEach((stats) => stats.dom.remove());
@@ -1240,7 +1337,14 @@ export class RenderingManager implements IManager {
 		runningAnimation: boolean,
 	): void {
 		// animation loop - part 1: initial discarding
-		if (this._renderingEngine.closed || this._noWebGL) return;
+		// SS-10504: scene updates wait for the WebGL context too, so that
+		// nothing is captured into a lost one
+		if (
+			this._renderingEngine.closed ||
+			this._noWebGL ||
+			this._contextUnavailable
+		)
+			return;
 
 		this._renderingEngine.evaluateFlagState();
 
@@ -1409,7 +1513,12 @@ export class RenderingManager implements IManager {
 	}
 
 	private renderSceneForScreenshot(): void {
-		if (this._noWebGL || this._renderingEngine.closed) return;
+		if (
+			this._noWebGL ||
+			this._renderingEngine.closed ||
+			this._contextUnavailable
+		)
+			return;
 		if (!this._renderingEngine.cameraEngine.camera) return;
 
 		// Before the first presented frame, the interactive shaders are the
