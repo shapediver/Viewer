@@ -135,6 +135,28 @@ export class ViewerPMREMGenerator extends THREE.PMREMGenerator {
 	}
 
 	/**
+	 * Prefilter an equirectangular map again into the target an earlier
+	 * {@link fromEquirectangular} of the same map returned (SS-10504: after a
+	 * loss of the WebGL context). three.js only sizes the intermediate target
+	 * when it creates a new output target, so it is sized here for this map:
+	 * another map may have been prefiltered since.
+	 */
+	public refill(
+		equirectangular: THREE.DataTexture,
+		target: THREE.WebGLRenderTarget,
+	): void {
+		const internals = this as unknown as IPMREMGeneratorInternals;
+		if (
+			typeof internals._setSize === "function" &&
+			typeof internals._allocateTargets === "function"
+		) {
+			internals._setSize(equirectangular.image.width / 4);
+			internals._allocateTargets().dispose();
+		}
+		this.fromEquirectangular(equirectangular, target);
+	}
+
+	/**
 	 * Free the GPU memory of the intermediate render target after a prefilter.
 	 * The materials and programs stay. three.js allocates the target again on
 	 * its next use.
@@ -178,14 +200,16 @@ export class ViewerPMREMGenerator extends THREE.PMREMGenerator {
 	}
 
 	private waitForPrograms(materials: THREE.Material[]): Promise<void> {
-		const properties = (this as unknown as IPMREMGeneratorInternals)
-			._renderer.properties;
+		const renderer = (this as unknown as IPMREMGeneratorInternals)
+			._renderer;
+		// read on every check: a restored WebGL context comes with new
+		// properties, where the materials have no program yet (SS-10504)
 		const programs = (): IProgramStatus[] =>
 			materials
 				.map(
 					(material) =>
 						(
-							properties.get(material) as {
+							renderer.properties.get(material) as {
 								currentProgram?: IProgramStatus;
 							}
 						).currentProgram,
@@ -203,6 +227,10 @@ export class ViewerPMREMGenerator extends THREE.PMREMGenerator {
 					// first use there, as in three.js, instead of waiting for them
 					(typeof document !== "undefined" &&
 						document.visibilityState === "hidden") ||
+					// a link started on a lost WebGL context never reports
+					// ready (SS-10504); the prefilter draws nothing then and
+					// is drawn again when the context is restored
+					renderer.getContext().isContextLost() ||
 					programs().every((program) => program.isReady())
 				) {
 					this._rejects.delete(reject);

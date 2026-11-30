@@ -100,6 +100,11 @@ export class ContactShadow implements IEnvironmentGeometry {
 		(this._plane.material as THREE.MeshBasicMaterial).opacity = value;
 	}
 
+	/** The object that holds the planes of the contact shadow. */
+	public get object(): SDObject {
+		return this._contactShadowObject;
+	}
+
 	public get visible(): boolean {
 		return this._contactShadowObject.visible;
 	}
@@ -239,18 +244,22 @@ export class ContactShadow implements IEnvironmentGeometry {
 	 */
 	private hideEnvironmentGeometry(): void {
 		const geometry = this._renderingEngine.environmentGeometryManager;
-		geometry.grid.visible = false;
-		geometry.groundPlane.visible = false;
-		geometry.groundPlaneShadow.visible = false;
+		if (geometry.grid) geometry.grid.visible = false;
+		if (geometry.groundPlane) geometry.groundPlane.visible = false;
+		if (geometry.groundPlaneShadow)
+			geometry.groundPlaneShadow.visible = false;
 	}
 
 	/** Show what {@link hideEnvironmentGeometry} hid, as the settings say. */
 	private restoreEnvironmentGeometry(): void {
 		const engine = this._renderingEngine;
 		const geometry = engine.environmentGeometryManager;
-		geometry.grid.visible = engine.gridVisibility;
-		geometry.groundPlane.visible = engine.groundPlaneVisibility;
-		geometry.groundPlaneShadow.visible = engine.groundPlaneShadowVisibility;
+		if (geometry.grid) geometry.grid.visible = engine.gridVisibility;
+		if (geometry.groundPlane)
+			geometry.groundPlane.visible = engine.groundPlaneVisibility;
+		if (geometry.groundPlaneShadow)
+			geometry.groundPlaneShadow.visible =
+				engine.groundPlaneShadowVisibility;
 	}
 
 	public render() {

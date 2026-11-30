@@ -40,6 +40,7 @@ type IScreenSpaceReflectionEffect = {
 		distance?: number;
 		thickness?: number;
 		compositing?: "radiance" | "specular";
+		refineHits?: boolean;
 		enableOnMobile?: boolean;
 	};
 };
@@ -66,6 +67,8 @@ export type ISettingsV7_2 = Omit<
 		// not set = true, the effects are drawn while the camera moves
 		ambientOcclusionWhileMoving?: boolean;
 		softShadowsWhileMoving?: boolean;
+		// not set = "smooth", the shadow edge is smoothed
+		shadowFilter?: "smooth" | "hard";
 		// Without the two values a viewport keeps its maximum rendering size.
 		maximumRenderingSize?: {width: number; height: number};
 		maximumRenderingSizeMobile?: {width: number; height: number};
@@ -91,6 +94,9 @@ export type ISettingsV7_2 = Omit<
 		physicalGemDispersion: boolean;
 		physicalGemFresnel: boolean;
 		gemExitRefraction: "legacy" | "physical";
+		gemEnvironmentMapLookup: "metal" | "mirrored";
+		gemExitPointSearch: "legacy" | "reference" | "exact";
+		gemDispersionMode: "path" | "exit";
 		gemInternalLight: "legacy" | "lossy";
 		gemLighting: "all" | "firstSurface" | "environment";
 		gemEnvironmentMapIntensity: number;
@@ -118,6 +124,12 @@ export const NEW_LOOK_V7_2 = {
 		physicalGemFresnel: true,
 		// SS-10704: "physical" is an option; the default and the presets keep today's look
 		gemExitRefraction: "legacy",
+		// SS-10718: "mirrored" is an option; the default keeps today's look
+		gemEnvironmentMapLookup: "metal",
+		// SS-10719: "reference" and "exact" are options; the default keeps today's look
+		gemExitPointSearch: "legacy",
+		// SS-10720: "exit" is an option; the default keeps today's look
+		gemDispersionMode: "path",
 		// SS-10705: "lossy" is an option; the default keeps today's look, the jewelry preset uses "lossy"
 		gemInternalLight: "legacy",
 		gemLighting: "environment",

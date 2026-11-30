@@ -55,8 +55,11 @@ import {
 	TreeNodeIndex,
 } from "./implementation/TreeNodeIndex";
 import {
+	currentEditCount,
 	currentSerial,
+	markEdit,
 	markTreeRead,
+	nextRevision,
 	nextSerial,
 } from "./implementation/version";
 
@@ -99,9 +102,12 @@ export {
 	changedChildrenSince,
 	changedKindsSince,
 	changeKindsOfBits,
+	currentEditCount,
 	currentSerial,
 	dataChangeKind,
+	markEdit,
 	markTreeRead,
+	nextRevision,
 	nextSerial,
 	noteNodeChange,
 	SCENE_NODE_CHANGE_KIND_INDEX,

@@ -28,6 +28,9 @@ const readOptions = () => {
 		physicalGemDispersion: viewport.physicalGemDispersion,
 		physicalGemFresnel: viewport.physicalGemFresnel,
 		gemExitRefraction: viewport.gemExitRefraction,
+		gemEnvironmentMapLookup: viewport.gemEnvironmentMapLookup,
+		gemExitPointSearch: viewport.gemExitPointSearch,
+		gemDispersionMode: viewport.gemDispersionMode,
 		gemInternalLight: viewport.gemInternalLight,
 		gemLighting: viewport.gemLighting,
 		gemEnvironmentMapIntensity: viewport.gemEnvironmentMapIntensity,
@@ -40,6 +43,7 @@ const readOptions = () => {
 		accumulationMode: viewport.accumulationMode,
 		ambientOcclusionWhileMoving: viewport.ambientOcclusionWhileMoving,
 		softShadowsWhileMoving: viewport.softShadowsWhileMoving,
+		shadowFilter: viewport.shadowFilter,
 		aoExcludeGems: [...properties("ssao"), ...properties("hbao")].map(
 			(p) => p.excludeGems === true,
 		),
@@ -53,6 +57,8 @@ const readOptions = () => {
 			enableOnMobile: p.enableOnMobile === true,
 			// weighted and combined like the reference renderer (SS-10654)
 			compositing: p.compositing ?? "radiance",
+			// the color behind the surface instead of the refined hit (SS-10692)
+			refineHits: p.refineHits ?? true,
 		})),
 	};
 };
@@ -73,6 +79,9 @@ const OLD_LOOK = {
 	physicalGemDispersion: false,
 	physicalGemFresnel: false,
 	gemExitRefraction: "legacy",
+	gemEnvironmentMapLookup: "metal",
+	gemExitPointSearch: "legacy",
+	gemDispersionMode: "path",
 	gemInternalLight: "legacy",
 	gemLighting: "all",
 	gemEnvironmentMapIntensity: 1,
@@ -85,6 +94,7 @@ const OLD_LOOK = {
 	accumulationMode: "display",
 	ambientOcclusionWhileMoving: true,
 	softShadowsWhileMoving: true,
+	shadowFilter: "smooth",
 };
 
 const NEW_LOOK = {
@@ -93,6 +103,7 @@ const NEW_LOOK = {
 	// no preset leaves the effects out while the camera moves (SS-10553)
 	ambientOcclusionWhileMoving: true,
 	softShadowsWhileMoving: true,
+	shadowFilter: "smooth",
 	environmentMapPbrMode: "modern",
 	environmentMapOrientation: "threejs",
 	// only the jewelry preset uses the analytic DFG
@@ -105,6 +116,12 @@ const NEW_LOOK = {
 	physicalGemFresnel: true,
 	// only the jewelry preset bends the rays leaving a gem physically (SS-10704)
 	gemExitRefraction: "legacy",
+	// the mirrored environment lookup is an option (SS-10718)
+	gemEnvironmentMapLookup: "metal",
+	// only the jewelry preset reads the exit facet again at the hit point (SS-10719)
+	gemExitPointSearch: "legacy",
+	// only the jewelry preset splits the colours at the exit (SS-10720)
+	gemDispersionMode: "path",
 	// only the jewelry preset uses the lossy inner light model (SS-10705)
 	gemInternalLight: "legacy",
 	gemLighting: "environment",
@@ -177,6 +194,12 @@ test.describe("Default settings", () => {
 			environmentMapSquaredRoughnessBend: true,
 			// rays leave the stones by Snell's law (SS-10704)
 			gemExitRefraction: "physical",
+			// the stones show the environment mirrored (SS-10718)
+			gemEnvironmentMapLookup: "mirrored",
+			// the exit facet is read again at the hit point (SS-10719)
+			gemExitPointSearch: "reference",
+			// the colours split only where light leaves the stone (SS-10720)
+			gemDispersionMode: "exit",
 			// light inside gems is lost at every bounce (SS-10705)
 			gemInternalLight: "lossy",
 			hdr: true,
@@ -195,7 +218,13 @@ test.describe("Default settings", () => {
 				},
 			],
 			// on desktop only
-			ssr: [{enableOnMobile: false, compositing: "specular"}],
+			ssr: [
+				{
+					enableOnMobile: false,
+					compositing: "specular",
+					refineHits: false,
+				},
+			],
 		});
 		// SSAO inside the shading, darkening the reflections by the AO itself
 		// (SS-10601), so polished metal keeps its highlights; denoise radius 6
@@ -240,7 +269,7 @@ test.describe("Default settings", () => {
 		});
 	});
 
-	test("ambientOcclusionWhileMoving and softShadowsWhileMoving survive saving and applying the settings", async ({
+	test("ambientOcclusionWhileMoving, softShadowsWhileMoving and shadowFilter survive saving and applying the settings", async ({
 		page,
 	}) => {
 		const result = await page.evaluate(async () => {
@@ -251,6 +280,7 @@ test.describe("Default settings", () => {
 			});
 			source.ambientOcclusionWhileMoving = false;
 			source.softShadowsWhileMoving = false;
+			source.shadowFilter = "hard";
 			source.postProcessing.antiAliasingOnAccumulation = false;
 			const settings: any = source.getViewportSettings();
 			const stored = {
@@ -258,6 +288,7 @@ test.describe("Default settings", () => {
 					settings.rendering.ambientOcclusionWhileMoving,
 				softShadowsWhileMoving:
 					settings.rendering.softShadowsWhileMoving,
+				shadowFilter: settings.rendering.shadowFilter,
 				antiAliasingOnAccumulation:
 					settings.postprocessing.antiAliasingOnAccumulation,
 			};
@@ -283,6 +314,7 @@ test.describe("Default settings", () => {
 					ambientOcclusionWhileMoving:
 						target.ambientOcclusionWhileMoving,
 					softShadowsWhileMoving: target.softShadowsWhileMoving,
+					shadowFilter: target.shadowFilter,
 					antiAliasingOnAccumulation:
 						target.postProcessing.antiAliasingOnAccumulation,
 				},
@@ -291,6 +323,7 @@ test.describe("Default settings", () => {
 		const off = {
 			ambientOcclusionWhileMoving: false,
 			softShadowsWhileMoving: false,
+			shadowFilter: "hard",
 			antiAliasingOnAccumulation: false,
 		};
 		expect(result).toEqual({stored: off, applied: off});

@@ -221,6 +221,9 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	private _physicalGemDispersion: boolean = false;
 	private _physicalGemFresnel: boolean = false;
 	private _gemExitRefraction: "legacy" | "physical" = "legacy";
+	private _gemEnvironmentMapLookup: "metal" | "mirrored" = "metal";
+	private _gemExitPointSearch: "legacy" | "reference" | "exact" = "legacy";
+	private _gemDispersionMode: "path" | "exit" = "path";
 	private _gemInternalLight: "legacy" | "lossy" = "legacy";
 	private _gemLighting: "all" | "firstSurface" | "environment" = "all";
 	private _gemEnvironmentMapIntensity: number = 1;
@@ -241,6 +244,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	private _showStatistics: boolean = false;
 	private _softShadows: boolean = true;
 	private _softShadowsWhileMoving: boolean = true;
+	private _shadowFilter: "smooth" | "hard" = "smooth";
 	private _spinnerDivElement: HTMLDivElement;
 	private _viewportCreationDefinition: ViewportCreationDefinition;
 	private _toneMapping: TONE_MAPPING = TONE_MAPPING.NONE;
@@ -550,16 +554,16 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	}
 
 	public get contactShadowBlur(): number {
-		return this._environmentGeometryManager.contactShadow.blur;
+		return this._environmentGeometryManager.contactShadowBlur;
 	}
 
 	public set contactShadowBlur(value: number) {
 		this.noteSetting("environmentGeometry", this.contactShadowBlur, value);
-		this._environmentGeometryManager.contactShadow.blur = value;
+		this._environmentGeometryManager.contactShadowBlur = value;
 	}
 
 	public get contactShadowDarkness(): number {
-		return this._environmentGeometryManager.contactShadow.darkness;
+		return this._environmentGeometryManager.contactShadowDarkness;
 	}
 
 	public set contactShadowDarkness(value: number) {
@@ -568,11 +572,11 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 			this.contactShadowDarkness,
 			value,
 		);
-		this._environmentGeometryManager.contactShadow.darkness = value;
+		this._environmentGeometryManager.contactShadowDarkness = value;
 	}
 
 	public get contactShadowHeight(): number {
-		return this._environmentGeometryManager.contactShadow.height;
+		return this._environmentGeometryManager.contactShadowHeight;
 	}
 
 	public set contactShadowHeight(value: number) {
@@ -581,11 +585,11 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 			this.contactShadowHeight,
 			value,
 		);
-		this._environmentGeometryManager.contactShadow.height = value;
+		this._environmentGeometryManager.contactShadowHeight = value;
 	}
 
 	public get contactShadowOpacity(): number {
-		return this._environmentGeometryManager.contactShadow.opacity;
+		return this._environmentGeometryManager.contactShadowOpacity;
 	}
 
 	public set contactShadowOpacity(value: number) {
@@ -594,11 +598,11 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 			this.contactShadowOpacity,
 			value,
 		);
-		this._environmentGeometryManager.contactShadow.opacity = value;
+		this._environmentGeometryManager.contactShadowOpacity = value;
 	}
 
 	public get contactShadowVisibility(): boolean {
-		return this._environmentGeometryManager.contactShadow.visible;
+		return this._environmentGeometryManager.contactShadow?.visible ?? false;
 	}
 
 	public set contactShadowVisibility(value: boolean) {
@@ -607,7 +611,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 			this.contactShadowVisibility,
 			value,
 		);
-		this._environmentGeometryManager.contactShadow.visible = value;
+		this._environmentGeometryManager.setContactShadowVisible(value);
 	}
 
 	public get continuousRendering(): boolean {
@@ -967,12 +971,12 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	}
 
 	public get gridColor(): Color {
-		return this._environmentGeometryManager.grid.color;
+		return this._environmentGeometryManager.gridColor;
 	}
 
 	public set gridColor(value: Color) {
 		this.noteSetting("environmentGeometry", this.gridColor, value);
-		this._environmentGeometryManager.grid.color = value;
+		this._environmentGeometryManager.gridColor = value;
 	}
 
 	public get gridVisibility(): boolean {
@@ -981,21 +985,21 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 
 	public set gridVisibility(value: boolean) {
 		this.noteSetting("environmentGeometry", this.gridVisibility, value);
-		this._environmentGeometryManager.grid.visible = value;
+		this._environmentGeometryManager.setGridVisible(value);
 		this._gridVisibility = value;
 	}
 
 	public get groundPlaneColor(): Color {
-		return this._environmentGeometryManager.groundPlane?.color;
+		return this._environmentGeometryManager.groundPlaneColor;
 	}
 
 	public set groundPlaneColor(value: Color) {
 		this.noteSetting("environmentGeometry", this.groundPlaneColor, value);
-		this._environmentGeometryManager.groundPlane.color = value;
+		this._environmentGeometryManager.groundPlaneColor = value;
 	}
 
 	public get groundPlaneShadowColor(): Color {
-		return this._environmentGeometryManager.groundPlaneShadow.color;
+		return this._environmentGeometryManager.groundPlaneShadowColor;
 	}
 
 	public set groundPlaneShadowColor(value: Color) {
@@ -1004,7 +1008,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 			this.groundPlaneShadowColor,
 			value,
 		);
-		this._environmentGeometryManager.groundPlaneShadow.color = value;
+		this._environmentGeometryManager.groundPlaneShadowColor = value;
 	}
 
 	public get groundPlaneShadowVisibility(): boolean {
@@ -1017,7 +1021,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 			this.groundPlaneShadowVisibility,
 			value,
 		);
-		this._environmentGeometryManager.groundPlaneShadow.visible = value;
+		this._environmentGeometryManager.setGroundPlaneShadowVisible(value);
 		this._groundPlaneShadowVisibility = value;
 	}
 
@@ -1031,7 +1035,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 			this.groundPlaneVisibility,
 			value,
 		);
-		this._environmentGeometryManager.groundPlane.visible = value;
+		this._environmentGeometryManager.setGroundPlaneVisible(value);
 		this._groundPlaneVisibility = value;
 	}
 
@@ -1198,6 +1202,40 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 		this._materialLoader.assignGemExitRefraction(value);
 	}
 
+	public get gemEnvironmentMapLookup(): "metal" | "mirrored" {
+		return this._gemEnvironmentMapLookup;
+	}
+
+	public set gemEnvironmentMapLookup(value: "metal" | "mirrored") {
+		this.noteSetting(
+			"materialSettings",
+			this.gemEnvironmentMapLookup,
+			value,
+		);
+		this._gemEnvironmentMapLookup = value;
+		this._materialLoader.assignGemEnvironmentMapLookup(value);
+	}
+
+	public get gemDispersionMode(): "path" | "exit" {
+		return this._gemDispersionMode;
+	}
+
+	public set gemDispersionMode(value: "path" | "exit") {
+		this.noteSetting("materialSettings", this.gemDispersionMode, value);
+		this._gemDispersionMode = value;
+		this._materialLoader.assignGemDispersionMode(value);
+	}
+
+	public get gemExitPointSearch(): "legacy" | "reference" | "exact" {
+		return this._gemExitPointSearch;
+	}
+
+	public set gemExitPointSearch(value: "legacy" | "reference" | "exact") {
+		this.noteSetting("materialSettings", this.gemExitPointSearch, value);
+		this._gemExitPointSearch = value;
+		this._materialLoader.assignGemExitPointSearch(value);
+	}
+
 	public get gemInternalLight(): "legacy" | "lossy" {
 		return this._gemInternalLight;
 	}
@@ -1353,6 +1391,34 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	public set softShadows(value: boolean) {
 		this.noteSetting("shadows", this.softShadows, value);
 		this._softShadows = value;
+		// SS-10683: the PCSS kernel is part of the programs; the materials
+		// follow the setting now, not at the next frame
+		if (this._materialLoader?.applySoftShadows())
+			this._renderingManager?.requestFullCompile();
+	}
+
+	/**
+	 * How the shadow of a light is filtered (SS-10690). "hard" reads the
+	 * shadow map once per pixel and has no soft shadows.
+	 */
+	public get shadowFilter(): "smooth" | "hard" {
+		return this._shadowFilter;
+	}
+
+	public set shadowFilter(value: "smooth" | "hard") {
+		this.noteSetting("shadows", this.shadowFilter, value);
+		this._shadowFilter = value === "hard" ? "hard" : "smooth";
+		// the lookup is part of the programs: the materials follow now
+		if (this._materialLoader?.applySoftShadows())
+			this._renderingManager?.requestFullCompile();
+	}
+
+	/**
+	 * Whether the soft-shadow (PCSS) kernel is part of the programs and the
+	 * fade runs: softShadows on and the shadow filter "smooth".
+	 */
+	public get pcssShadows(): boolean {
+		return this._softShadows && this._shadowFilter !== "hard";
 	}
 
 	/**

@@ -68,6 +68,9 @@ describe("settings V7.2", () => {
 			physicalGemDispersion: false,
 			physicalGemFresnel: false,
 			gemExitRefraction: "legacy",
+			gemEnvironmentMapLookup: "metal",
+			gemExitPointSearch: "legacy",
+			gemDispersionMode: "path",
 			gemInternalLight: "legacy",
 			gemLighting: "all",
 			gemEnvironmentMapIntensity: 1,
@@ -79,6 +82,7 @@ describe("settings V7.2", () => {
 			accumulationMode: "display",
 			ambientOcclusionWhileMoving: true,
 			softShadowsWhileMoving: true,
+			shadowFilter: "smooth",
 			maximumRenderingSize: {width: 1920, height: 1080},
 			maximumRenderingSizeMobile: {width: 1280, height: 720},
 		});
@@ -230,6 +234,9 @@ describe("settings V7.2", () => {
 			(s) => delete (s.material as any).physicalGemDispersion,
 			(s) => delete (s.material as any).physicalGemFresnel,
 			(s) => delete (s.material as any).gemExitRefraction,
+			(s) => delete (s.material as any).gemEnvironmentMapLookup,
+			(s) => delete (s.material as any).gemExitPointSearch,
+			(s) => delete (s.material as any).gemDispersionMode,
 			(s) => delete (s.material as any).gemInternalLight,
 			(s) => delete (s.material as any).gemLighting,
 			(s) => delete (s.material as any).gemEnvironmentMapIntensity,
@@ -241,6 +248,7 @@ describe("settings V7.2", () => {
 			(s) => delete (s.rendering as any).accumulationMode,
 			(s) => delete (s.rendering as any).ambientOcclusionWhileMoving,
 			(s) => delete (s.rendering as any).softShadowsWhileMoving,
+			(s) => delete (s.rendering as any).shadowFilter,
 			(s) => delete (s.rendering as any).maximumRenderingSize,
 			(s) => delete (s.rendering as any).maximumRenderingSizeMobile,
 			(s) =>
@@ -279,6 +287,12 @@ describe("settings V7.2", () => {
 			(s) => ((s.material as any).physicalGemFresnel = "yes"),
 			(s) => ((s.material as any).gemExitRefraction = "snell"),
 			(s) => ((s.material as any).gemExitRefraction = true),
+			(s) => ((s.material as any).gemEnvironmentMapLookup = "reflected"),
+			(s) => ((s.material as any).gemEnvironmentMapLookup = true),
+			(s) => ((s.material as any).gemExitPointSearch = "closest"),
+			(s) => ((s.material as any).gemExitPointSearch = true),
+			(s) => ((s.material as any).gemDispersionMode = "reference"),
+			(s) => ((s.material as any).gemDispersionMode = true),
 			(s) => ((s.material as any).gemInternalLight = "reference"),
 			(s) => ((s.material as any).gemInternalLight = false),
 			(s) => ((s.material as any).gemLighting = 5),
@@ -296,6 +310,8 @@ describe("settings V7.2", () => {
 			(s) => ((s.rendering as any).accumulationMode = true),
 			(s) => ((s.rendering as any).ambientOcclusionWhileMoving = "false"),
 			(s) => ((s.rendering as any).softShadowsWhileMoving = 0),
+			(s) => ((s.rendering as any).shadowFilter = "soft"),
+			(s) => ((s.rendering as any).shadowFilter = false),
 			(s) => ((s.rendering as any).maximumRenderingSize = 1920),
 			(s) => ((s.rendering as any).maximumRenderingSize = {width: 1920}),
 			(s) =>
@@ -347,6 +363,9 @@ describe("settings V7.2", () => {
 		expect(converted.material.physicalGemDispersion).toBe(false);
 		expect(converted.material.physicalGemFresnel).toBe(false);
 		expect(converted.material.gemExitRefraction).toBe("legacy");
+		expect(converted.material.gemEnvironmentMapLookup).toBe("metal");
+		expect(converted.material.gemExitPointSearch).toBe("legacy");
+		expect(converted.material.gemDispersionMode).toBe("path");
 		expect(converted.material.gemInternalLight).toBe("legacy");
 		expect(converted.material.gemLighting).toBe("all");
 		expect(converted.material.gemEnvironmentMapIntensity).toBe(1);
@@ -358,6 +377,7 @@ describe("settings V7.2", () => {
 		expect(converted.rendering.accumulationMode).toBe("display");
 		expect(converted.rendering.ambientOcclusionWhileMoving).toBe(true);
 		expect(converted.rendering.softShadowsWhileMoving).toBe(true);
+		expect(converted.rendering.shadowFilter).toBe("smooth");
 		expect(converted.rendering.maximumRenderingSize).toStrictEqual({
 			width: 1920,
 			height: 1080,
@@ -402,6 +422,9 @@ describe("settings V7.2", () => {
 		settingsV7_1.material.physicalGemDispersion = true;
 		settingsV7_1.material.physicalGemFresnel = true;
 		settingsV7_1.material.gemExitRefraction = "physical";
+		settingsV7_1.material.gemEnvironmentMapLookup = "mirrored";
+		settingsV7_1.material.gemExitPointSearch = "exact";
+		settingsV7_1.material.gemDispersionMode = "exit";
 		settingsV7_1.material.gemInternalLight = "lossy";
 		settingsV7_1.material.gemLighting = "environment";
 		settingsV7_1.material.gemEnvironmentMapIntensity = 1.5;
@@ -411,6 +434,7 @@ describe("settings V7.2", () => {
 		settingsV7_1.rendering.accumulationFrames = 16;
 		settingsV7_1.rendering.ambientOcclusionWhileMoving = false;
 		settingsV7_1.rendering.softShadowsWhileMoving = false;
+		settingsV7_1.rendering.shadowFilter = "hard";
 		settingsV7_1.rendering.accumulationMode = "hdr";
 		settingsV7_1.rendering.maximumRenderingSize = {
 			width: 3840,
@@ -442,6 +466,9 @@ describe("settings V7.2", () => {
 		expect(converted.material.physicalGemDispersion).toBe(true);
 		expect(converted.material.physicalGemFresnel).toBe(true);
 		expect(converted.material.gemExitRefraction).toBe("physical");
+		expect(converted.material.gemEnvironmentMapLookup).toBe("mirrored");
+		expect(converted.material.gemExitPointSearch).toBe("exact");
+		expect(converted.material.gemDispersionMode).toBe("exit");
 		expect(converted.material.gemInternalLight).toBe("lossy");
 		expect(converted.material.gemLighting).toBe("environment");
 		expect(converted.material.gemEnvironmentMapIntensity).toBe(1.5);
@@ -453,6 +480,7 @@ describe("settings V7.2", () => {
 		expect(converted.rendering.accumulationMode).toBe("hdr");
 		expect(converted.rendering.ambientOcclusionWhileMoving).toBe(false);
 		expect(converted.rendering.softShadowsWhileMoving).toBe(false);
+		expect(converted.rendering.shadowFilter).toBe("hard");
 		expect(converted.rendering.maximumRenderingSize).toStrictEqual({
 			width: 3840,
 			height: 2160,
@@ -522,6 +550,11 @@ describe("settings V7.2", () => {
 		expect(converted.material).not.toHaveProperty("physicalGemDispersion");
 		expect(converted.material).not.toHaveProperty("physicalGemFresnel");
 		expect(converted.material).not.toHaveProperty("gemExitRefraction");
+		expect(converted.material).not.toHaveProperty(
+			"gemEnvironmentMapLookup",
+		);
+		expect(converted.material).not.toHaveProperty("gemExitPointSearch");
+		expect(converted.material).not.toHaveProperty("gemDispersionMode");
 		expect(converted.material).not.toHaveProperty("gemInternalLight");
 		expect(converted.material).not.toHaveProperty("gemLighting");
 		expect(converted.material).not.toHaveProperty(
@@ -541,6 +574,7 @@ describe("settings V7.2", () => {
 		expect(converted.rendering).not.toHaveProperty(
 			"softShadowsWhileMoving",
 		);
+		expect(converted.rendering).not.toHaveProperty("shadowFilter");
 		expect(converted.rendering).not.toHaveProperty("maximumRenderingSize");
 		expect(converted.rendering).not.toHaveProperty(
 			"maximumRenderingSizeMobile",
@@ -570,6 +604,8 @@ describe("settings V7.2", () => {
 			},
 			{type: "ssr", properties: {compositing: "radiance"}},
 			{type: "ssr", properties: {compositing: "specular"}},
+			{type: "ssr", properties: {refineHits: false}},
+			{type: "ssr", properties: {refineHits: true}},
 		);
 		expect(() => validate(settings, "7.2")).not.toThrow();
 	});
@@ -582,6 +618,7 @@ describe("settings V7.2", () => {
 			{intensity: -1},
 			{enableOnMobile: "yes"},
 			{compositing: "environment"},
+			{refineHits: "no"},
 			{unknownProperty: 1},
 		];
 		for (const properties of invalid) {
@@ -663,6 +700,7 @@ describe("settings V7.2", () => {
 		settings.rendering.accumulationMode = "hdr";
 		settings.rendering.ambientOcclusionWhileMoving = false;
 		settings.rendering.softShadowsWhileMoving = false;
+		settings.rendering.shadowFilter = "hard";
 		settings.rendering.maximumRenderingSize = {width: 2560, height: 1440};
 		settings.rendering.maximumRenderingSizeMobile = {
 			width: 960,
@@ -688,6 +726,7 @@ describe("settings V7.2", () => {
 		expect(converted.rendering.accumulationFramesMobile).toBe(8);
 		expect(converted.rendering.ambientOcclusionWhileMoving).toBe(false);
 		expect(converted.rendering.softShadowsWhileMoving).toBe(false);
+		expect(converted.rendering.shadowFilter).toBe("hard");
 		expect(converted.rendering.maximumRenderingSize).toStrictEqual({
 			width: 2560,
 			height: 1440,

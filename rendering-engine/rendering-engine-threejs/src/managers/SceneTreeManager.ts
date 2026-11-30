@@ -21,7 +21,7 @@ import {
 	type ITreeNodeData,
 	markTreeRead,
 	MaterialGemData,
-	nextSerial,
+	nextRevision,
 	noteNodeChange,
 	SCENE_NODE_CHANGE_KIND_INDEX,
 	SDTFOverviewData,
@@ -218,7 +218,7 @@ export class SceneTreeManager implements IManager {
 	 * `ISceneState.revisions`).
 	 */
 	public recordChannel(channel: SceneChangeChannel): void {
-		this._revisions[SCENE_CHANGE_CHANNEL_INDEX[channel]] = nextSerial();
+		this._revisions[SCENE_CHANGE_CHANNEL_INDEX[channel]] = nextRevision();
 	}
 
 	/**
@@ -1267,7 +1267,7 @@ export class SceneTreeManager implements IManager {
 				convertedObject.SDappliedSerial = currentSerial();
 			return;
 		}
-		const applied = nextSerial();
+		const applied = nextRevision();
 		convertedObject.SDappliedSerial = applied;
 		this.addChangedKinds(treeNode, kinds);
 		for (let i = 0; kinds >> i; i++)
@@ -1295,7 +1295,7 @@ export class SceneTreeManager implements IManager {
 		kinds: number,
 		reported: boolean,
 	): void {
-		const applied = nextSerial();
+		const applied = nextRevision();
 		for (let i = 0; kinds >> i; i++)
 			if (kinds & (1 << i)) this._revisions[i] = applied;
 		if (!reported) return;

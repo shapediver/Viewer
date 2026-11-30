@@ -41,6 +41,12 @@ import {SceneTreeManager} from "./SceneTreeManager";
 /** Objects waiting for a compile at which the set is first pruned. */
 const COMPILE_SET_PRUNE = 1024;
 
+/**
+ * SS-10504: how long the first frame after a restored WebGL context waits
+ * for the environment maps to be prefiltered again, in milliseconds.
+ */
+const CONTEXT_RESTORE_MAP_WAIT = 5000;
+
 /** The part of a three.js WebGLProgram that the compile gate reads. */
 interface IProgramStatus {
 	isReady(): boolean;
@@ -82,6 +88,11 @@ export class RenderingManager implements IManager {
 	private _compilingPrograms: Set<IProgramStatus> | null = null;
 	/** The draw the whole scene was last compiled for. */
 	private _compiledFor: SceneDraw | null = null;
+	/** The depth materials of {@link compileShadowDepth}, one per side. */
+	private readonly _shadowDepthMaterials = new Map<
+		THREE.Side,
+		THREE.MeshDepthMaterial
+	>();
 	/** Bound while compiling for a draw into a render target. */
 	private readonly _compileRenderTarget = new THREE.WebGLRenderTarget(1, 1, {
 		depthBuffer: false,
@@ -93,6 +104,15 @@ export class RenderingManager implements IManager {
 	private _lightSignature: string | null = null;
 	/** The lights of the scene, see {@link trackLight}. */
 	private readonly _lights = new Set<THREE.Light>();
+	/** The canvas whose WebGL context events are handled (SS-10504). */
+	private _contextCanvas?: HTMLCanvasElement;
+	/**
+	 * SS-10504: nothing is drawn from the loss of the WebGL context until
+	 * the content three.js cannot restore by itself is drawn again.
+	 */
+	private _contextUnavailable: boolean = false;
+	/** Counts restores, so that a late end of an older one is ignored. */
+	private _contextRestoreCount: number = 0;
 	private _continuousRendering: boolean = false;
 	private _continuousShadowMapUpdate: boolean = false;
 	private _height: number = 0;
@@ -337,8 +357,81 @@ export class RenderingManager implements IManager {
 		this._maxTextureUnits = renderer
 			.getContext()
 			.getParameter(renderer.getContext().MAX_TEXTURE_IMAGE_UNITS);
+		// three.js registered its own handlers in the constructor: they run
+		// first, so the renderer has its new GL state when ours run
+		canvas.addEventListener("webglcontextlost", this.onContextLost);
+		canvas.addEventListener("webglcontextrestored", this.onContextRestored);
+		this._contextCanvas = canvas;
 		return renderer;
 	}
+
+	/**
+	 * SS-10504: three.js prevents the default (so the browser may restore
+	 * the context) and skips its draws while the context is lost. The
+	 * viewer stops drawing until the context is back and its content redrawn.
+	 */
+	private readonly onContextLost = (): void => {
+		if (this._renderingEngine.closed) return;
+		this._contextUnavailable = true;
+		// a restore that is still running finishes without drawing
+		this._contextRestoreCount++;
+		this._logger.warn(
+			"RenderingManager: The WebGL context was lost. Rendering pauses until the browser restores it.",
+		);
+	};
+
+	/**
+	 * SS-10504: three.js uploads textures and geometry again and creates
+	 * render targets on their next use, but their content is gone. Draw
+	 * again what the viewer renders only once: the gem normal maps, the
+	 * prefiltered environment maps, the shadow map and the contact shadow.
+	 * Frames drawn on every render refill themselves.
+	 */
+	private readonly onContextRestored = (): void => {
+		if (this._renderingEngine.closed) return;
+		const restore = ++this._contextRestoreCount;
+		this._logger.info(
+			"RenderingManager: The WebGL context was restored. Restoring the scene.",
+		);
+		const failed = (part: string) => (e: unknown) =>
+			this._logger.warn(
+				`RenderingManager: Could not restore the ${part} after the WebGL context was restored: ${e instanceof Error ? e.message : String(e)}`,
+			);
+		try {
+			this._renderingEngine.geometryLoader.restoreGemNormalMaps();
+		} catch (e) {
+			failed("gem normal maps")(e);
+		}
+		// lost again meanwhile, or the viewport closed
+		const current = () =>
+			restore === this._contextRestoreCount &&
+			!this._renderingEngine.closed;
+		const maps = this._renderingEngine.environmentMapLoader
+			.restorePrefilteredMaps()
+			.catch(failed("environment maps"));
+		// A map whose file is no longer cached is downloaded again. Do not
+		// wait for a slow network longer than this; draw again when it is in.
+		let timedOut = false;
+		const limit = new Promise<void>((resolve) =>
+			setTimeout(() => {
+				timedOut = true;
+				resolve();
+			}, CONTEXT_RESTORE_MAP_WAIT),
+		);
+		maps.then(() => {
+			if (timedOut && current() && !this._contextUnavailable)
+				this.render();
+		});
+		Promise.race([maps, limit]).then(() => {
+			if (!current()) return;
+			this._contextUnavailable = false;
+			this.updateShadowMap();
+			this.render();
+			this._logger.info(
+				"RenderingManager: The scene was restored after the loss of the WebGL context.",
+			);
+		});
+	};
 
 	public evaluateTextureUnitCount(value: number) {
 		if (value > this._maxTextureUnits) {
@@ -529,6 +622,7 @@ export class RenderingManager implements IManager {
 		const draw = this.sceneDraw();
 		if (targets === null) {
 			this.compileForDraw(scene, camera, null, draw);
+			this.compileShadowDepth(scene, camera, scene);
 			this._compiledFor = draw;
 		} else if (targets.length > 0) {
 			// One call for all objects: every call collects the lights of
@@ -537,6 +631,7 @@ export class RenderingManager implements IManager {
 			const group = new THREE.Group();
 			group.children = targets;
 			this.compileForDraw(group, camera, scene, draw);
+			this.compileShadowDepth(group, camera, scene);
 		}
 		// The contact shadow draws its own passes in the same frame. Its
 		// depth programs vary only with what the scene programs vary with
@@ -553,6 +648,189 @@ export class RenderingManager implements IManager {
 		for (const program of this.livePrograms())
 			if (!before.has(program)) pending.add(program);
 		this._compilingPrograms = pending.size > 0 ? pending : null;
+	}
+
+	/**
+	 * Builds the shadow depth programs of the objects (SS-10683).
+	 * `renderer.compile` only builds the programs of the object materials;
+	 * three.js links the depth programs on the main thread in the first
+	 * shadow-map draw. Here every shadow-casting object is compiled with the
+	 * depth material the shadow map would pick, in the same state as the
+	 * shadow-map pass (a render target, no tone mapping), so the programs
+	 * join the parallel compile and have the same keys as the ones the first
+	 * frame asks for. Materials the shadow map gives their own depth material
+	 * (a map, an alpha map, displacement, clipping) are left to the first
+	 * frame, and so are point lights (distance material).
+	 */
+	private compileShadowDepth(
+		root: THREE.Object3D,
+		camera: THREE.Camera,
+		scene: THREE.Scene,
+	): void {
+		const renderer = this._renderingEngine.renderer;
+		if (!renderer.shadowMap.enabled) return;
+		let casting = false;
+		scene.traverseVisible((object) => {
+			const light = object as THREE.Light;
+			if (
+				light.isLight &&
+				light.castShadow &&
+				!(light as THREE.PointLight).isPointLight
+			)
+				casting = true;
+		});
+		if (!casting) return;
+
+		// `renderer.compile` builds every material under the root. Objects
+		// that do not cast get no material while it runs, so only the depth
+		// programs are built.
+		const swapped: [THREE.Mesh, THREE.Material | THREE.Material[]][] = [];
+		const seen = new Set<string>();
+		let depthCount = 0;
+		root.traverse((object) => {
+			const mesh = object as THREE.Mesh;
+			if (
+				!(
+					mesh.isMesh ||
+					(object as THREE.Line).isLine ||
+					(object as THREE.Points).isPoints ||
+					(object as THREE.Sprite).isSprite
+				)
+			)
+				return;
+			const material = mesh.material;
+			let depth: THREE.Material | THREE.Material[] | null = null;
+			if (
+				object.castShadow &&
+				object.visible &&
+				!(object as THREE.Sprite).isSprite
+			) {
+				const list = Array.isArray(material)
+					? material
+							.map((item) => this.shadowDepthMaterial(item))
+							.filter(
+								(item): item is THREE.MeshDepthMaterial =>
+									!!item,
+							)
+					: this.shadowDepthMaterial(material);
+				if (list && !(Array.isArray(list) && list.length === 0))
+					depth = list;
+			}
+			// One object per program variant: the depth program depends on
+			// the kind of object, the sides and the geometry attributes.
+			if (depth) {
+				const key = this.shadowDepthKey(mesh, depth);
+				if (seen.has(key)) depth = null;
+				else seen.add(key);
+			}
+			swapped.push([mesh, material]);
+			(mesh as {material: unknown}).material = depth;
+			if (depth) depthCount++;
+		});
+		const restore = () => {
+			for (const [mesh, material] of swapped) mesh.material = material;
+		};
+		if (depthCount === 0) {
+			restore();
+			return;
+		}
+
+		const toneMapping = renderer.toneMapping;
+		const previous = renderer.getRenderTarget();
+		const face = renderer.getActiveCubeFace();
+		const level = renderer.getActiveMipmapLevel();
+		renderer.toneMapping = THREE.NoToneMapping;
+		renderer.setRenderTarget(this._compileRenderTarget);
+		try {
+			renderer.compile(root, camera, scene);
+		} finally {
+			renderer.toneMapping = toneMapping;
+			renderer.setRenderTarget(previous, face, level);
+			this._compileRenderTarget.dispose();
+			restore();
+		}
+	}
+
+	/**
+	 * What the program of the depth material depends on, besides the
+	 * material: the kind of object and the geometry attributes.
+	 */
+	private shadowDepthKey(
+		mesh: THREE.Mesh,
+		depth: THREE.Material | THREE.Material[],
+	): string {
+		const object = mesh as THREE.Mesh &
+			Partial<{
+				isBatchedMesh: boolean;
+				isInstancedMesh: boolean;
+				isSkinnedMesh: boolean;
+				isLine: boolean;
+				isPoints: boolean;
+				instanceColor: unknown;
+				_colorsTexture: unknown;
+				morphTargetInfluences: unknown[];
+			}>;
+		const geometry = mesh.geometry as THREE.BufferGeometry | undefined;
+		return [
+			(Array.isArray(depth) ? depth : [depth])
+				.map((item) => item.side)
+				.join(","),
+			object.isBatchedMesh ? "b" : "",
+			object.isInstancedMesh ? "i" : "",
+			object.isSkinnedMesh ? "s" : "",
+			object.isLine ? "l" : "",
+			object.isPoints ? "p" : "",
+			object.instanceColor ? "ic" : "",
+			object._colorsTexture ? "bc" : "",
+			object.morphTargetInfluences?.length ?? 0,
+			geometry ? Object.keys(geometry.attributes).sort().join(",") : "",
+			geometry
+				? Object.keys(geometry.morphAttributes).sort().join(",")
+				: "",
+		].join("|");
+	}
+
+	/**
+	 * The depth material the shadow map draws the material with, when that
+	 * is the plain one (null: the first frame builds the program, or the
+	 * material does not draw into the shadow map). Kept for the life of the
+	 * manager: disposing it would release the programs it holds.
+	 */
+	private shadowDepthMaterial(
+		material: THREE.Material,
+	): THREE.MeshDepthMaterial | null {
+		const candidate = material as THREE.Material &
+			Partial<{
+				map: THREE.Texture | null;
+				alphaMap: THREE.Texture | null;
+				displacementMap: THREE.Texture | null;
+			}>;
+		if (
+			!material.visible ||
+			candidate.map ||
+			candidate.alphaMap ||
+			candidate.displacementMap ||
+			material.alphaTest > 0 ||
+			material.alphaToCoverage ||
+			material.clipShadows ||
+			(material.clippingPlanes?.length ?? 0) > 0
+		)
+			return null;
+		// the side the shadow map picks (WebGLShadowMap)
+		const side =
+			material.shadowSide ??
+			(material.side === THREE.FrontSide
+				? THREE.BackSide
+				: material.side === THREE.BackSide
+					? THREE.FrontSide
+					: THREE.DoubleSide);
+		let depth = this._shadowDepthMaterials.get(side);
+		if (!depth) {
+			depth = new THREE.MeshDepthMaterial();
+			depth.side = side;
+			this._shadowDepthMaterials.set(side, depth);
+		}
+		return depth;
 	}
 
 	/**
@@ -663,6 +941,20 @@ export class RenderingManager implements IManager {
 			},
 		);
 		return [...objects];
+	}
+
+	/**
+	 * Remembers the drawables of an environment helper that was created
+	 * hidden. They are compiled without blocking when the helper is shown,
+	 * as for the helpers that {@link visibleCompileTargets} found hidden.
+	 */
+	public addHiddenEnvironment(root: THREE.Object3D): void {
+		root.traverse((object) => {
+			const candidate = object as THREE.Mesh &
+				Partial<{isLine: boolean; isPoints: boolean}>;
+			if (candidate.isMesh || candidate.isLine || candidate.isPoints)
+				this._hiddenEnvironmentNotCompiled.add(object);
+		});
 	}
 
 	/**
@@ -866,6 +1158,18 @@ export class RenderingManager implements IManager {
 
 	/** Releases the GPU resources of the frame accumulation. */
 	public dispose(): void {
+		for (const depth of this._shadowDepthMaterials.values())
+			depth.dispose();
+		this._shadowDepthMaterials.clear();
+		this._contextCanvas?.removeEventListener(
+			"webglcontextlost",
+			this.onContextLost,
+		);
+		this._contextCanvas?.removeEventListener(
+			"webglcontextrestored",
+			this.onContextRestored,
+		);
+		this._contextCanvas = undefined;
 		this._accumulator?.dispose();
 		this._accumulator = undefined;
 		this._stats?.stats.forEach((stats) => stats.dom.remove());
@@ -996,6 +1300,10 @@ export class RenderingManager implements IManager {
 			// Every program depends on it.
 			this.requestFullCompile();
 		}
+		// SS-10683: the PCSS kernel is in the programs only while softShadows
+		// is on. Only the switch rebuilds them.
+		if (this._renderingEngine.materialLoader.applySoftShadows())
+			this.requestFullCompile();
 	}
 
 	// #endregion Public Methods (10)
@@ -1043,7 +1351,14 @@ export class RenderingManager implements IManager {
 		runningAnimation: boolean,
 	): void {
 		// animation loop - part 1: initial discarding
-		if (this._renderingEngine.closed || this._noWebGL) return;
+		// SS-10504: scene updates wait for the WebGL context too, so that
+		// nothing is captured into a lost one
+		if (
+			this._renderingEngine.closed ||
+			this._noWebGL ||
+			this._contextUnavailable
+		)
+			return;
 
 		this._renderingEngine.evaluateFlagState();
 
@@ -1212,7 +1527,12 @@ export class RenderingManager implements IManager {
 	}
 
 	private renderSceneForScreenshot(): void {
-		if (this._noWebGL || this._renderingEngine.closed) return;
+		if (
+			this._noWebGL ||
+			this._renderingEngine.closed ||
+			this._contextUnavailable
+		)
+			return;
 		if (!this._renderingEngine.cameraEngine.camera) return;
 
 		// Before the first presented frame, the interactive shaders are the
@@ -1813,11 +2133,12 @@ export class RenderingManager implements IManager {
 	}
 
 	/**
-	 * The soft-shadow blend of interactive frames: hard shadows (0, no PCSS
-	 * kernel) while the camera moves and softShadowsWhileMoving is off
-	 * (SS-10553), otherwise 0.1.
+	 * The soft-shadow blend of interactive frames: 0 (no PCSS kernel) while
+	 * softShadows is off (SS-10683) and while the camera moves with
+	 * softShadowsWhileMoving off (SS-10553), otherwise 0.1.
 	 */
 	private interactiveBlend(): number {
+		if (!this._renderingEngine.pcssShadows) return 0;
 		return !this._renderingEngine.softShadowsWhileMoving &&
 			this.cameraMoving()
 			? 0
@@ -1986,7 +2307,7 @@ export class RenderingManager implements IManager {
 	}
 
 	private applyBeautyShadowState(): void {
-		if (this._renderingEngine.softShadows === false) {
+		if (!this._renderingEngine.pcssShadows) {
 			this.updateBeautySoftShadow(this._lightSizeUVStart, 0);
 			return;
 		}
@@ -2144,7 +2465,7 @@ export class RenderingManager implements IManager {
 	private stillFramesChange(): boolean {
 		return (
 			(this._renderingEngine.shadows &&
-				this._renderingEngine.softShadows &&
+				this._renderingEngine.pcssShadows &&
 				this._renderingEngine.usingSwiftShader === false &&
 				this._renderingEngine.type !== RENDERER_TYPE.ATTRIBUTES) ||
 			this.accumulationFrames() > 1 ||

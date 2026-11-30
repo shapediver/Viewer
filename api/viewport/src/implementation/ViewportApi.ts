@@ -863,6 +863,66 @@ export class ViewportApi implements IViewportApi {
 		this.#applyUpdate("gemExitRefraction");
 	}
 
+	public get gemEnvironmentMapLookup(): "metal" | "mirrored" {
+		return this.#renderingEngine.gemEnvironmentMapLookup;
+	}
+
+	public set gemEnvironmentMapLookup(value: "metal" | "mirrored") {
+		const scope = "gemEnvironmentMapLookup";
+		this.#inputValidator.validateAndError(
+			`ViewportApi.${scope}`,
+			value,
+			"enum",
+			true,
+			["metal", "mirrored"],
+		);
+		this.#renderingEngine.gemEnvironmentMapLookup = value;
+		this.#logger.debug(
+			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
+		);
+		this.#applyUpdate("gemEnvironmentMapLookup");
+	}
+
+	public get gemDispersionMode(): "path" | "exit" {
+		return this.#renderingEngine.gemDispersionMode;
+	}
+
+	public set gemDispersionMode(value: "path" | "exit") {
+		const scope = "gemDispersionMode";
+		this.#inputValidator.validateAndError(
+			`ViewportApi.${scope}`,
+			value,
+			"enum",
+			true,
+			["path", "exit"],
+		);
+		this.#renderingEngine.gemDispersionMode = value;
+		this.#logger.debug(
+			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
+		);
+		this.#applyUpdate("gemDispersionMode");
+	}
+
+	public get gemExitPointSearch(): "legacy" | "reference" | "exact" {
+		return this.#renderingEngine.gemExitPointSearch;
+	}
+
+	public set gemExitPointSearch(value: "legacy" | "reference" | "exact") {
+		const scope = "gemExitPointSearch";
+		this.#inputValidator.validateAndError(
+			`ViewportApi.${scope}`,
+			value,
+			"enum",
+			true,
+			["legacy", "reference", "exact"],
+		);
+		this.#renderingEngine.gemExitPointSearch = value;
+		this.#logger.debug(
+			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
+		);
+		this.#applyUpdate("gemExitPointSearch");
+	}
+
 	public get gemInternalLight(): "legacy" | "lossy" {
 		return this.#renderingEngine.gemInternalLight;
 	}
@@ -1402,6 +1462,26 @@ export class ViewportApi implements IViewportApi {
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
 		this.#applyUpdate("showStatistics");
+	}
+
+	public get shadowFilter(): "smooth" | "hard" {
+		return this.#renderingEngine.shadowFilter;
+	}
+
+	public set shadowFilter(value: "smooth" | "hard") {
+		const scope = "shadowFilter";
+		this.#inputValidator.validateAndError(
+			`ViewportApi.${scope}`,
+			value,
+			"enum",
+			true,
+			["smooth", "hard"],
+		);
+		this.#renderingEngine.shadowFilter = value;
+		this.#logger.debug(
+			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
+		);
+		this.#applyUpdate("shadowFilter");
 	}
 
 	public get softShadows(): boolean {

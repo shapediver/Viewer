@@ -6,6 +6,7 @@ import {
 } from "@shapediver/viewer.rendering-engine.intersection-engine";
 import {Box} from "@shapediver/viewer.shared.math";
 import {
+	currentSerial,
 	GeometryData,
 	type ITreeNode,
 } from "@shapediver/viewer.shared.node-tree";
@@ -34,6 +35,7 @@ import {type IInteractionManager} from "../interfaces/IInteractionManager";
 import {InteractionData} from "./InteractionData";
 import {IntersectionManager} from "./IntersectionManager";
 import {MultiSelectManager} from "./managers/MultiSelectManager";
+import {filterHits} from "./utils/filterHits";
 
 // distances closer than this count as a tie
 const EPSILON = 1e-4;
@@ -50,6 +52,25 @@ type PointerClaimEntry = {
  * A press another tool won, whose release is handed on to the managers of
  * the nodes under it.
  */
+/** The channels of the scene state that change what a ray hits. */
+const PICK_CHANNELS = [
+	"geometry",
+	"transformation",
+	"visibility",
+	"structure",
+	"unknown",
+	"rendererType",
+] as const;
+
+/** The hits of one scene query and the occlusion distances for its ray. */
+type QueryCache = {
+	key: string;
+	/** The value of the scene's change clock when the query ran. */
+	builtAt: number;
+	hits: IIntersectionDefinition[];
+	occluders: Map<string, number>;
+};
+
 type ClaimedPress = {
 	event: PointerEvent;
 	ray: IRay;
@@ -168,6 +189,11 @@ export class InteractionEngine implements IInteractionEngine {
 		event: PointerEvent;
 		lists: {[key: string]: IIntersectionDefinition[]};
 	};
+	// The hits of the latest scene query along one ray, before any manager
+	// filter: hover, press and release at one pixel share one query. Valid
+	// for the exact ray, the change clock of the scene and the raycaster
+	// thresholds.
+	#queryCache?: QueryCache;
 	#intersectionOpacity: number = 0.01;
 	#lineIntersectionPercentage: number = 0.025;
 	#pointIntersectionPercentage: number = 0.025;
@@ -347,6 +373,7 @@ export class InteractionEngine implements IInteractionEngine {
 		if (engines?.size === 0)
 			InteractionEngine.#engines.delete(this.#viewport.id);
 		this.#intersectionCache = undefined;
+		this.#queryCache = undefined;
 		this.#closed = true;
 	}
 
@@ -992,29 +1019,78 @@ export class InteractionEngine implements IInteractionEngine {
 			for (const m in this.#managers)
 				filters.push(this.#managers[m].filter(state));
 
-		const intersections =
-			this.#intersectionManager.intersect(
-				ray,
+		let intersections: IIntersectionDefinition[];
+		let query: QueryCache | undefined;
+		if (selectionBox) {
+			intersections =
+				this.#intersectionManager.intersect(
+					ray,
+					this.#viewport.id,
+					filters,
+					{
+						selectionBox,
+						rayCasterParams: this.#rayCasterParams,
+					},
+				) || [];
+		} else {
+			// One query along the ray, without the filters of the managers;
+			// each call applies its filters to the hits the way the query
+			// did: a node counts if one filter takes it, a hit if one
+			// filter takes its node and geometry data.
+			// The hits stay valid while the viewport reports that no node
+			// moved, was shown or hidden, got new geometry or was added or
+			// removed since the query, and while the scene is static. The
+			// highlight of a manager only changes materials and draw sets.
+			const key = [
 				this.#viewport.id,
-				filters,
-				{
-					selectionBox,
-					rayCasterParams: this.#rayCasterParams,
-				},
-			) || [];
+				...ray.origin,
+				...ray.direction,
+				JSON.stringify(this.#rayCasterParams),
+			].join(",");
+			let cached = this.#queryCache;
+			if (
+				!cached ||
+				cached.key !== key ||
+				!this.sceneUnchangedSince(cached.builtAt)
+			) {
+				const builtAt = currentSerial();
+				cached = this.#queryCache = {
+					key,
+					builtAt,
+					hits:
+						this.#intersectionManager.intersect(
+							ray,
+							this.#viewport.id,
+							[() => true],
+							{rayCasterParams: this.#rayCasterParams},
+						) || [],
+					occluders: new Map(),
+				};
+			}
+			query = cached;
+			intersections = filterHits(query.hits, filters);
+		}
 
 		const needsOcclusion = Object.values(this.#managers).some(
 			(m) => m.occludeBySceneGeometry,
 		);
-		const occluderDist = needsOcclusion
-			? this.#intersectionManager.closestSceneGeometryDistance(
-					ray,
-					this.#viewport.id,
-					this.#rayCasterParams,
-					this.#intersectionOpacity,
-					Object.values(this.#managers).map((m) => m.id),
-				)
-			: Infinity;
+		const managerIds = Object.values(this.#managers).map((m) => m.id);
+		const occlusion = () =>
+			this.#intersectionManager.closestSceneGeometryDistance(
+				ray,
+				this.#viewport.id,
+				this.#rayCasterParams,
+				this.#intersectionOpacity,
+				managerIds,
+			);
+		let occluderDist = Infinity;
+		if (needsOcclusion) {
+			const occlusionKey = `${this.#intersectionOpacity},${managerIds.join(",")}`;
+			const known = query?.occluders.get(occlusionKey);
+			occluderDist = known ?? occlusion();
+			if (known === undefined)
+				query?.occluders.set(occlusionKey, occluderDist);
+		}
 		const lists: {[key: string]: IIntersectionDefinition[]} = {};
 		for (const m in this.#managers) {
 			lists[m] =
@@ -1030,6 +1106,18 @@ export class InteractionEngine implements IInteractionEngine {
 
 		if (event && !selectionBox) this.#intersectionCache = {event, lists};
 		return lists;
+	}
+
+	/**
+	 * Whether nothing changed in the scene since the given value of the
+	 * change clock that a ray hit could depend on: no node got new geometry,
+	 * moved, was shown or hidden, added or removed, and the scene is static.
+	 * A change is seen when the viewport applies it.
+	 */
+	private sceneUnchangedSince(builtAt: number): boolean {
+		const state = this.#viewport.sceneState;
+		if (!state.static) return false;
+		return PICK_CHANNELS.every((c) => state.revisions[c] <= builtAt);
 	}
 
 	public removeInteractionManager(token: string): boolean {

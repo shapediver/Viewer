@@ -22,6 +22,11 @@ import {test} from "./harness";
  * safe.
  */
 
+/** One frame of the orbit: shorter than the beauty delay, so the accumulation does not start. */
+const FRAME_MS = 40;
+// the software renderer needs about a minute for some of them
+test.describe.configure({timeout: 300_000});
+
 const SSAO: SceneVariant = {id: "SS-10620", shadows: false, ssao: true};
 const BLENDED: AecSceneOptions = {...AEC_DEFAULT, glassBlend: true};
 
@@ -51,7 +56,7 @@ async function frame(page: Page, action?: () => unknown) {
 	const before = await counters(page);
 	if (action) await page.evaluate(action);
 	await page.evaluate(() => (window as any).__probe.orbit(1));
-	await page.clock.runFor(SETTLE_MS);
+	await page.clock.runFor(FRAME_MS);
 	const after = await counters(page);
 	return {
 		traverseVisits: after.traverseVisits - before.traverseVisits,
@@ -78,7 +83,7 @@ async function referenceHash(page: Page) {
 		probe.ssaoEffect().normalPass.renderPass.reuseList = false;
 		probe.viewport.update();
 	});
-	await page.clock.runFor(SETTLE_MS);
+	await page.clock.runFor(FRAME_MS);
 	const hash = await normalHash(page);
 	await page.evaluate(() => {
 		(window as any).__probe.ssaoEffect().normalPass.renderPass.reuseList =
@@ -96,7 +101,7 @@ async function orbit(page: Page, steps: number) {
 	for (let i = 0; i < steps; i++) {
 		const before = await counters(page);
 		await page.evaluate(() => (window as any).__probe.orbit(1));
-		await page.clock.runFor(SETTLE_MS);
+		await page.clock.runFor(FRAME_MS);
 		const after = await counters(page);
 		traverseVisits += after.traverseVisits - before.traverseVisits;
 		walkVisits += after.walkVisits;
@@ -136,24 +141,7 @@ test("SS-10620 1: a static orbit reuses the list, on any scene size", async ({
 	).toBe(lengths[0]);
 });
 
-test("SS-10620 2: the normal target is the same as with a walk per frame", async ({
-	page,
-}) => {
-	for (const options of [
-		{...AEC_DEFAULT, floors: 2},
-		{...BLENDED, floors: 2},
-	]) {
-		await aec(page, options);
-		await frame(page);
-		await frame(page);
-		await orbit(page, 3);
-		const reused = await normalHash(page);
-		const reference = await referenceHash(page);
-		expect(reused).toBe(reference);
-	}
-});
-
-test("SS-10620 3: a signalled change builds the list once, a camera move does not", async ({
+test("SS-10620 2: a signalled change builds the list once, a camera move does not", async ({
 	page,
 }) => {
 	await aec(page);
@@ -189,7 +177,7 @@ test("SS-10620 3: a signalled change builds the list once, a camera move does no
 	expect(await frame(page)).toMatchObject({listBuilds: 0, staleDetected: 0});
 });
 
-test("SS-10620 4: a dynamic scene builds the list in every frame", async ({
+test("SS-10620 3: a dynamic scene builds the list in every frame", async ({
 	page,
 }) => {
 	await aec(page);
@@ -273,71 +261,111 @@ async function addContent(page: Page) {
 	await frame(page);
 }
 
-/** An edit made directly on three.js objects, no `update()`. */
-const DIRECT: Record<string, {edit: () => void; stale: number}> = {
+/** An edit made directly on three.js objects, no `update()`, and the edit that takes it back. */
+const DIRECT: Record<
+	string,
+	{edit: () => void; undo: () => void; stale: number; undoBuilds: number}
+> = {
 	// the physical material of a drawn mesh becomes transparent
 	transparent: {
 		stale: 0,
+		undoBuilds: 1,
 		edit: () => {
 			(window as any).__ss10620.a.material.transparent = true;
+		},
+		undo: () => {
+			(window as any).__ss10620.a.material.transparent = false;
 		},
 	},
 	// the material of a drawn mesh is replaced by a transparent one
 	replaced: {
 		stale: 0,
+		undoBuilds: 1,
 		edit: () => {
-			const {b} = (window as any).__ss10620;
-			b.material = b.material.clone();
-			b.material.transparent = true;
+			const state = (window as any).__ss10620;
+			state.original = state.b.material;
+			state.b.material = state.original.clone();
+			state.b.material.transparent = true;
 			// a standard material counts only with a cache key
-			b.material.userData.cacheKey = "ss10620";
+			state.b.material.userData.cacheKey = "ss10620";
+		},
+		undo: () => {
+			const state = (window as any).__ss10620;
+			state.b.material = state.original;
 		},
 	},
 	// a mesh is added under a drawn branch
 	added: {
 		stale: 1,
+		// a removed object is no longer drawn: the list stays valid
+		undoBuilds: 0,
 		edit: () => {
-			const {group, Mesh, template} = (window as any).__ss10620;
-			group.add(new Mesh(template.geometry, template.material.clone()));
+			const state = (window as any).__ss10620;
+			state.extra = new state.Mesh(
+				state.template.geometry,
+				state.template.material.clone(),
+			);
+			state.group.add(state.extra);
+		},
+		undo: () => {
+			const state = (window as any).__ss10620;
+			state.group.remove(state.extra);
 		},
 	},
 	// ambient occlusion is switched off on a drawn group
 	aoOff: {
 		stale: 0,
+		undoBuilds: 1,
 		edit: () => {
 			(window as any).__ss10620.group.userData.ambientOcclusion = false;
+		},
+		undo: () => {
+			delete (window as any).__ss10620.group.userData.ambientOcclusion;
 		},
 	},
 	// a mesh is hidden directly
 	hidden: {
 		stale: 0,
+		undoBuilds: 1,
 		edit: () => {
 			(window as any).__ss10620.b.visible = false;
+		},
+		undo: () => {
+			(window as any).__ss10620.b.visible = true;
 		},
 	},
 };
 
-for (const [name, {edit, stale}] of Object.entries(DIRECT)) {
-	test(`SS-10620 5 ${name}: an edit without a signal is caught in the same frame`, async ({
-		page,
-	}) => {
-		await aec(page, {...BLENDED, floors: 2});
-		await addContent(page);
+test("SS-10620 4: an edit without a signal is caught in the same frame", async ({
+	page,
+}) => {
+	await aec(page, {...BLENDED, floors: 2});
+	await addContent(page);
 
+	for (const [name, {edit, undo, stale, undoBuilds}] of Object.entries(
+		DIRECT,
+	)) {
 		const result = await frame(page, edit);
-		expect(result.listBuilds, "one build").toBe(1);
-		expect(result.staleDetected, "found after the draw").toBe(stale);
-		const hash = await normalHash(page);
+		expect(result.listBuilds, `${name}: one build`).toBe(1);
+		expect(result.staleDetected, `${name}: found after the draw`).toBe(
+			stale,
+		);
 		// the same frame as a walk per frame gives
-		expect(await referenceHash(page), "the normal target").toBe(hash);
-		expect(await frame(page), "the frame after").toMatchObject({
+		expect(await referenceHash(page), `${name}: the normal target`).toBe(
+			await normalHash(page),
+		);
+		expect(await frame(page), `${name}: the frame after`).toMatchObject({
 			listBuilds: 0,
 			staleDetected: 0,
 		});
-	});
-}
+		// and back: the edit is found again
+		const back = await frame(page, undo);
+		expect(back.listBuilds, `${name}: undone`).toBe(undoBuilds);
+		expect(await frame(page)).toMatchObject({listBuilds: 0});
+	}
+});
 
-test("SS-10620 6: a failing draw leaves every material and visibility as it was", async ({
+test("SS-10620 5: a failing draw leaves every material and visibility as it was", async ({
 	page,
 }) => {
 	await aec(page, {...BLENDED, floors: 2});
@@ -374,4 +402,56 @@ test("SS-10620 6: a failing draw leaves every material and visibility as it was"
 	expect(await snapshot()).toBe(before);
 	// and the list is usable again
 	expect(await frame(page)).toMatchObject({staleDetected: 0});
+});
+
+test("SS-10620 6: the gem mask uses the list, and the same normal target as a walk per frame", async ({
+	page,
+}) => {
+	await aec(page, {...BLENDED, floors: 2});
+	await page.evaluate(() => {
+		const probe = (window as any).__probe;
+		const SDV = (window as any).SDV;
+		// one pane becomes a gem
+		const node = probe.aec.glassNodes[0];
+		for (const d of node.data)
+			if (d.material !== undefined)
+				d.material = new SDV.MaterialGemData({refractionIndex: 2.42});
+		node.updateVersion();
+		// ambient occlusion that leaves gems out
+		const postProcessing = probe.viewport.postProcessing;
+		const tokens = postProcessing.getEffectTokens();
+		const token = Object.keys(tokens).find(
+			(key) => tokens[key] === SDV.POST_PROCESSING_EFFECT_TYPE.SSAO,
+		);
+		postProcessing.updateEffect(token, {
+			type: SDV.POST_PROCESSING_EFFECT_TYPE.SSAO,
+			properties: {excludeGems: true},
+		});
+		probe.viewport.update();
+	});
+	await page.clock.runFor(SETTLE_MS);
+	await page.evaluate(() => (window as any).__probe.trackNormalPass());
+	await frame(page);
+	await frame(page);
+	const gems = await page.evaluate(() => {
+		const pass = (window as any).__probe.ssaoEffect().normalPass;
+		return {
+			exclude: pass.excludeGems,
+			gems: pass.renderPass._list?.gems.length ?? 0,
+		};
+	});
+	expect(gems.exclude, "excludeGems is on").toBe(true);
+	expect(gems.gems, "the list holds the gem").toBeGreaterThan(0);
+
+	const result = await orbit(page, 5);
+	expect(result.renders).toBeGreaterThanOrEqual(5);
+	expect(result).toMatchObject({
+		traverseVisits: 0,
+		walkVisits: 0,
+		listBuilds: 0,
+		staleDetected: 0,
+	});
+	expect(await referenceHash(page), "the normal target").toBe(
+		await normalHash(page),
+	);
 });

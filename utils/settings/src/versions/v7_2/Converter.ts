@@ -34,6 +34,12 @@ export const OLD_LOOK_V7_2 = {
 	physicalGemFresnel: false,
 	/** `material.gemExitRefraction` */
 	gemExitRefraction: "legacy",
+	/** `material.gemEnvironmentMapLookup` */
+	gemEnvironmentMapLookup: "metal",
+	/** `material.gemExitPointSearch` */
+	gemExitPointSearch: "legacy",
+	/** `material.gemDispersionMode` */
+	gemDispersionMode: "path",
 	/** `material.gemInternalLight` */
 	gemInternalLight: "legacy",
 	/** `material.gemLighting` */
@@ -56,6 +62,8 @@ export const OLD_LOOK_V7_2 = {
 	ambientOcclusionWhileMoving: true,
 	/** `rendering.softShadowsWhileMoving` */
 	softShadowsWhileMoving: true,
+	/** `rendering.shadowFilter` */
+	shadowFilter: "smooth",
 	/** `rendering.maximumRenderingSize` */
 	maximumRenderingSize: {width: 1920, height: 1080},
 	/** `rendering.maximumRenderingSizeMobile` */
@@ -126,6 +134,8 @@ export const convertFromPrevious = (
 			softShadowsWhileMoving:
 				oldRendering.softShadowsWhileMoving ??
 				OLD_LOOK_V7_2.softShadowsWhileMoving,
+			shadowFilter:
+				oldRendering.shadowFilter ?? OLD_LOOK_V7_2.shadowFilter,
 			maximumRenderingSize: oldRendering.maximumRenderingSize ?? {
 				...OLD_LOOK_V7_2.maximumRenderingSize,
 			},
@@ -158,6 +168,15 @@ export const convertFromPrevious = (
 			gemExitRefraction:
 				oldMaterial.gemExitRefraction ??
 				OLD_LOOK_V7_2.gemExitRefraction,
+			gemEnvironmentMapLookup:
+				oldMaterial.gemEnvironmentMapLookup ??
+				OLD_LOOK_V7_2.gemEnvironmentMapLookup,
+			gemExitPointSearch:
+				oldMaterial.gemExitPointSearch ??
+				OLD_LOOK_V7_2.gemExitPointSearch,
+			gemDispersionMode:
+				oldMaterial.gemDispersionMode ??
+				OLD_LOOK_V7_2.gemDispersionMode,
 			gemInternalLight:
 				oldMaterial.gemInternalLight ?? OLD_LOOK_V7_2.gemInternalLight,
 			gemLighting: oldMaterial.gemLighting ?? OLD_LOOK_V7_2.gemLighting,
@@ -195,12 +214,12 @@ export const convertToPrevious = (
 	// - environment.mapPbrMode, environment.mapOrientation, environment.mapAnalyticDfg,
 	//   environment.mapFiltering, environment.mapSquaredRoughnessBend
 	// - material.physicalGemDispersion, material.physicalGemFresnel,
-	//   material.gemExitRefraction, material.gemInternalLight, material.gemLighting,
+	//   material.gemExitRefraction, material.gemEnvironmentMapLookup, material.gemExitPointSearch, material.gemDispersionMode, material.gemInternalLight, material.gemLighting,
 	//   material.gemEnvironmentMapIntensity, material.gemClampColor,
 	//   material.gemTracing, material.gemNormalMapResolution
 	// - rendering.accumulationFrames, rendering.accumulationFramesMobile, rendering.accumulationMode
 	// - rendering.maximumRenderingSize, rendering.maximumRenderingSizeMobile
-	// - rendering.ambientOcclusionWhileMoving, rendering.softShadowsWhileMoving
+	// - rendering.ambientOcclusionWhileMoving, rendering.softShadowsWhileMoving, rendering.shadowFilter
 	// - bloom properties: backgroundBloom, highlightsOnly, highlightLimit, filter (mipmapBlur is required in 7.1)
 	// - HBAO/SSAO properties: mode, specularOcclusion, algorithm (SSAO), excludeGems
 	// - the SSR effect
@@ -241,6 +260,9 @@ export const convertToPrevious = (
 	delete material.physicalGemDispersion;
 	delete material.physicalGemFresnel;
 	delete material.gemExitRefraction;
+	delete material.gemEnvironmentMapLookup;
+	delete material.gemExitPointSearch;
+	delete material.gemDispersionMode;
 	delete material.gemInternalLight;
 	delete material.gemLighting;
 	delete material.gemEnvironmentMapIntensity;
@@ -254,6 +276,7 @@ export const convertToPrevious = (
 	delete rendering.accumulationMode;
 	delete rendering.ambientOcclusionWhileMoving;
 	delete rendering.softShadowsWhileMoving;
+	delete rendering.shadowFilter;
 	delete rendering.maximumRenderingSize;
 	delete rendering.maximumRenderingSizeMobile;
 
