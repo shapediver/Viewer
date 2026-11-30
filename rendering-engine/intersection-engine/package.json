@@ -53,7 +53,8 @@
 		"@types/three": "0.184.1",
 		"detect-it": "4.0.1",
 		"gl-matrix": "3.4.4",
-		"three": "0.184.0"
+		"three": "0.184.0",
+		"three-mesh-bvh": "0.9.18"
 	},
 	"gitHead": "439d43d5219976059b89ab173d54cdafdd1f5c20"
 }
