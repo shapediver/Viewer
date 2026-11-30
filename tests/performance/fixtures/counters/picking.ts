@@ -270,3 +270,57 @@ export function installPickClock() {
 		}),
 	};
 }
+
+/**
+ * What a ray costs inside one geometry (SS-10640). Runs in the page. Adds
+ * `window.__indexWork`. It must not reference anything outside its own body.
+ * Install it with `page.evaluate(installGeometryIndexWork)` before the first
+ * pick: the intersection engine counts only if these fields exist when the
+ * first ray runs.
+ *
+ * `read()` gives, since the last reset:
+ * - `trianglesTested`: triangle tests (`Ray.intersectTriangle`) of
+ *   `Mesh.raycast` and of the triangle BVH,
+ * - `pointsTested`: point tests (`Ray.distanceSqToPoint`) of `Points.raycast`
+ *   and of the point index,
+ * and, in total, `indexesBuilt` and `indexesPending` (geometries the idle
+ * builder has indexed and still has to index; both 0 on a build without it).
+ * `whenBuilt(n)` resolves true when `n` geometries are indexed.
+ */
+export function installGeometryIndexWork() {
+	const stats = ((globalThis as any).__nodeBoundsStats ??= {
+		queries: 0,
+		objectsChecked: 0,
+		rebuilds: 0,
+	});
+	stats.trianglesTested = 0;
+	stats.pointsTested = 0;
+	stats.geometryIndexesBuilt ??= 0;
+	stats.geometryIndexesPending ??= 0;
+	let base = {triangles: 0, points: 0};
+	(window as any).__indexWork = {
+		reset() {
+			base = {
+				triangles: stats.trianglesTested,
+				points: stats.pointsTested,
+			};
+		},
+		read: () => ({
+			trianglesTested: stats.trianglesTested - base.triangles,
+			pointsTested: stats.pointsTested - base.points,
+			indexesBuilt: stats.geometryIndexesBuilt,
+			indexesPending: stats.geometryIndexesPending,
+		}),
+		async whenBuilt(count: number, timeoutMs = 30000) {
+			const start = performance.now();
+			while (
+				stats.geometryIndexesBuilt < count ||
+				stats.geometryIndexesPending > 0
+			) {
+				if (performance.now() - start > timeoutMs) return false;
+				await new Promise((resolve) => setTimeout(resolve, 20));
+			}
+			return true;
+		},
+	};
+}
