@@ -863,6 +863,26 @@ export class ViewportApi implements IViewportApi {
 		this.#applyUpdate("gemExitRefraction");
 	}
 
+	public get gemEnvironmentMapLookup(): "metal" | "mirrored" {
+		return this.#renderingEngine.gemEnvironmentMapLookup;
+	}
+
+	public set gemEnvironmentMapLookup(value: "metal" | "mirrored") {
+		const scope = "gemEnvironmentMapLookup";
+		this.#inputValidator.validateAndError(
+			`ViewportApi.${scope}`,
+			value,
+			"enum",
+			true,
+			["metal", "mirrored"],
+		);
+		this.#renderingEngine.gemEnvironmentMapLookup = value;
+		this.#logger.debug(
+			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
+		);
+		this.#applyUpdate("gemEnvironmentMapLookup");
+	}
+
 	public get gemInternalLight(): "legacy" | "lossy" {
 		return this.#renderingEngine.gemInternalLight;
 	}

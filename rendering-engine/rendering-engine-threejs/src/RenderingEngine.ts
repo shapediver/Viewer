@@ -221,6 +221,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	private _physicalGemDispersion: boolean = false;
 	private _physicalGemFresnel: boolean = false;
 	private _gemExitRefraction: "legacy" | "physical" = "legacy";
+	private _gemEnvironmentMapLookup: "metal" | "mirrored" = "metal";
 	private _gemInternalLight: "legacy" | "lossy" = "legacy";
 	private _gemLighting: "all" | "firstSurface" | "environment" = "all";
 	private _gemEnvironmentMapIntensity: number = 1;
@@ -1196,6 +1197,20 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 		this.noteSetting("materialSettings", this.gemExitRefraction, value);
 		this._gemExitRefraction = value;
 		this._materialLoader.assignGemExitRefraction(value);
+	}
+
+	public get gemEnvironmentMapLookup(): "metal" | "mirrored" {
+		return this._gemEnvironmentMapLookup;
+	}
+
+	public set gemEnvironmentMapLookup(value: "metal" | "mirrored") {
+		this.noteSetting(
+			"materialSettings",
+			this.gemEnvironmentMapLookup,
+			value,
+		);
+		this._gemEnvironmentMapLookup = value;
+		this._materialLoader.assignGemEnvironmentMapLookup(value);
 	}
 
 	public get gemInternalLight(): "legacy" | "lossy" {

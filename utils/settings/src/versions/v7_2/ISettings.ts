@@ -147,6 +147,12 @@ export interface ISettings extends IGlobalSettings {
 		 */
 		gemExitRefraction: "legacy" | "physical";
 		/**
+		 * How a gem looks up the environment map: "metal" like the metal next to it,
+		 * "mirrored" with the outer reflection looked up at the opposite direction and the vertical component of light leaving the gem negated.
+		 * Settings converted from before 7.2 use "metal".
+		 */
+		gemEnvironmentMapLookup: "metal" | "mirrored";
+		/**
 		 * How light is weighted inside gems: "legacy" with Schlick Fresnel weights, the rest of the light continuing after the last bounce;
 		 * "lossy" with Fresnel weights from an approximation of the environment BRDF, light lost at every bounce and only totally reflected light continuing after the last bounce.
 		 * Settings converted from before 7.2 use "legacy".

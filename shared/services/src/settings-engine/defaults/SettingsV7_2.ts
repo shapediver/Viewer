@@ -91,6 +91,7 @@ export type ISettingsV7_2 = Omit<
 		physicalGemDispersion: boolean;
 		physicalGemFresnel: boolean;
 		gemExitRefraction: "legacy" | "physical";
+		gemEnvironmentMapLookup: "metal" | "mirrored";
 		gemInternalLight: "legacy" | "lossy";
 		gemLighting: "all" | "firstSurface" | "environment";
 		gemEnvironmentMapIntensity: number;
@@ -118,6 +119,8 @@ export const NEW_LOOK_V7_2 = {
 		physicalGemFresnel: true,
 		// SS-10704: "physical" is an option; the default and the presets keep today's look
 		gemExitRefraction: "legacy",
+		// SS-10718: "mirrored" is an option; the default keeps today's look
+		gemEnvironmentMapLookup: "metal",
 		// SS-10705: "lossy" is an option; the default keeps today's look, the jewelry preset uses "lossy"
 		gemInternalLight: "legacy",
 		gemLighting: "environment",
