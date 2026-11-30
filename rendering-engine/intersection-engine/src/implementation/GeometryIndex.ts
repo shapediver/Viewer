@@ -15,6 +15,8 @@ type PositionAttribute =
 	| THREE.InterleavedBufferAttribute;
 
 interface IPointIndex {
+	position: PositionAttribute;
+	indexAttribute: THREE.BufferAttribute | null;
 	/** The geometry's `position.version`, `index.version` and draw range. */
 	positionVersion: number;
 	indexVersion: number;
@@ -29,6 +31,8 @@ interface IPointIndex {
 }
 
 interface IMeshIndex {
+	position: PositionAttribute;
+	indexAttribute: THREE.BufferAttribute | null;
 	positionVersion: number;
 	indexVersion: number;
 	tree: MeshBVH;
@@ -82,6 +86,29 @@ function selectNth(
 	}
 }
 
+/** The version of an attribute (an interleaved one keeps it on its buffer). */
+function versionOf(attribute: PositionAttribute | null): number {
+	if (!attribute) return -1;
+	return (
+		(attribute as THREE.InterleavedBufferAttribute).data?.version ??
+		(attribute as THREE.BufferAttribute).version
+	);
+}
+
+/**
+ * Whether the geometry can be indexed at all: the BVH tests the whole index
+ * buffer, and `Mesh.raycast` tests groups only for an array of materials, so
+ * a geometry with groups or a draw range is raycast as before.
+ */
+function meshEligible(geometry: THREE.BufferGeometry): boolean {
+	const position = geometry.attributes.position;
+	return (
+		position !== undefined &&
+		geometry.groups.length === 0 &&
+		fullDrawRange(geometry, geometry.index?.count ?? position.count)
+	);
+}
+
 /** The number of triangles a mesh geometry holds. */
 export function triangleCount(geometry: THREE.BufferGeometry): number {
 	const count =
@@ -116,6 +143,8 @@ export class GeometryIndex {
 	private readonly _meshes = new WeakMap<THREE.BufferGeometry, IMeshIndex>();
 	private readonly _points = new WeakMap<THREE.BufferGeometry, IPointIndex>();
 	private readonly _queued = new WeakSet<THREE.BufferGeometry>();
+	/** Geometries whose index could not be built: not tried again. */
+	private readonly _failed = new WeakSet<THREE.BufferGeometry>();
 	private _queue: WeakRef<THREE.BufferGeometry>[] = [];
 	private _scheduled = false;
 	private _idleResolvers: (() => void)[] = [];
@@ -141,6 +170,7 @@ export class GeometryIndex {
 		hits: THREE.Intersection[],
 	): boolean {
 		const geometry = mesh.geometry;
+		if (!meshEligible(geometry) || this._failed.has(geometry)) return false;
 		const entry = this._meshes.get(geometry);
 		if (entry && this.freshMesh(geometry, entry)) {
 			entry.tree.raycastObject3D(mesh, raycaster, hits);
@@ -172,7 +202,7 @@ export class GeometryIndex {
 	// #region Requests
 
 	private requestMesh(geometry: THREE.BufferGeometry, stale: boolean): void {
-		if (this._queued.has(geometry)) return;
+		if (this._queued.has(geometry) || this._failed.has(geometry)) return;
 		if (!stale && triangleCount(geometry) < MIN_INDEXED_TRIANGLES) return;
 		if (!geometry.attributes.position) return;
 		this.enqueue(geometry, "mesh");
@@ -182,7 +212,7 @@ export class GeometryIndex {
 		geometry: THREE.BufferGeometry,
 		stale: boolean,
 	): void {
-		if (this._queued.has(geometry)) return;
+		if (this._queued.has(geometry) || this._failed.has(geometry)) return;
 		const position = geometry.attributes.position;
 		if (!position) return;
 		const count = geometry.index?.count ?? position.count;
@@ -207,15 +237,12 @@ export class GeometryIndex {
 	// #region Freshness
 
 	private freshMesh(geometry: THREE.BufferGeometry, entry: IMeshIndex) {
-		const position = geometry.attributes.position as
-			| PositionAttribute
-			| undefined;
 		return (
-			position !== undefined &&
-			(position as THREE.BufferAttribute).version ===
-				entry.positionVersion &&
-			(geometry.index?.version ?? -1) === entry.indexVersion &&
-			fullDrawRange(geometry, geometry.index?.count ?? position.count)
+			meshEligible(geometry) &&
+			geometry.attributes.position === entry.position &&
+			versionOf(entry.position) === entry.positionVersion &&
+			geometry.index === entry.indexAttribute &&
+			versionOf(entry.indexAttribute) === entry.indexVersion
 		);
 	}
 
@@ -223,12 +250,12 @@ export class GeometryIndex {
 		const position = geometry.attributes.position as
 			| PositionAttribute
 			| undefined;
-		if (position === undefined) return false;
+		if (position === undefined || position !== entry.position) return false;
 		const range = this.pointRange(geometry, position);
 		return (
-			(position as THREE.BufferAttribute).version ===
-				entry.positionVersion &&
-			(geometry.index?.version ?? -1) === entry.indexVersion &&
+			versionOf(position) === entry.positionVersion &&
+			geometry.index === entry.indexAttribute &&
+			versionOf(entry.indexAttribute) === entry.indexVersion &&
 			range.start === entry.start &&
 			range.end === entry.end
 		);
@@ -282,6 +309,7 @@ export class GeometryIndex {
 				this.build(geometry);
 			} catch {
 				// A geometry that cannot be indexed is raycast as before.
+				this._failed.add(geometry);
 			}
 			built++;
 		}
@@ -323,8 +351,10 @@ export class GeometryIndex {
 		// as they are.
 		const tree = new MeshBVH(geometry, {indirect: true});
 		this._meshes.set(geometry, {
-			positionVersion: position.version,
-			indexVersion: geometry.index?.version ?? -1,
+			position,
+			indexAttribute: geometry.index,
+			positionVersion: versionOf(position),
+			indexVersion: versionOf(geometry.index),
 			tree,
 		});
 	}
@@ -391,8 +421,10 @@ export class GeometryIndex {
 		const slots = new Uint32Array(count);
 		for (let i = 0; i < count; i++) slots[i] = start + order[i];
 		this._points.set(geometry, {
-			positionVersion: position.version,
-			indexVersion: index?.version ?? -1,
+			position,
+			indexAttribute: index,
+			positionVersion: versionOf(position),
+			indexVersion: versionOf(index),
 			start,
 			end,
 			order: slots,
@@ -441,7 +473,7 @@ export class GeometryIndex {
 		// A point is hit when its distance to the ray is below the threshold,
 		// so a box grown by the threshold (and a hair, for rounding) holds
 		// every candidate.
-		const grow = localThreshold * (1 + 1e-6) + 1e-9;
+		const grow = Math.abs(localThreshold) * (1 + 1e-6) + 1e-9;
 		const found: {slot: number; hit: THREE.Intersection}[] = [];
 
 		for (let c = 0; c < chunks; c++) {

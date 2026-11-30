@@ -487,6 +487,7 @@ export class IntersectionEngine implements IIntersectionEngine {
 					this._instanceMatrix,
 				);
 				if (
+					Object.keys(mesh.geometry.morphAttributes).length > 0 ||
 					!this._geometryIndex.raycastMesh(
 						probe,
 						this._raycaster,

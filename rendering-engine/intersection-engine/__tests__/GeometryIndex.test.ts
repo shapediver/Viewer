@@ -241,4 +241,55 @@ describe("GeometryIndex", () => {
 		mesh.geometry.setDrawRange(0, 300);
 		expect(index.raycastMesh(mesh, raycaster, [])).toBe(false);
 	});
+
+	it("finds the points of a mirrored point object", async () => {
+		const index = new GeometryIndex();
+		const points = randomPoints(17, 20000, false);
+		points.scale.set(-2, -2, -2);
+		points.updateMatrixWorld(true);
+		index.raycastPoints(points, rays(1, 1)[0], []);
+		await index.whenIdle();
+		let hitRays = 0;
+		for (const raycaster of rays(6, 300)) {
+			const expected: THREE.Intersection[] = [];
+			points.raycast(raycaster, expected);
+			const actual: THREE.Intersection[] = [];
+			expect(index.raycastPoints(points, raycaster, actual)).toBe(true);
+			expectSame(expected, actual);
+			if (expected.length > 0) hitRays++;
+		}
+		expect(hitRays).toBeGreaterThan(10);
+	});
+
+	it("does not use an index of attributes the geometry no longer has", async () => {
+		const index = new GeometryIndex();
+		const mesh = randomMesh(19, 2000, true);
+		const raycaster = rays(7, 1)[0];
+		index.raycastMesh(mesh, raycaster, []);
+		await index.whenIdle();
+		expect(index.raycastMesh(mesh, raycaster, [])).toBe(true);
+		// A new position attribute starts at version 0, like the old one.
+		const copy = mesh.geometry.attributes.position.clone();
+		mesh.geometry.setAttribute("position", copy);
+		expect(index.raycastMesh(mesh, raycaster, [])).toBe(false);
+	});
+
+	it("does not index a geometry with groups, and does not queue it again", async () => {
+		const index = new GeometryIndex();
+		const mesh = randomMesh(23, 2000, true);
+		mesh.geometry.addGroup(0, 300, 0);
+		const raycaster = rays(8, 1)[0];
+		expect(index.raycastMesh(mesh, raycaster, [])).toBe(false);
+		expect(index.pending).toBe(0);
+	});
+
+	it("does not queue a geometry with a draw range again and again", async () => {
+		const index = new GeometryIndex();
+		const mesh = randomMesh(29, 2000, true);
+		mesh.geometry.setDrawRange(0, 300);
+		const raycaster = rays(9, 1)[0];
+		for (let i = 0; i < 3; i++)
+			expect(index.raycastMesh(mesh, raycaster, [])).toBe(false);
+		expect(index.pending).toBe(0);
+	});
 });
