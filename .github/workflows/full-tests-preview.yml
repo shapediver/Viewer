@@ -141,7 +141,7 @@ jobs:
 
             # tests/unit imports workspace packages, which resolve to dist/.
             - name: Build packages used by tests/unit
-              run: npx lerna run build --scope @shapediver/viewer.rendering-engine.rendering-engine-threejs --include-dependencies
+              run: npx lerna run build --scope @shapediver/viewer.rendering-engine.rendering-engine-threejs --scope @shapediver/viewer.data-engine.material-engine --include-dependencies
 
             - name: Run Playwright unit tests
               run: pnpm test:unit-playwright

@@ -7,6 +7,9 @@ import {
 	InstanceData,
 	type ITreeNode,
 	MapData,
+	MaterialGemData,
+	MaterialLambertData,
+	MaterialPhongData,
 	MaterialSpecularGlossinessData,
 	MaterialStandardData,
 	MaterialUnlitData,
@@ -78,7 +81,21 @@ export class GLTFConverter {
 	private readonly _progressUpdateLimit = 500;
 	private readonly _uuidGenerator: UuidGenerator = UuidGenerator.instance;
 
+	/** Opacity of gems in the AR export, for viewers that ignore transmission. */
+	public static readonly GEM_AR_OPACITY = 0.3;
+
 	private static _instance: GLTFConverter;
+
+	/**
+	 * Perceptual roughness of a Phong shininess: the Blinn-Phong exponent n
+	 * matches a microfacet width alpha = sqrt(2 / (n + 2)), and glTF's
+	 * roughness is sqrt(alpha). Shininess 30 (the default) gives 0.5.
+	 */
+	public static shininessToRoughness(shininess: number): number {
+		if (Number.isNaN(shininess)) shininess = 30;
+		const alpha = Math.sqrt(2 / (Math.max(shininess, 0) + 2));
+		return Math.min(1, Math.sqrt(alpha));
+	}
 
 	private _animations: IAnimationData[] = [];
 	private _buffers: ArrayBuffer[] = [];
@@ -796,13 +813,24 @@ export class GLTFConverter {
 		return this._content.images.length - 1;
 	}
 
+	/**
+	 * @param gemThickness for gems: the size of the stone in its mesh's
+	 * coordinates. One gem material is shared by stones of different sizes,
+	 * so each size gets its own glTF material.
+	 */
 	private convertMaterial(
 		data: IMaterialAbstractData,
 		includeMaps = true,
+		gemThickness?: number,
 	): number {
 		if (!this._content.materials) this._content.materials = [];
-		if (this._materialCache[data.id + "_" + data.version] !== undefined)
-			return this._materialCache[data.id + "_" + data.version];
+		const cacheKey =
+			data.id +
+			"_" +
+			data.version +
+			(gemThickness !== undefined ? "_" + gemThickness : "");
+		if (this._materialCache[cacheKey] !== undefined)
+			return this._materialCache[cacheKey];
 
 		const materialDef: IGLTF_v2_Material = {
 			name: this._convertForAR ? this._uuidGenerator.create() : data.name,
@@ -869,6 +897,25 @@ export class GLTFConverter {
 			materialDef.extensions = {
 				KHR_materials_unlit: {},
 			};
+		} else if (data instanceof MaterialGemData) {
+			this.convertGemMaterial(
+				data,
+				materialDef,
+				includeMaps,
+				gemThickness,
+			);
+		} else if (
+			data instanceof MaterialPhongData ||
+			data instanceof MaterialLambertData
+		) {
+			// Neither has metalness or roughness: without them, glTF's defaults
+			// of 1.0 would turn the material into rough metal.
+			this.convertBaseColor(data, materialDef, includeMaps);
+			materialDef.pbrMetallicRoughness!.metallicFactor = 0;
+			materialDef.pbrMetallicRoughness!.roughnessFactor =
+				data instanceof MaterialPhongData
+					? GLTFConverter.shininessToRoughness(data.shininess)
+					: 1;
 		} else {
 			const standardMaterialData = data as MaterialStandardData;
 			materialDef.pbrMetallicRoughness!.baseColorFactor =
@@ -986,6 +1033,9 @@ export class GLTFConverter {
 					materialDef.pbrMetallicRoughness!.metallicRoughnessTexture =
 						{index: textureIndex};
 			}
+
+			if (data instanceof MaterialStandardData)
+				this.convertStandardExtensions(data, materialDef, includeMaps);
 		}
 
 		if (data.normalMap && includeMaps) {
@@ -1015,11 +1065,212 @@ export class GLTFConverter {
 			materialDef.alphaCutoff = data.alphaCutoff;
 		materialDef.doubleSided = data.side === MATERIAL_SIDE.DOUBLE;
 
+		// AR viewers may ignore KHR_materials_transmission (the USDZ
+		// conversion for Apple Quick Look, Android Scene Viewer). Blend gems
+		// there, so that stones are at least see-through.
+		if (this._convertForAR && data instanceof MaterialGemData) {
+			const baseColorFactor =
+				materialDef.pbrMetallicRoughness!.baseColorFactor!;
+			baseColorFactor[3] = Math.min(
+				baseColorFactor[3],
+				GLTFConverter.GEM_AR_OPACITY,
+			);
+			materialDef.alphaMode = MATERIAL_ALPHA.BLEND.toUpperCase();
+			delete materialDef.alphaCutoff;
+		}
+
 		this._content.materials.push(materialDef);
 
-		this._materialCache[data.id + "_" + data.version] =
-			this._content.materials.length - 1;
-		return this._materialCache[data.id + "_" + data.version];
+		this._materialCache[cacheKey] = this._content.materials.length - 1;
+		return this._materialCache[cacheKey];
+	}
+
+	/**
+	 * Base colour, opacity and colour map of materials that are written as
+	 * plain metallic-roughness materials.
+	 */
+	private convertBaseColor(
+		data: IMaterialAbstractData,
+		materialDef: IGLTF_v2_Material,
+		includeMaps: boolean,
+	) {
+		const baseColorFactor = this._converter.toColorArray(data.color);
+		baseColorFactor[3] = data.opacity;
+		materialDef.pbrMetallicRoughness!.baseColorFactor = baseColorFactor;
+		const textureInfo = this.convertTextureInfo(data.map, includeMaps);
+		if (textureInfo)
+			materialDef.pbrMetallicRoughness!.baseColorTexture = textureInfo;
+	}
+
+	/**
+	 * Gems are clear dielectrics: no metal, no roughness, and the light passes
+	 * through them (transmission, refraction index and volume).
+	 */
+	private convertGemMaterial(
+		data: MaterialGemData,
+		materialDef: IGLTF_v2_Material,
+		includeMaps: boolean,
+		thickness?: number,
+	) {
+		this.convertBaseColor(data, materialDef, includeMaps);
+		materialDef.pbrMetallicRoughness!.metallicFactor = 0;
+		materialDef.pbrMetallicRoughness!.roughnessFactor = 0;
+
+		// The light's path straight through the stone: its size, or else the
+		// diameter of the bounding sphere the renderer set when it drew one.
+		const thicknessFactor = thickness ?? 2 * data.radius;
+		const volume: {[key: string]: unknown} = {};
+		if (Number.isFinite(thicknessFactor) && thicknessFactor > 0)
+			volume.thicknessFactor = thicknessFactor;
+		if (isValidAttenuationDistance(data.attenuationDistance)) {
+			volume.attenuationDistance = data.attenuationDistance;
+			volume.attenuationColor = this._converter.toColorArray(
+				data.attenuationColor,
+			);
+		}
+
+		materialDef.extensions = {
+			KHR_materials_transmission: {transmissionFactor: 1},
+			KHR_materials_ior: {ior: data.refractionIndex},
+			KHR_materials_volume: volume,
+		};
+		this.addExtensionUsed("KHR_materials_transmission");
+		this.addExtensionUsed("KHR_materials_ior");
+		this.addExtensionUsed("KHR_materials_volume");
+	}
+
+	/**
+	 * The KHR_materials_* extensions the glTF loader reads into a standard
+	 * material. Each is written only when it differs from glTF's default, so
+	 * plain materials export as before.
+	 */
+	private convertStandardExtensions(
+		data: MaterialStandardData,
+		materialDef: IGLTF_v2_Material,
+		includeMaps: boolean,
+	) {
+		const extensions: {[key: string]: {[key: string]: unknown}} = {};
+		const setTexture = (
+			extension: {[key: string]: unknown},
+			property: string,
+			map: IMapData | undefined,
+		) => {
+			const textureInfo = this.convertTextureInfo(map, includeMaps);
+			if (textureInfo) extension[property] = textureInfo;
+		};
+
+		if (data.clearcoat > 0 || data.clearcoatMap) {
+			const clearcoat: {[key: string]: unknown} = {
+				clearcoatFactor: data.clearcoat,
+				clearcoatRoughnessFactor: data.clearcoatRoughness,
+			};
+			setTexture(clearcoat, "clearcoatTexture", data.clearcoatMap);
+			setTexture(
+				clearcoat,
+				"clearcoatRoughnessTexture",
+				data.clearcoatRoughnessMap,
+			);
+			setTexture(
+				clearcoat,
+				"clearcoatNormalTexture",
+				data.clearcoatNormalMap,
+			);
+			extensions.KHR_materials_clearcoat = clearcoat;
+		}
+
+		if (data.ior !== 1.5) extensions.KHR_materials_ior = {ior: data.ior};
+
+		if (data.transmission > 0 || data.transmissionMap) {
+			const transmission: {[key: string]: unknown} = {
+				transmissionFactor: data.transmission,
+			};
+			setTexture(
+				transmission,
+				"transmissionTexture",
+				data.transmissionMap,
+			);
+			extensions.KHR_materials_transmission = transmission;
+		}
+
+		const attenuates = isValidAttenuationDistance(data.attenuationDistance);
+		if (data.thickness > 0 || data.thicknessMap || attenuates) {
+			const volume: {[key: string]: unknown} = {
+				thicknessFactor: data.thickness,
+				attenuationColor: this._converter.toColorArray(
+					data.attenuationColor,
+				),
+			};
+			if (attenuates)
+				volume.attenuationDistance = data.attenuationDistance;
+			setTexture(volume, "thicknessTexture", data.thicknessMap);
+			extensions.KHR_materials_volume = volume;
+		}
+
+		if (data.sheen > 0) {
+			// glTF has no sheen intensity: it is part of the sheen colour.
+			// Colours are written like the base colour (sRGB), so the
+			// intensity is applied in linear space.
+			const sheen: {[key: string]: unknown} = {
+				sheenColorFactor: this._converter
+					.toColorArray(data.sheenColor)
+					.map((c) =>
+						linearToSrgb(srgbToLinear(c) * Math.min(data.sheen, 1)),
+					),
+				sheenRoughnessFactor: data.sheenRoughness,
+			};
+			setTexture(sheen, "sheenColorTexture", data.sheenColorMap);
+			setTexture(sheen, "sheenRoughnessTexture", data.sheenRoughnessMap);
+			extensions.KHR_materials_sheen = sheen;
+		}
+
+		const specularColor = this._converter.toColorArray(data.specularColor);
+		if (
+			data.specularIntensity !== 1 ||
+			specularColor.some((c) => c !== 1) ||
+			data.specularIntensityMap ||
+			data.specularColorMap
+		) {
+			const specular: {[key: string]: unknown} = {
+				specularFactor: data.specularIntensity,
+				specularColorFactor: specularColor,
+			};
+			setTexture(specular, "specularTexture", data.specularIntensityMap);
+			setTexture(specular, "specularColorTexture", data.specularColorMap);
+			extensions.KHR_materials_specular = specular;
+		}
+
+		const names = Object.keys(extensions);
+		if (names.length === 0) return;
+		materialDef.extensions = extensions;
+		names.forEach((name) => this.addExtensionUsed(name));
+	}
+
+	/** The largest edge of the POSITION accessor's bounding box. */
+	private getPositionExtent(
+		primitiveDef: IGLTF_v2_Primitive,
+	): number | undefined {
+		const index = primitiveDef.attributes.POSITION;
+		const accessor =
+			index === undefined ? undefined : this._content.accessors?.[index];
+		if (!accessor?.min || !accessor?.max) return;
+		const extent = Math.max(
+			...accessor.max.map((max, i) => max - accessor.min![i]),
+		);
+		return Number.isFinite(extent) && extent > 0 ? extent : undefined;
+	}
+
+	private addExtensionUsed(name: string) {
+		if (!this._extensionsUsed.includes(name))
+			this._extensionsUsed.push(name);
+	}
+
+	private convertTextureInfo(
+		map: IMapData | undefined,
+		includeMaps: boolean,
+	): {index: number} | undefined {
+		if (!map || !includeMaps) return;
+		const index = this.convertTexture(map);
+		return index === undefined ? undefined : {index};
 	}
 
 	private convertMesh(data: IGeometryData): number {
@@ -1536,6 +1787,9 @@ export class GLTFConverter {
 			primitiveDef.material = this.convertMaterial(
 				geometryData.material,
 				!!k,
+				geometryData.material instanceof MaterialGemData
+					? this.getPositionExtent(primitiveDef)
+					: undefined,
 			);
 		}
 
@@ -1690,6 +1944,20 @@ export class GLTFConverter {
 }
 
 // #endregion Classes (1)
+
+// #region Functions (3)
+
+/** KHR_materials_volume: attenuationDistance must be finite and above 0. */
+const isValidAttenuationDistance = (distance: number) =>
+	Number.isFinite(distance) && distance > 0;
+
+const srgbToLinear = (c: number) =>
+	c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+
+const linearToSrgb = (c: number) =>
+	c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
+
+// #endregion Functions (3)
 
 // #region Enums (1)
 
