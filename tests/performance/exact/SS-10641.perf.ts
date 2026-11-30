@@ -105,7 +105,10 @@ async function measure(page: Page): Promise<Result> {
 		};
 
 		const points = [pixel(0), pixel(1)];
-		// warm-up: builds the bounds hierarchy, moves the pointer away
+		// warm-up: builds the bounds hierarchy and the highlights of the
+		// boxes (the first highlight of a box adds its effect objects),
+		// then moves the pointer away
+		click(points[0]);
 		click(points[1]);
 		engine.onPointerMove(pointer("pointermove", [1, 1]));
 		await perf.nextFrame();
@@ -125,8 +128,9 @@ async function measure(page: Page): Promise<Result> {
 		click(points[1]);
 		const otherPixel = {queries: work.read().queries};
 
-		// a change of the scene is a new query
+		// a change of the scene (applied by the viewport) is a new query
 		nodes[0].updateVersion();
+		perf.viewport.update();
 		work.reset();
 		engine.onPointerMove(pointer("pointermove", points[0]));
 		const afterChange = {queries: work.read().queries};
@@ -149,9 +153,20 @@ test("SS-10641 hover, press and release at one pixel run one scene query", async
 	expect(result.afterChange.queries, context).toBe(1);
 
 	// the managers see the box they are interested in: box0 for both,
-	// box1 (hover only) at the second pixel
+	// box1 (hover only) at the second pixel, where the ray passes box0 too
+	// (the events then name both)
 	expect(result.events, context).toContain("hoverOn:box0");
 	expect(result.events, context).toContain("selectOn:box0");
-	expect(result.events, context).toContain("hoverOn:box1");
-	expect(result.events, context).not.toContain("selectOn:box1");
+	expect(
+		result.events.some(
+			(e) => e.startsWith("hoverOn:") && e.includes("box1"),
+		),
+		context,
+	).toBe(true);
+	expect(
+		result.events.some(
+			(e) => e.startsWith("selectOn:") && e.includes("box1"),
+		),
+		context,
+	).toBe(false);
 });

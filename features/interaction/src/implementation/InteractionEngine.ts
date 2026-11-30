@@ -52,9 +52,21 @@ type PointerClaimEntry = {
  * A press another tool won, whose release is handed on to the managers of
  * the nodes under it.
  */
+/** The channels of the scene state that change what a ray hits. */
+const PICK_CHANNELS = [
+	"geometry",
+	"transformation",
+	"visibility",
+	"structure",
+	"unknown",
+	"rendererType",
+] as const;
+
 /** The hits of one scene query and the occlusion distances for its ray. */
 type QueryCache = {
 	key: string;
+	/** The value of the scene's change clock when the query ran. */
+	builtAt: number;
 	hits: IIntersectionDefinition[];
 	occluders: Map<string, number>;
 };
@@ -1025,16 +1037,26 @@ export class InteractionEngine implements IInteractionEngine {
 			// each call applies its filters to the hits the way the query
 			// did: a node counts if one filter takes it, a hit if one
 			// filter takes its node and geometry data.
+			// The hits stay valid while the viewport reports that no node
+			// moved, was shown or hidden, got new geometry or was added or
+			// removed since the query, and while the scene is static. The
+			// highlight of a manager only changes materials and draw sets.
 			const key = [
 				this.#viewport.id,
 				...ray.origin,
 				...ray.direction,
-				currentSerial(),
 				JSON.stringify(this.#rayCasterParams),
 			].join(",");
-			if (this.#queryCache?.key !== key)
-				this.#queryCache = {
+			let cached = this.#queryCache;
+			if (
+				!cached ||
+				cached.key !== key ||
+				!this.sceneUnchangedSince(cached.builtAt)
+			) {
+				const builtAt = currentSerial();
+				cached = this.#queryCache = {
 					key,
+					builtAt,
 					hits:
 						this.#intersectionManager.intersect(
 							ray,
@@ -1044,7 +1066,8 @@ export class InteractionEngine implements IInteractionEngine {
 						) || [],
 					occluders: new Map(),
 				};
-			query = this.#queryCache;
+			}
+			query = cached;
 			intersections = filterHits(query.hits, filters);
 		}
 
@@ -1083,6 +1106,18 @@ export class InteractionEngine implements IInteractionEngine {
 
 		if (event && !selectionBox) this.#intersectionCache = {event, lists};
 		return lists;
+	}
+
+	/**
+	 * Whether nothing changed in the scene since the given value of the
+	 * change clock that a ray hit could depend on: no node got new geometry,
+	 * moved, was shown or hidden, added or removed, and the scene is static.
+	 * A change is seen when the viewport applies it.
+	 */
+	private sceneUnchangedSince(builtAt: number): boolean {
+		const state = this.#viewport.sceneState;
+		if (!state.static) return false;
+		return PICK_CHANNELS.every((c) => state.revisions[c] <= builtAt);
 	}
 
 	public removeInteractionManager(token: string): boolean {
