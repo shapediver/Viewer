@@ -606,6 +606,9 @@ export class MaterialBatchManager {
 			delete json.color;
 			delete json.userData;
 			key = JSON.stringify(json);
+			// toJSON leaves out the defines: a material excluded from the
+			// screen space reflections must not join a batch that has them
+			if (saved.noScreenSSR === true) key += "|noScreenSSR";
 		} catch {
 			key = material.uuid;
 		} finally {
