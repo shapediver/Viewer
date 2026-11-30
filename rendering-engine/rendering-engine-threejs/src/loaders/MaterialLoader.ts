@@ -31,6 +31,7 @@ import * as THREE from "three";
 import {type ILoader} from "../interfaces/ILoader";
 import {type IScreenSSRUniforms} from "../managers/postprocessing/ssr/SSREffect";
 import {
+	type GemDispersionMode,
 	type GemEnvironmentMapLookup,
 	type GemExitPointSearch,
 	type GemExitRefraction,
@@ -179,6 +180,7 @@ export class MaterialLoader implements ILoader {
 	private _gemExitRefraction: GemExitRefraction = "legacy";
 	private _gemEnvironmentMapLookup: GemEnvironmentMapLookup = "metal";
 	private _gemExitPointSearch: GemExitPointSearch = "legacy";
+	private _gemDispersionMode: GemDispersionMode = "path";
 	private _gemInternalLight: GemInternalLight = "legacy";
 	private _gemLighting: GemLighting = "all";
 	private _gemEnvironmentMapIntensity: number = 1;
@@ -466,6 +468,7 @@ export class MaterialLoader implements ILoader {
 			material.exitRefraction = this._gemExitRefraction;
 			material.environmentMapLookup = this._gemEnvironmentMapLookup;
 			material.exitPointSearch = this._gemExitPointSearch;
+			material.dispersionMode = this._gemDispersionMode;
 			material.internalLight = this._gemInternalLight;
 			material.lighting = this._gemLighting;
 			material.gemEnvMapIntensity = this._gemEnvironmentMapIntensity;
@@ -1265,6 +1268,15 @@ uniform vec3 sdvScreenAOColor;
 
 	public assignGemEnvironmentMapLookup(value: GemEnvironmentMapLookup) {
 		this._gemEnvironmentMapLookup = value;
+		for (const cacheKey in this._materialCache) {
+			this.assignGemLightSettingsToMaterial(
+				this._materialCache[cacheKey].material,
+			);
+		}
+	}
+
+	public assignGemDispersionMode(value: GemDispersionMode) {
+		this._gemDispersionMode = value;
 		for (const cacheKey in this._materialCache) {
 			this.assignGemLightSettingsToMaterial(
 				this._materialCache[cacheKey].material,

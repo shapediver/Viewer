@@ -156,6 +156,8 @@ export const JewelryDefaults: () => ISettings = () => {
 			gemEnvironmentMapLookup: "mirrored",
 			// SS-10719: the exit facet is read again at the hit point, like the reference
 			gemExitPointSearch: "reference",
+			// SS-10720: the colours split only where the light leaves the stone, like the reference
+			gemDispersionMode: "exit",
 			// light inside gems is lost at every bounce, as in the reference
 			// renderer (SS-10705)
 			gemInternalLight: "lossy",

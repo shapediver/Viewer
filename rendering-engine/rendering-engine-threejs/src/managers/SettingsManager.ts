@@ -137,6 +137,7 @@ export class SettingsManager implements IManager {
 				gemExitRefraction?: unknown;
 				gemEnvironmentMapLookup?: unknown;
 				gemExitPointSearch?: unknown;
+				gemDispersionMode?: unknown;
 				gemInternalLight?: unknown;
 				gemLighting?: unknown;
 				gemEnvironmentMapIntensity?: unknown;
@@ -161,6 +162,8 @@ export class SettingsManager implements IManager {
 				material.gemExitPointSearch === "exact"
 					? material.gemExitPointSearch
 					: "legacy";
+			const dispersionMode =
+				material.gemDispersionMode === "exit" ? "exit" : "path";
 			const internalLight =
 				material.gemInternalLight === "lossy" ? "lossy" : "legacy";
 			const gemLighting =
@@ -207,6 +210,8 @@ export class SettingsManager implements IManager {
 					environmentMapLookup;
 			if (this._renderingEngine.gemExitPointSearch !== exitPointSearch)
 				this._renderingEngine.gemExitPointSearch = exitPointSearch;
+			if (this._renderingEngine.gemDispersionMode !== dispersionMode)
+				this._renderingEngine.gemDispersionMode = dispersionMode;
 			if (this._renderingEngine.gemInternalLight !== internalLight)
 				this._renderingEngine.gemInternalLight = internalLight;
 			if (this._renderingEngine.gemLighting !== gemLighting)
@@ -511,6 +516,7 @@ export class SettingsManager implements IManager {
 			gemExitRefraction?: string;
 			gemEnvironmentMapLookup?: string;
 			gemExitPointSearch?: string;
+			gemDispersionMode?: string;
 			gemInternalLight?: string;
 			gemLighting?: string;
 			gemEnvironmentMapIntensity?: number;
@@ -527,6 +533,7 @@ export class SettingsManager implements IManager {
 			this._renderingEngine.gemEnvironmentMapLookup;
 		materialGem.gemExitPointSearch =
 			this._renderingEngine.gemExitPointSearch;
+		materialGem.gemDispersionMode = this._renderingEngine.gemDispersionMode;
 		materialGem.gemInternalLight = this._renderingEngine.gemInternalLight;
 		materialGem.gemLighting = this._renderingEngine.gemLighting;
 		materialGem.gemEnvironmentMapIntensity =

@@ -162,6 +162,14 @@ export interface ISettings extends IGlobalSettings {
 		 */
 		gemExitPointSearch: "legacy" | "reference" | "exact";
 		/**
+		 * How a gem splits white light into colours.
+		 * "path": each colour channel traces its own path with its own refraction index (the legacy look).
+		 * "exit": one path for all colours; the colours split only where the light leaves the stone, by a fraction of the material's dispersion. Traces one path instead of three.
+		 * Only has an effect for gems with a dispersion other than 0.
+		 * Settings converted from before 7.2 use "path".
+		 */
+		gemDispersionMode: "path" | "exit";
+		/**
 		 * How light is weighted inside gems: "legacy" with Schlick Fresnel weights, the rest of the light continuing after the last bounce;
 		 * "lossy" with Fresnel weights from an approximation of the environment BRDF, light lost at every bounce and only totally reflected light continuing after the last bounce.
 		 * Settings converted from before 7.2 use "legacy".
