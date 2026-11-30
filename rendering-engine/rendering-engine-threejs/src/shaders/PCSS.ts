@@ -6,6 +6,24 @@ uniform float blending;
 
 #if defined( SHADOWMAP_TYPE_BASIC )
 
+float getPCSSDepth( sampler2D shadowMap, const in vec2 uv ) {
+    float depth = texture2D( shadowMap, uv ).r;
+
+    #ifdef USE_REVERSED_DEPTH_BUFFER
+        depth = 1.0 - depth;
+    #endif
+
+    return depth;
+}
+
+float getPCSSDepthCompare( sampler2D shadowMap, const in vec2 uv, const in float compare ) {
+    return step( compare, getPCSSDepth( shadowMap, uv ) );
+}
+
+// The kernel is only in programs of materials that define SDV_SOFT_SHADOWS
+// (softShadows on): it costs about 225 ms of link time per lit program.
+#if defined( SDV_SOFT_SHADOWS )
+
 #define PCSS_NEAR_PLANE 0.1
 #define PCSS_NUM_SAMPLES 20
 #define PCSS_NUM_RINGS 11
@@ -25,20 +43,6 @@ void initPCSSPoissonSamples( const in vec2 randomSeed ) {
         radius += radiusStep;
         angle += angleStep;
     }
-}
-
-float getPCSSDepth( sampler2D shadowMap, const in vec2 uv ) {
-    float depth = texture2D( shadowMap, uv ).r;
-
-    #ifdef USE_REVERSED_DEPTH_BUFFER
-        depth = 1.0 - depth;
-    #endif
-
-    return depth;
-}
-
-float getPCSSDepthCompare( sampler2D shadowMap, const in vec2 uv, const in float compare ) {
-    return step( compare, getPCSSDepth( shadowMap, uv ) );
 }
 
 float findPCSSBlocker( sampler2D shadowMap, const in vec2 uv, const in float zReceiver ) {
@@ -83,6 +87,8 @@ float getPCSSShadow( sampler2D shadowMap, const in vec2 uv, const in float zRece
 
     return getPCSSFilteredShadow( shadowMap, uv, zReceiver, filterRadius );
 }
+
+#endif
 
 #endif
 `;
@@ -136,11 +142,16 @@ float getShadow( sampler2D shadowMap, vec2 shadowMapSize, float shadowIntensity,
                  f.y )
         ) * ( 1.0 / 9.0 );
 
-        if ( blending == 0.0 ) pcfShadow = mix( 1.0, pcfShadow, shadowIntensity );
-        if ( blending == 0.0 ) return pcfShadow;
+        #ifdef SDV_SOFT_SHADOWS
+            if ( blending == 0.0 ) pcfShadow = mix( 1.0, pcfShadow, shadowIntensity );
+            if ( blending == 0.0 ) return pcfShadow;
 
-        float pcssShadow = getPCSSShadow( shadowMap, shadowCoord.xy, shadowCoord.z );
-        shadow = mix( pcfShadow, pcssShadow, blending );
+            float pcssShadow = getPCSSShadow( shadowMap, shadowCoord.xy, shadowCoord.z );
+            shadow = mix( pcfShadow, pcssShadow, blending );
+        #else
+            // softShadows is off: no PCSS kernel in the program (SS-10683)
+            shadow = pcfShadow;
+        #endif
     }
 
     return mix( 1.0, shadow, shadowIntensity );
