@@ -207,10 +207,11 @@ export interface IPostProcessingApi {
 	 * Get the effect that was created with the specified token.
 	 * This functions returns the Effect-Classes as used by the postprocessing package.
 	 *
-	 * Returns `undefined` if no effect was created for the token on this device:
-	 * an effect that is skipped (for example screen-space reflections on mobile
-	 * without `enableOnMobile`, HBAO and SSAO on WebGL 1, every effect on mobile
-	 * with `enablePostProcessingOnMobile` set to false), or an unknown token.
+	 * Returns `undefined` if no effect is built for the token: the effect is
+	 * skipped on this device (for example screen-space reflections on mobile
+	 * without `enableOnMobile`, or HBAO and SSAO on WebGL 1), the post-processing
+	 * passes are not built (before the scene has content, or on mobile with
+	 * `enablePostProcessingOnMobile` set to false), or the token is unknown.
 	 *
 	 * Note: The post-processing API is still WIP. Breaking changes are to be expected.
 	 *
