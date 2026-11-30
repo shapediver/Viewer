@@ -448,16 +448,17 @@ export class RenderingManager implements IManager {
 	}
 
 	/**
-	 * The objects to compile, or the whole scene when something all programs
-	 * depend on changed: the light set, shadows forced off or on, a renderer
-	 * type or instancing switch (`newRendererType`), the first update.
-	 * Objects that are no longer in the scene, and source meshes hidden
-	 * behind a batch, are left out.
+	 * The objects to compile: the visible ones of the scene when something
+	 * all programs depend on changed (the light set, shadows forced off or
+	 * on, a renderer type or instancing switch (`newRendererType`), the first
+	 * update), otherwise the ones the update touched.
+	 * Objects that are no longer in the scene, hidden objects, and source
+	 * meshes hidden behind a batch, are left out.
 	 */
 	private compileTargets(
 		scene: THREE.Object3D,
 		fullCompile: boolean,
-	): THREE.Object3D[] | null {
+	): THREE.Object3D[] {
 		const objects = [...this._compileObjects];
 		const requested = this._compileRequested;
 		this._compileObjects.clear();
@@ -475,9 +476,10 @@ export class RenderingManager implements IManager {
 		this._compileAll = false;
 		this._lightSignature = signature;
 		if (full) {
-			this._hiddenNotCompiled.clear();
-			this._hiddenEnvironmentNotCompiled.clear();
-			return null;
+			// Compile what the next frame draws, not the hidden objects
+			// `renderer.compile` would walk into as well.
+			this._compiledFor = this.sceneDraw();
+			return this.visibleCompileTargets(scene);
 		}
 		// Hidden objects the last switch of the draw left out, once an
 		// update shows them.
@@ -615,6 +617,20 @@ export class RenderingManager implements IManager {
 	 * compiles them when they are shown ({@link compileShownEnvironment}).
 	 */
 	private compileVisibleForDraw(scene: THREE.Scene): void {
+		this.startCompile(
+			scene,
+			this._hiddenCamera,
+			this.visibleCompileTargets(scene),
+		);
+		this._compiledFor = this.sceneDraw();
+	}
+
+	/**
+	 * The visible objects the next frame draws, without the source meshes
+	 * hidden behind a batch. The hidden ones are remembered and compiled when
+	 * they are shown.
+	 */
+	private visibleCompileTargets(scene: THREE.Object3D): THREE.Object3D[] {
 		const drawable = (object: THREE.Object3D) => {
 			const candidate = object as THREE.Mesh &
 				Partial<{
@@ -646,17 +662,25 @@ export class RenderingManager implements IManager {
 				this._hiddenEnvironmentNotCompiled.add(object);
 			},
 		);
-		this.startCompile(scene, this._hiddenCamera, [...objects]);
-		this._compiledFor = this.sceneDraw();
+		return [...objects];
 	}
 
 	/**
-	 * Compiles the grid and ground plane objects that
-	 * {@link compileVisibleForDraw} left out once they are shown. Their
-	 * setters only change the visibility, without a scene update.
+	 * Compiles the objects that {@link visibleCompileTargets} left out once
+	 * they are shown: the grid and ground plane, whose setters only change
+	 * the visibility, and scene objects an animation shows. Neither goes
+	 * through a scene update.
 	 */
-	private compileShownEnvironment(scene: THREE.Scene): void {
-		const shown = this.takeShown(this._hiddenEnvironmentNotCompiled, scene);
+	private compileShownEnvironment(
+		scene: THREE.Scene,
+		includeScene: boolean,
+	): void {
+		const shown = [
+			...this.takeShown(this._hiddenEnvironmentNotCompiled, scene),
+			...(includeScene
+				? this.takeShown(this._hiddenNotCompiled, scene)
+				: []),
+		];
 		if (shown.length > 0)
 			this.startCompile(scene, this._hiddenCamera, shown);
 	}
@@ -1095,8 +1119,16 @@ export class RenderingManager implements IManager {
 		// depends on it: compile the scene for the draw it now gets.
 		if (this.drawChanged())
 			this.compileVisibleForDraw(this._renderingEngine.scene);
-		else if (this._hiddenEnvironmentNotCompiled.size > 0)
-			this.compileShownEnvironment(this._renderingEngine.scene);
+		else if (
+			this._hiddenEnvironmentNotCompiled.size > 0 ||
+			(this._runningAnimation && this._hiddenNotCompiled.size > 0)
+		)
+			// Scene objects are shown without a scene update only by an
+			// animation: skip the walk over the hidden ones on other frames.
+			this.compileShownEnvironment(
+				this._renderingEngine.scene,
+				this._runningAnimation,
+			);
 
 		// A draw would wait for programs that are still compiling. Keep the
 		// frame that is on screen (or the logo) until they are ready.
