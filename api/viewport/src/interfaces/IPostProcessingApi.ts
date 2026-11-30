@@ -207,14 +207,20 @@ export interface IPostProcessingApi {
 	 * Get the effect that was created with the specified token.
 	 * This functions returns the Effect-Classes as used by the postprocessing package.
 	 *
+	 * Returns `undefined` if no effect was created for the token on this device:
+	 * an effect that is skipped (for example screen-space reflections on mobile
+	 * without `enableOnMobile`, HBAO and SSAO on WebGL 1, every effect on mobile
+	 * with `enablePostProcessingOnMobile` set to false), or an unknown token.
+	 *
 	 * Note: The post-processing API is still WIP. Breaking changes are to be expected.
 	 *
 	 * @param token
 	 */
-	getEffect(token: string): Effect;
+	getEffect(token: string): Effect | undefined;
 	/**
 	 * Get all currently specified effects in a dictionary with the token as a key and
-	 * the type as a value.
+	 * the type as a value. This includes effects that were skipped on this device,
+	 * for which {@link getEffect} returns `undefined`.
 	 */
 	getEffectTokens(): {[key: string]: POST_PROCESSING_EFFECT_TYPE};
 	/**
