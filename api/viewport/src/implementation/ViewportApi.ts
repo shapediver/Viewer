@@ -1000,6 +1000,21 @@ export class ViewportApi implements IViewportApi {
 
 	/**
 	 * @internal
+	 * Draw static batches as ranges of neighbouring visible members (SS-10682).
+	 * On by default; off draws one sub-draw per member and sorts blended
+	 * batches per member, as before. For tests that compare both. Not part
+	 * of the public API and subject to change without notice.
+	 */
+	public get batchDrawRanges(): boolean {
+		return this.#renderingEngine.batchDrawRanges;
+	}
+
+	public set batchDrawRanges(value: boolean) {
+		this.#renderingEngine.batchDrawRanges = value;
+	}
+
+	/**
+	 * @internal
 	 * GPU instancing for this viewport. On by default. Turning it back on scans
 	 * already-loaded geometry so a later conversion can batch it. Not part of
 	 * the public API and subject to change without notice.

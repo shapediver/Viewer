@@ -8,7 +8,8 @@ import * as THREE from "three";
 import {GemMaterial} from "../materials/GemMaterial";
 import {SD_DATA_TYPE, SDObject, setBatchHidden} from "../objects/SDObject";
 import {RenderingEngine} from "../RenderingEngine";
-import {TypedCopyBatchedMesh} from "./TypedCopyBatchedMesh";
+import {canPatchBatchMaterial, patchBatchRangeShader} from "./batchDrawRanges";
+import {SDBatchedMesh} from "./SDBatchedMesh";
 
 /**
  * One three.js batch. Every member uses the same material aside from color,
@@ -153,6 +154,10 @@ export class MaterialBatchManager {
 		}
 	>();
 	private _chunkSerial = 0;
+	/** Draw static batches as ranges (SS-10682). */
+	private _drawRanges = true;
+	/** The batch a batch material belongs to: its shader reads that batch's vertex table. */
+	private _rangeMeshes = new WeakMap<THREE.Material, SDBatchedMesh>();
 	private _closed = false;
 
 	constructor(private readonly _renderingEngine: RenderingEngine) {
@@ -739,12 +744,17 @@ export class MaterialBatchManager {
 				vertices += entry.vertices;
 				indices += entry.indices;
 			}
-			const batchMesh = new TypedCopyBatchedMesh(
+			const rangeMesh = new SDBatchedMesh(
 				chunk.length,
 				vertices,
 				indexed ? indices : 1,
 				batchMaterial,
 			);
+			rangeMesh.useRanges = this._drawRanges;
+			// The polymorphic `this` of its overrides keeps TypeScript from
+			// seeing the subclass as a BatchedMesh.
+			const batchMesh = rangeMesh as unknown as THREE.BatchedMesh;
+			this._rangeMeshes.set(batchMaterial, rangeMesh);
 			batchMesh.name = "materialBatch";
 			batchMesh.frustumCulled = false;
 			this.applyDrawOrder(batchMesh);
@@ -998,6 +1008,7 @@ export class MaterialBatchManager {
 	private markDrawListStale(mesh: THREE.BatchedMesh): void {
 		(mesh as unknown as {_visibilityChanged: boolean})._visibilityChanged =
 			true;
+		if (mesh instanceof SDBatchedMesh) mesh.listVersion++;
 	}
 
 	private deleteGeometry(batch: MaterialBatch, geometryId: number): void {
@@ -1132,11 +1143,23 @@ export class MaterialBatchManager {
 				shader.uniforms.lightSizeUV = {value: 0};
 				shader.uniforms.blending = {value: 0};
 			}
+			if (canPatchBatchMaterial(batchMaterial)) {
+				const mesh = this._rangeMeshes.get(batchMaterial);
+				if (mesh) {
+					patchBatchRangeShader(shader);
+					shader.uniforms.sdVertexMembers = mesh.vertexMembersUniform;
+				}
+			}
 			batchMaterial.userData.shader = shader;
 			if (source.userData.shader === shader) {
 				if (previous === undefined) delete source.userData.shader;
 				else source.userData.shader = previous;
 			}
+		};
+		// The patched shader is another program than the stock one.
+		const programKey = batchMaterial.customProgramCacheKey;
+		batchMaterial.customProgramCacheKey = function (this: THREE.Material) {
+			return `${programKey.call(this)}|sdRanges`;
 		};
 		if (
 			"color" in batchMaterial &&
@@ -1157,7 +1180,13 @@ export class MaterialBatchManager {
 	 * an opaque batch. That is vertex work only: the rasterizer clips them.
 	 */
 	private applyDrawOrder(mesh: THREE.BatchedMesh): void {
-		const transparent = (mesh.material as THREE.Material).transparent;
+		// A batch drawn as ranges keeps a fixed order for blended members
+		// too. Its passes without the range shader (shadow depth, effects)
+		// then stay cheap. With the switch off, a blended batch is sorted
+		// and culled per member, as before SS-10682.
+		const ranges = mesh instanceof SDBatchedMesh && mesh.drawsRanges;
+		const transparent =
+			!ranges && (mesh.material as THREE.Material).transparent;
 		if (
 			mesh.sortObjects === transparent &&
 			mesh.perObjectFrustumCulled === transparent
@@ -1366,7 +1395,22 @@ export class MaterialBatchManager {
 		}
 	}
 
+	/** Draw batches as ranges of neighbouring members (default), or per member as before. */
+	public get drawRanges(): boolean {
+		return this._drawRanges;
+	}
+
+	public setDrawRanges(on: boolean): void {
+		if (this._drawRanges === on) return;
+		this._drawRanges = on;
+		for (const batch of this._batches) {
+			if (batch.mesh instanceof SDBatchedMesh) batch.mesh.useRanges = on;
+			this.applyDrawOrder(batch.mesh);
+		}
+	}
+
 	private disposeBatchMesh(mesh: THREE.BatchedMesh): void {
+		if (mesh instanceof SDBatchedMesh) mesh.disposeRangeTextures();
 		const textures = mesh as THREE.BatchedMesh & {
 			_matricesTexture: {dispose(): void} | null;
 			_colorsTexture: {dispose(): void} | null;
