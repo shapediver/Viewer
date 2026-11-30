@@ -883,6 +883,26 @@ export class ViewportApi implements IViewportApi {
 		this.#applyUpdate("gemEnvironmentMapLookup");
 	}
 
+	public get gemDispersionMode(): "path" | "exit" {
+		return this.#renderingEngine.gemDispersionMode;
+	}
+
+	public set gemDispersionMode(value: "path" | "exit") {
+		const scope = "gemDispersionMode";
+		this.#inputValidator.validateAndError(
+			`ViewportApi.${scope}`,
+			value,
+			"enum",
+			true,
+			["path", "exit"],
+		);
+		this.#renderingEngine.gemDispersionMode = value;
+		this.#logger.debug(
+			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
+		);
+		this.#applyUpdate("gemDispersionMode");
+	}
+
 	public get gemExitPointSearch(): "legacy" | "reference" | "exact" {
 		return this.#renderingEngine.gemExitPointSearch;
 	}

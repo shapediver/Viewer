@@ -318,6 +318,13 @@ export interface IViewportApi {
 	 */
 	gemExitPointSearch: "legacy" | "reference" | "exact";
 	/**
+	 * How a gem splits white light into colours. (default: "path", the legacy look)
+	 * "path": each colour channel traces its own path with its own refraction index, along the whole path inside the stone.
+	 * "exit": one path with one refraction index for all colours; the colours split only where the light leaves the stone, by a fraction of the material's `dispersion` (a quarter for red and blue, in opposite directions, so about ±0.01 for diamond). Traces one path instead of three.
+	 * Only has an effect for gems with a `dispersion` other than 0.
+	 */
+	gemDispersionMode: "path" | "exit";
+	/**
 	 * How light is weighted inside gems. (default: "legacy", the legacy look)
 	 * "legacy" uses Schlick Fresnel weights, and after the last bounce the rest of the light always continues along the reflected direction.
 	 * "lossy" uses Fresnel weights from an approximation of the environment BRDF at roughness 0. Less light is carried on at every bounce than in "legacy", light may already leave at the first inner hit, and after the last bounce only totally reflected light continues, along its unreflected direction. Other facets light up and the stones get slightly darker. It replaces the weights of `physicalGemFresnel`.

@@ -41,6 +41,15 @@ export type GemEnvironmentMapLookup = "metal" | "mirrored";
 export type GemExitPointSearch = "legacy" | "reference" | "exact";
 
 /**
+ * How a gem splits white light into colours, see {@link GemMaterial.dispersionMode}.
+ * "path": each colour channel traces its own path with its own IOR (the legacy look).
+ * "exit": one path with one IOR for all colours; the colours split only where the
+ * light leaves the stone, by a fraction of the material's `dispersion`.
+ * Only has an effect with a `dispersion` other than 0.
+ */
+export type GemDispersionMode = "path" | "exit";
+
+/**
  * How light is weighted inside a gem.
  * "legacy": Schlick Fresnel weights; after the last bounce the rest of the
  * light always continues along the reflected direction.
@@ -78,6 +87,8 @@ export interface GemMaterialParameters extends MeshPhysicalMaterialParameters {
 	environmentMapLookup?: GemEnvironmentMapLookup | undefined;
 	/** See {@link GemMaterial.exitPointSearch}. */
 	exitPointSearch?: GemExitPointSearch | undefined;
+	/** See {@link GemMaterial.dispersionMode}. */
+	dispersionMode?: GemDispersionMode | undefined;
 	/** See {@link GemMaterial.internalLight}. */
 	internalLight?: GemInternalLight | undefined;
 	/** See {@link GemMaterial.lighting}. */
@@ -145,6 +156,11 @@ export class GemMaterial extends MeshPhysicalMaterial {
 	 * Only has an effect with plane tracing (a half-float `sphericalNormalMap`, the define `GEM_PLANE_TRACING`).
 	 */
 	public exitPointSearch: GemExitPointSearch = "legacy";
+	/**
+	 * How the stone splits colours, see {@link GemDispersionMode}.
+	 * "exit" traces one path instead of one per colour channel.
+	 */
+	public dispersionMode: GemDispersionMode = "path";
 	/** How light is weighted inside the stone, see {@link GemInternalLight}. */
 	public internalLight: GemInternalLight = "legacy";
 	/** Which lights shade the gem, see {@link GemLighting}. */
@@ -191,6 +207,7 @@ export class GemMaterial extends MeshPhysicalMaterial {
 		let exitRefraction: GemExitRefraction = "legacy";
 		let environmentMapLookup: GemEnvironmentMapLookup = "metal";
 		let exitPointSearch: GemExitPointSearch = "legacy";
+		let dispersionMode: GemDispersionMode = "path";
 		let internalLight: GemInternalLight = "legacy";
 		let lighting: GemLighting = "all";
 
@@ -418,6 +435,24 @@ export class GemMaterial extends MeshPhysicalMaterial {
 					this.needsUpdate = true;
 				},
 			},
+			dispersionMode: {
+				get: function () {
+					return dispersionMode;
+				},
+				set: function (v) {
+					dispersionMode = v === "exit" ? "exit" : "path";
+					// compare with the define, see physicalDispersion
+					const wanted = dispersionMode === "exit";
+					const defined = "GEM_DISPERSION_EXIT" in this.defines;
+					if (wanted === defined) return;
+					if (wanted) {
+						this.defines.GEM_DISPERSION_EXIT = "";
+					} else {
+						delete this.defines.GEM_DISPERSION_EXIT;
+					}
+					this.needsUpdate = true;
+				},
+			},
 			exitPointSearch: {
 				get: function () {
 					return exitPointSearch;
@@ -565,6 +600,7 @@ export class GemMaterial extends MeshPhysicalMaterial {
 		this.exitRefraction = params.exitRefraction || "legacy";
 		this.environmentMapLookup = params.environmentMapLookup || "metal";
 		this.exitPointSearch = params.exitPointSearch || "legacy";
+		this.dispersionMode = params.dispersionMode || "path";
 		this.internalLight = params.internalLight || "legacy";
 		this.lighting = params.lighting || "all";
 		this.gemEnvMapIntensity = params.gemEnvMapIntensity ?? 1;
@@ -606,6 +642,7 @@ export class GemMaterial extends MeshPhysicalMaterial {
 		this.exitRefraction = source.exitRefraction;
 		this.environmentMapLookup = source.environmentMapLookup;
 		this.exitPointSearch = source.exitPointSearch;
+		this.dispersionMode = source.dispersionMode;
 		this.internalLight = source.internalLight;
 		this.lighting = source.lighting;
 		this.gemEnvMapIntensity = source.gemEnvMapIntensity;

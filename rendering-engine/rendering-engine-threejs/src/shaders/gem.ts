@@ -382,6 +382,18 @@ uniform float gemEnvMapIntensity;
 	const vec3 DISPERSION_WEIGHTS = vec3(-0.1569, 0.1304, 0.6300);
 #endif
 
+// gemDispersionMode: with "exit" (GEM_DISPERSION_EXIT) a stone traces one path with
+// one IOR and splits the colours only where the light leaves it; otherwise each
+// colour channel traces its own path.
+#if defined( DISPERSION ) && defined( GEM_DISPERSION_EXIT )
+	#define GEM_EXIT_DISPERSION
+	// IOR offset at the exit of the red, green and blue channel, times the
+	// material's dispersion (0.25 * 0.044 is about the +-0.01 of other gem renderers)
+	const vec3 EXIT_DISPERSION_WEIGHTS = vec3(0.25, 0.0, -0.25);
+#elif defined( DISPERSION )
+	#define GEM_PATH_DISPERSION
+#endif
+
 #ifdef GEM_LOSSY_INTERNAL_LIGHT
 	// gemInternalLight "lossy": Fresnel reflectance taken from the analytic fit
 	// of the split-sum environment BRDF at roughness 0 (Karis 2014, "Physically
@@ -645,7 +657,7 @@ void main() {
 		
 	vec3 tempColor;
 
-	#ifdef DISPERSION
+	#ifdef GEM_PATH_DISPERSION
 		const int loop = 3;
 		vec3 dispersionColor;
 	#else
@@ -656,7 +668,7 @@ void main() {
 			#ifdef PHYSICAL_DISPERSION
 				// per-channel IOR, used at entry, inside (Fresnel, total internal reflection) and at exit
 				float channelIor = refractionIndex;
-				#ifdef DISPERSION
+				#ifdef GEM_PATH_DISPERSION
 					channelIor += dispersion * DISPERSION_WEIGHTS[j];
 				#endif
 				float channelR0 = (1.0 - channelIor) / (1.0 + channelIor);
@@ -778,8 +790,28 @@ void main() {
 						probability = 0.0;
 					}
 				#endif
+				vec3 exitBounceLight = calculateBounceLight(newPosition, newNormal*-1.0, reflect(refracted, newNormal), material, i);
+				#ifdef GEM_EXIT_DISPERSION
+					// gemDispersionMode "exit": the colours split only here. Red and blue
+					// leave with their own IOR (red +, blue -, as other gem renderers do);
+					// where a channel would be totally reflected the green direction is used.
+					{
+						vec3 greenRefracted = refracted;
+						for(int c = 0; c < 3; c += 2) {
+							float exitIor = refractionIndex + dispersion * EXIT_DISPERSION_WEIGHTS[c];
+							#ifdef GEM_PHYSICAL_EXIT
+								float splitRatio = exitIor;
+							#else
+								float splitRatio = 1.0 / exitIor;
+							#endif
+							vec3 splitRefracted = refract(newDirection, newNormal*-1.0, splitRatio);
+							if(dot(splitRefracted, splitRefracted) == 0.0) splitRefracted = greenRefracted;
+							exitBounceLight[c] = calculateBounceLight(newPosition, newNormal*-1.0, reflect(splitRefracted, newNormal), material, i)[c];
+						}
+					}
+				#endif
 				#ifdef GEM_ATTENUATION
-					tempColor += probability * currentProbability * transmittance * calculateBounceLight(newPosition, newNormal*-1.0, reflect(refracted, newNormal), material, i);
+					tempColor += probability * currentProbability * transmittance * exitBounceLight;
 					#ifdef GEM_LOSSY_INTERNAL_LIGHT
 						// after the last bounce only totally reflected light continues, along its unreflected direction
 						if(i+1 == TRACING_DEPTH && cos_theta_2 < 0.0)
@@ -789,7 +821,7 @@ void main() {
 							tempColor += (1.0 - probability) * currentProbability * transmittance * calculateBounceLight(newPosition, newNormal, newDirection, material, i);
 					#endif
 				#else
-					tempColor += probability * currentProbability * calculateBounceLight(newPosition, newNormal*-1.0, reflect(refracted, newNormal), material, i);
+					tempColor += probability * currentProbability * exitBounceLight;
 					#ifdef GEM_LOSSY_INTERNAL_LIGHT
 						if(i+1 == TRACING_DEPTH && cos_theta_2 < 0.0)
 							tempColor += (1.0 - gemEnvironmentReflectance(cos_theta, channelR0)) * currentProbability * calculateBounceLight(newPosition, newNormal*-1.0, reflect(newDirection, newNormal), material, i);
@@ -814,7 +846,7 @@ void main() {
 			}
 			#pragma unroll_loop_end
 
-			#ifdef DISPERSION
+			#ifdef GEM_PATH_DISPERSION
 				if(j == 0) {
 					dispersionColor.r = tempColor.r;	
 				} else if(j == 1) {
