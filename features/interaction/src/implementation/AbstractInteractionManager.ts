@@ -72,9 +72,9 @@ export abstract class AbstractInteractionManager implements IInteractionManager 
 				if (!this.#groupIndexBuilt) return;
 				const changes = (<IViewportUpdatedEvent>e).sceneChanges;
 				// Without the nodes a scene update went through, the
-				// whole tree is read.
+				// whole tree is read, unless no node got a new version.
 				if (changes) this.#groupIndex.apply(changes, this.#tree.root);
-				else this.#groupIndex.rebuild(this.#tree.root);
+				else this.#groupIndex.refresh(this.#tree.root);
 			},
 		);
 	}
