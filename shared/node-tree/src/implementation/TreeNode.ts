@@ -22,7 +22,6 @@ import {
 	markTreeRead,
 	nextSerial,
 	nextSerialIfRead,
-	noteEdit,
 	serialOfVersion,
 } from "./version";
 
@@ -471,7 +470,6 @@ export class TreeNode implements ITreeNode {
 	 * @internal
 	 */
 	public noteChange(kind: SceneNodeChangeKind): void {
-		noteEdit();
 		const serial = nextSerialIfRead(this._createdAt);
 		if (serial === 0) return;
 		(this._changeSerials ??= new Float64Array(
@@ -579,7 +577,6 @@ export class TreeNode implements ITreeNode {
 	 * @returns the clock value of the change
 	 */
 	private structureChanged(): number {
-		noteEdit();
 		const version = nextSerial();
 		const read = lastReadSerial();
 		// The structure change of this node, at the same clock value.
@@ -718,7 +715,6 @@ export class TreeNode implements ITreeNode {
 				this._children[i].updateVersion(false, true);
 		}
 
-		noteEdit();
 		const oldVersion = this._version;
 		// nextVersion(), with its number kept
 		const serial = nextSerial();

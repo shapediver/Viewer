@@ -58,6 +58,7 @@ import {
 	currentEditCount,
 	currentSerial,
 	markTreeRead,
+	nextRevision,
 	nextSerial,
 } from "./implementation/version";
 
@@ -104,6 +105,7 @@ export {
 	currentSerial,
 	dataChangeKind,
 	markTreeRead,
+	nextRevision,
 	nextSerial,
 	noteNodeChange,
 	SCENE_NODE_CHANGE_KIND_INDEX,

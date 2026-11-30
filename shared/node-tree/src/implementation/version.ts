@@ -33,6 +33,18 @@ const clock: ClockHolder = (() => {
  * @internal
  */
 export function nextSerial(): number {
+	clock.edits++;
+	return ++clock.n;
+}
+
+/**
+ * The next value of the clock for a record that is not an edit of a node (a
+ * viewport recording a change it applied). It does not move
+ * {@link currentEditCount}.
+ *
+ * @internal
+ */
+export function nextRevision(): number {
 	return ++clock.n;
 }
 
@@ -46,17 +58,8 @@ export function currentSerial(): number {
 }
 
 /**
- * Counts an edit of a node: a new version, a structure change or a change
- * kind it notes, whether it is recorded or not.
- *
- * @internal
- */
-export function noteEdit(): void {
-	clock.edits++;
-}
-
-/**
- * The number of edits so far. A reader that keeps it knows later that no
+ * The number of edits so far: every new version of a node or its data and
+ * every change kind a node notes, recorded or not. A reader that keeps it knows later that no
  * node was edited since (SS-10649): unlike the clock, it does not move when
  * a viewport records a change of its own.
  *
@@ -72,6 +75,7 @@ export function currentEditCount(): number {
  * for equality.
  */
 export function nextVersion(): string {
+	clock.edits++;
 	return "v" + ++clock.n;
 }
 
@@ -106,6 +110,7 @@ export function markTreeRead(): void {
  * @internal
  */
 export function nextSerialIfRead(createdAt: number): number {
+	clock.edits++;
 	return createdAt > clock.read ? 0 : ++clock.n;
 }
 
