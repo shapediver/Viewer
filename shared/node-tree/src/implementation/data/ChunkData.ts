@@ -3,38 +3,38 @@ import {type IChunkData} from "@shapediver/viewer.shared.types";
 import {AbstractTreeNodeData} from "../AbstractTreeNodeData";
 
 export class ChunkData extends AbstractTreeNodeData implements IChunkData {
-	readonly #chunk: ResOutputChunk;
+	private readonly _chunk: ResOutputChunk;
 
 	constructor(chunk: ResOutputChunk) {
 		super(chunk.id);
-		this.#chunk = chunk;
+		this._chunk = chunk;
 	}
 
 	get id(): string {
-		return this.#chunk.id;
+		return this._chunk.id;
 	}
 
 	get name(): string {
-		return this.#chunk.name;
+		return this._chunk.name;
 	}
 
 	get typeHint(): string {
-		return this.#chunk.typeHint;
+		return this._chunk.typeHint;
 	}
 
 	get tooltip(): string | undefined {
-		return this.#chunk.tooltip;
+		return this._chunk.tooltip;
 	}
 
 	get displayname(): string {
-		return this.#chunk.displayname;
+		return this._chunk.displayname;
 	}
 
 	get hidden(): boolean {
-		return this.#chunk.hidden;
+		return this._chunk.hidden;
 	}
 
 	clone(): IChunkData {
-		return new ChunkData(this.#chunk);
+		return new ChunkData(this._chunk);
 	}
 }

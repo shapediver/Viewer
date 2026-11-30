@@ -1,7 +1,8 @@
 import {
 	type IAnimationData,
 	type IAnimationTrack,
-	type ITreeNode} from "@shapediver/viewer.shared.types";
+	type ITreeNode,
+} from "@shapediver/viewer.shared.types";
 import {mat4, quat, vec3} from "gl-matrix";
 import {AbstractTreeNodeData} from "../AbstractTreeNodeData";
 import {GeometryData} from "./GeometryData";
@@ -12,16 +13,16 @@ export class AnimationData
 {
 	// #region Properties (8)
 
-	#animate: boolean = false;
-	#animationTime: number = 0;
-	#duration: number;
-	#name: string;
-	#repeat: boolean = false;
-	#start: number;
-	#started: boolean = false;
-	#tracks: IAnimationTrack[];
-	#reset: boolean = true;
-	#nodeIds: string[] = [];
+	private _animate: boolean = false;
+	private _animationTime: number = 0;
+	private _duration: number;
+	private _name: string;
+	private _repeat: boolean = false;
+	private _start: number;
+	private _started: boolean = false;
+	private _tracks: IAnimationTrack[];
+	private _reset: boolean = true;
+	private _nodeIds: string[] = [];
 
 	// #endregion Properties (8)
 
@@ -42,10 +43,10 @@ export class AnimationData
 		version?: string,
 	) {
 		super(id, version);
-		this.#name = name;
-		this.#tracks = tracks;
-		this.#start = start;
-		this.#duration = duration;
+		this._name = name;
+		this._tracks = tracks;
+		this._start = start;
+		this._duration = duration;
 	}
 
 	// #endregion Constructors (1)
@@ -53,51 +54,51 @@ export class AnimationData
 	// #region Public Accessors (9)
 
 	public get animate(): boolean {
-		return this.#animate;
+		return this._animate;
 	}
 
 	public get animationTime(): number {
-		return this.#animationTime;
+		return this._animationTime;
 	}
 
 	public set animationTime(value: number) {
-		this.#animationTime = value;
+		this._animationTime = value;
 	}
 
 	public get duration(): number {
-		return this.#duration;
+		return this._duration;
 	}
 
 	public get name(): string {
-		return this.#name;
+		return this._name;
 	}
 
 	public get repeat(): boolean {
-		return this.#repeat;
+		return this._repeat;
 	}
 
 	public set repeat(value: boolean) {
-		this.#repeat = value;
+		this._repeat = value;
 	}
 
 	public get reset(): boolean {
-		return this.#reset;
+		return this._reset;
 	}
 
 	public set reset(value: boolean) {
-		this.#reset = value;
+		this._reset = value;
 	}
 
 	public get start(): number {
-		return this.#start;
+		return this._start;
 	}
 
 	public get tracks(): IAnimationTrack[] {
-		return this.#tracks;
+		return this._tracks;
 	}
 
 	public set tracks(value: IAnimationTrack[]) {
-		this.#tracks = value;
+		this._tracks = value;
 	}
 
 	// #endregion Public Accessors (9)
@@ -110,7 +111,7 @@ export class AnimationData
 	public clone(): IAnimationData {
 		return new AnimationData(
 			this.name,
-			this.#tracks,
+			this._tracks,
 			this.start,
 			this.duration,
 			this.id,
@@ -119,20 +120,20 @@ export class AnimationData
 	}
 
 	public continueAnimation() {
-		if (this.#started) this.#animate = true;
+		if (this._started) this._animate = true;
 	}
 
 	public pauseAnimation() {
-		if (this.#started) this.#animate = false;
+		if (this._started) this._animate = false;
 	}
 
 	public startAnimation() {
-		this.#animationTime = 0;
-		this.#animate = true;
-		this.#started = true;
+		this._animationTime = 0;
+		this._animate = true;
+		this._started = true;
 
-		for (let i = 0; i < this.#tracks.length; i++) {
-			const track = this.#tracks[i];
+		for (let i = 0; i < this._tracks.length; i++) {
+			const track = this._tracks[i];
 			const idleTransformation = track.node.transformations.find(
 				(t) => t.id === "gltf_matrix",
 			);
@@ -199,8 +200,8 @@ export class AnimationData
 
 	public stopAnimation() {
 		if (this.reset) {
-			for (let i = 0; i < this.#tracks.length; i++) {
-				const track = this.#tracks[i];
+			for (let i = 0; i < this._tracks.length; i++) {
+				const track = this._tracks[i];
 				const id = this.id + "_" + i;
 				const prevAnimation = track.node.transformations.filter(
 					(t) => t.id === id,
@@ -294,8 +295,8 @@ export class AnimationData
 				}
 			}
 		} else {
-			for (let i = 0; i < this.#tracks.length; i++) {
-				const track = this.#tracks[i];
+			for (let i = 0; i < this._tracks.length; i++) {
+				const track = this._tracks[i];
 				const id = this.id + "_" + i;
 
 				const prevAnimation = track.node.transformations.filter(
@@ -433,9 +434,9 @@ export class AnimationData
 				}
 			}
 		}
-		this.#animationTime = -1;
-		this.#started = false;
-		this.#animate = false;
+		this._animationTime = -1;
+		this._started = false;
+		this._animate = false;
 	}
 
 	// #endregion Public Methods (5)

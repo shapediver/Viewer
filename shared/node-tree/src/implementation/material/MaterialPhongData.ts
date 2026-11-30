@@ -5,21 +5,22 @@ import {
 	type IMaterialPhongDataProperties,
 	MATERIAL_ALPHA,
 	MATERIAL_SHADING,
-	MATERIAL_SIDE} from "@shapediver/viewer.shared.types";
+	MATERIAL_SIDE,
+} from "@shapediver/viewer.shared.types";
 import {AbstractMaterialData} from "./AbstractMaterialData";
 
 export class MaterialPhongData
 	extends AbstractMaterialData
 	implements IMaterialPhongData
 {
-	#specular: Color = "#111111";
-	#shininess: number = 30;
-	#displacementBias: number = 0;
-	#displacementMap?: IMapData;
-	#displacementScale: number = 1;
-	#specularMap?: IMapData;
-	#envMap?: string | string[];
-	#reflectivity: number = 1;
+	private _specular: Color = "#111111";
+	private _shininess: number = 30;
+	private _displacementBias: number = 0;
+	private _displacementMap?: IMapData;
+	private _displacementScale: number = 1;
+	private _specularMap?: IMapData;
+	private _envMap?: string | string[];
+	private _reflectivity: number = 1;
 
 	constructor(
 		properties?: IMaterialPhongDataProperties,
@@ -46,67 +47,67 @@ export class MaterialPhongData
 	}
 
 	public get specular(): Color {
-		return this.#specular;
+		return this._specular;
 	}
 
 	public set specular(value: Color) {
-		this.#specular = value;
+		this._specular = value;
 	}
 
 	public get shininess(): number {
-		return this.#shininess;
+		return this._shininess;
 	}
 
 	public set shininess(value: number) {
-		this.#shininess = value;
+		this._shininess = value;
 	}
 
 	public get displacementBias(): number {
-		return this.#displacementBias;
+		return this._displacementBias;
 	}
 
 	public set displacementBias(value: number) {
-		this.#displacementBias = value;
+		this._displacementBias = value;
 	}
 
 	public get displacementMap(): IMapData | undefined {
-		return this.#displacementMap;
+		return this._displacementMap;
 	}
 
 	public set displacementMap(value: IMapData | undefined) {
-		this.#displacementMap = value;
+		this._displacementMap = value;
 	}
 
 	public get displacementScale(): number {
-		return this.#displacementScale;
+		return this._displacementScale;
 	}
 
 	public set displacementScale(value: number) {
-		this.#displacementScale = value;
+		this._displacementScale = value;
 	}
 
 	public get specularMap(): IMapData | undefined {
-		return this.#specularMap;
+		return this._specularMap;
 	}
 
 	public set specularMap(value: IMapData | undefined) {
-		this.#specularMap = value;
+		this._specularMap = value;
 	}
 
 	public get envMap(): string | string[] | undefined {
-		return this.#envMap;
+		return this._envMap;
 	}
 
 	public set envMap(value: string | string[] | undefined) {
-		this.#envMap = value;
+		this._envMap = value;
 	}
 
 	public get reflectivity(): number {
-		return this.#reflectivity;
+		return this._reflectivity;
 	}
 
 	public set reflectivity(value: number) {
-		this.#reflectivity = value;
+		this._reflectivity = value;
 	}
 
 	public clone(): IMaterialPhongData {

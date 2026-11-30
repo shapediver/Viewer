@@ -5,7 +5,8 @@ import {
 	type IMaterialAbstractDataProperties,
 	MATERIAL_ALPHA,
 	MATERIAL_SHADING,
-	MATERIAL_SIDE} from "@shapediver/viewer.shared.types";
+	MATERIAL_SIDE,
+} from "@shapediver/viewer.shared.types";
 import {AbstractTreeNodeData} from "../AbstractTreeNodeData";
 
 export abstract class AbstractMaterialData
@@ -14,27 +15,27 @@ export abstract class AbstractMaterialData
 {
 	// #region Properties (21)
 
-	#alphaCutoff: number = 0;
-	#alphaMap?: IMapData;
-	#alphaMode: MATERIAL_ALPHA = MATERIAL_ALPHA.OPAQUE;
-	#aoMap?: IMapData;
-	#aoMapIntensity: number = 1.0;
-	#bumpMap?: IMapData;
-	#bumpScale: number = 1.0;
-	#color: Color = "#ffffff";
-	#depthTest?: boolean;
-	#depthWrite?: boolean;
-	#emissiveMap?: IMapData;
-	#emissiveness: Color = "#000000";
-	#map?: IMapData;
-	#materialOutput: boolean = false;
-	#name?: string;
-	#normalMap?: IMapData;
-	#normalScale: number = 1.0;
-	#opacity = 1.0;
-	#shading: MATERIAL_SHADING = MATERIAL_SHADING.SMOOTH;
-	#side: MATERIAL_SIDE = MATERIAL_SIDE.DOUBLE;
-	#transparent?: boolean;
+	private _alphaCutoff: number = 0;
+	private _alphaMap?: IMapData;
+	private _alphaMode: MATERIAL_ALPHA = MATERIAL_ALPHA.OPAQUE;
+	private _aoMap?: IMapData;
+	private _aoMapIntensity: number = 1.0;
+	private _bumpMap?: IMapData;
+	private _bumpScale: number = 1.0;
+	private _color: Color = "#ffffff";
+	private _depthTest?: boolean;
+	private _depthWrite?: boolean;
+	private _emissiveMap?: IMapData;
+	private _emissiveness: Color = "#000000";
+	private _map?: IMapData;
+	private _materialOutput: boolean = false;
+	private _name?: string;
+	private _normalMap?: IMapData;
+	private _normalScale: number = 1.0;
+	private _opacity = 1.0;
+	private _shading: MATERIAL_SHADING = MATERIAL_SHADING.SMOOTH;
+	private _side: MATERIAL_SIDE = MATERIAL_SIDE.DOUBLE;
+	private _transparent?: boolean;
 
 	// #endregion Properties (21)
 
@@ -92,171 +93,171 @@ export abstract class AbstractMaterialData
 	// #region Public Getters And Setters (42)
 
 	public get alphaCutoff(): number {
-		return this.#alphaCutoff;
+		return this._alphaCutoff;
 	}
 
 	public set alphaCutoff(value: number) {
-		this.#alphaCutoff = value;
+		this._alphaCutoff = value;
 	}
 
 	public get alphaMap(): IMapData | undefined {
-		return this.#alphaMap;
+		return this._alphaMap;
 	}
 
 	public set alphaMap(value: IMapData | undefined) {
-		this.#alphaMap = value;
+		this._alphaMap = value;
 	}
 
 	public get alphaMode(): MATERIAL_ALPHA {
-		return this.#alphaMode;
+		return this._alphaMode;
 	}
 
 	public set alphaMode(value: MATERIAL_ALPHA) {
-		this.#alphaMode = value;
+		this._alphaMode = value;
 	}
 
 	public get aoMap(): IMapData | undefined {
-		return this.#aoMap;
+		return this._aoMap;
 	}
 
 	public set aoMap(value: IMapData | undefined) {
-		this.#aoMap = value;
+		this._aoMap = value;
 	}
 
 	public get aoMapIntensity(): number {
-		return this.#aoMapIntensity;
+		return this._aoMapIntensity;
 	}
 
 	public set aoMapIntensity(value: number) {
-		this.#aoMapIntensity = value;
+		this._aoMapIntensity = value;
 	}
 
 	public get bumpMap(): IMapData | undefined {
-		return this.#bumpMap;
+		return this._bumpMap;
 	}
 
 	public set bumpMap(value: IMapData | undefined) {
-		this.#bumpMap = value;
+		this._bumpMap = value;
 	}
 
 	public get bumpScale(): number {
-		return this.#bumpScale;
+		return this._bumpScale;
 	}
 
 	public set bumpScale(value: number) {
-		this.#bumpScale = value;
+		this._bumpScale = value;
 	}
 
 	public get color(): Color {
-		return this.#color;
+		return this._color;
 	}
 
 	public set color(value: Color) {
-		this.#color = value;
+		this._color = value;
 	}
 
 	public get depthTest(): boolean | undefined {
-		return this.#depthTest;
+		return this._depthTest;
 	}
 
 	public set depthTest(value: boolean | undefined) {
-		this.#depthTest = value;
+		this._depthTest = value;
 	}
 
 	public get depthWrite(): boolean | undefined {
-		return this.#depthWrite;
+		return this._depthWrite;
 	}
 
 	public set depthWrite(value: boolean | undefined) {
-		this.#depthWrite = value;
+		this._depthWrite = value;
 	}
 
 	public get emissiveMap(): IMapData | undefined {
-		return this.#emissiveMap;
+		return this._emissiveMap;
 	}
 
 	public set emissiveMap(value: IMapData | undefined) {
-		this.#emissiveMap = value;
+		this._emissiveMap = value;
 	}
 
 	public get emissiveness(): Color {
-		return this.#emissiveness;
+		return this._emissiveness;
 	}
 
 	public set emissiveness(value: Color) {
-		this.#emissiveness = value;
+		this._emissiveness = value;
 	}
 
 	public get map(): IMapData | undefined {
-		return this.#map;
+		return this._map;
 	}
 
 	public set map(value: IMapData | undefined) {
-		this.#map = value;
+		this._map = value;
 	}
 
 	public get materialOutput(): boolean {
-		return this.#materialOutput;
+		return this._materialOutput;
 	}
 
 	public set materialOutput(value: boolean) {
-		this.#materialOutput = value;
+		this._materialOutput = value;
 	}
 
 	public get name(): string | undefined {
-		return this.#name;
+		return this._name;
 	}
 
 	public set name(value: string | undefined) {
-		this.#name = value;
+		this._name = value;
 	}
 
 	public get normalMap(): IMapData | undefined {
-		return this.#normalMap;
+		return this._normalMap;
 	}
 
 	public set normalMap(value: IMapData | undefined) {
-		this.#normalMap = value;
+		this._normalMap = value;
 	}
 
 	public get normalScale(): number {
-		return this.#normalScale;
+		return this._normalScale;
 	}
 
 	public set normalScale(value: number) {
-		this.#normalScale = value;
+		this._normalScale = value;
 	}
 
 	public get opacity(): number {
-		return this.#opacity;
+		return this._opacity;
 	}
 
 	public set opacity(value: number) {
-		this.#opacity = value;
+		this._opacity = value;
 	}
 
 	public get shading(): MATERIAL_SHADING {
-		return this.#shading;
+		return this._shading;
 	}
 
 	public set shading(value: MATERIAL_SHADING) {
-		this.#shading = value;
+		this._shading = value;
 	}
 
 	public get side(): MATERIAL_SIDE {
-		return this.#side;
+		return this._side;
 	}
 
 	public set side(value: MATERIAL_SIDE) {
-		this.#side = value;
+		this._side = value;
 	}
 
 	public get transparent(): boolean | undefined {
-		return this.#transparent;
+		return this._transparent;
 	}
 
 	public set transparent(value: boolean | undefined) {
-		this.#transparent = value;
+		this._transparent = value;
 	}
 
 	// #endregion Public Getters And Setters (42)

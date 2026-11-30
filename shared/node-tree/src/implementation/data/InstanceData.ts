@@ -8,8 +8,8 @@ export class InstanceData
 {
 	// #region Properties (2)
 
-	#instanceColors: Color[] = [];
-	#instanceMatrices: mat4[] = [];
+	private _instanceColors: Color[] = [];
+	private _instanceMatrices: mat4[] = [];
 
 	// #endregion Properties (2)
 
@@ -28,8 +28,8 @@ export class InstanceData
 		version?: string,
 	) {
 		super(id, version);
-		this.#instanceMatrices = instanceMatrices;
-		this.#instanceColors = instanceColors;
+		this._instanceMatrices = instanceMatrices;
+		this._instanceColors = instanceColors;
 	}
 
 	// #endregion Constructors (1)
@@ -37,19 +37,19 @@ export class InstanceData
 	// #region Public Getters And Setters (4)
 
 	public get instanceColors(): Color[] {
-		return this.#instanceColors;
+		return this._instanceColors;
 	}
 
 	public set instanceColors(value: Color[]) {
-		this.#instanceColors = value;
+		this._instanceColors = value;
 	}
 
 	public get instanceMatrices(): mat4[] {
-		return this.#instanceMatrices;
+		return this._instanceMatrices;
 	}
 
 	public set instanceMatrices(value: mat4[]) {
-		this.#instanceMatrices = value;
+		this._instanceMatrices = value;
 	}
 
 	// #endregion Public Getters And Setters (4)
