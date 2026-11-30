@@ -15,11 +15,13 @@ import {
 } from "@shapediver/viewer.shared.types";
 import * as THREE from "three";
 import {type IIntersectionEngine} from "../interfaces/IIntersectionEngine";
+import {GeometryIndex} from "./GeometryIndex";
 import {
 	type IInstanceSlot,
 	type IRayThresholds,
 	NodeBoundsHierarchy,
 } from "./NodeBoundsHierarchy";
+import {installRaycastWorkCounters} from "./RaycastWorkCounters";
 import {SelectionBox} from "./SelectionBox";
 
 /**
@@ -39,6 +41,7 @@ export class IntersectionEngine implements IIntersectionEngine {
 	private readonly _candidateOrigin: THREE.Vector3 = new THREE.Vector3();
 	private readonly _candidateRay: THREE.Ray = new THREE.Ray();
 	private readonly _eventEngine: EventEngine = EventEngine.instance;
+	private readonly _geometryIndex: GeometryIndex = new GeometryIndex();
 	private readonly _hierarchies: Map<string, NodeBoundsHierarchy> = new Map();
 	private readonly _memberSphere: THREE.Sphere = new THREE.Sphere();
 	private readonly _unitRay: THREE.Ray = new THREE.Ray();
@@ -351,10 +354,53 @@ export class IntersectionEngine implements IIntersectionEngine {
 			object.userData.batchedMesh == null &&
 			object.raycast !== THREE.Object3D.prototype.raycast
 		)
-			this._raycaster.intersectObject(object, false, output);
+			this.raycastObject(object, output);
 		for (let i = 0; i < object.children.length; i++)
 			this.intersectSkippingBatchedSources(object.children[i], output);
 		return output;
+	}
+
+	/**
+	 * Like `intersectObject(object, false, output)`, but a mesh or a points
+	 * object with a geometry index (SS-10640) is tested through the index. Only
+	 * the stock raycast of `Mesh` and `Points` is replaced; any other one
+	 * runs as it is.
+	 */
+	private raycastObject(
+		object: THREE.Object3D,
+		output: THREE.Intersection[],
+	): void {
+		const raycaster = this._raycaster;
+		if (object.layers.test(raycaster.layers)) {
+			if (
+				object.raycast === THREE.Mesh.prototype.raycast &&
+				(object as THREE.Mesh).isMesh === true &&
+				!(object as THREE.SkinnedMesh).isSkinnedMesh &&
+				Object.keys((object as THREE.Mesh).geometry.morphAttributes)
+					.length === 0 &&
+				this._geometryIndex.raycastMesh(
+					object as THREE.Mesh,
+					raycaster,
+					output,
+				)
+			) {
+				output.sort((a, b) => a.distance - b.distance);
+				return;
+			}
+			if (
+				object.raycast === THREE.Points.prototype.raycast &&
+				(object as THREE.Points).isPoints === true &&
+				this._geometryIndex.raycastPoints(
+					object as THREE.Points,
+					raycaster,
+					output,
+				)
+			) {
+				output.sort((a, b) => a.distance - b.distance);
+				return;
+			}
+		}
+		raycaster.intersectObject(object, false, output);
 	}
 
 	/**
@@ -440,7 +486,15 @@ export class IntersectionEngine implements IIntersectionEngine {
 					mesh.matrixWorld,
 					this._instanceMatrix,
 				);
-				probe.raycast(this._raycaster, hits);
+				if (
+					Object.keys(mesh.geometry.morphAttributes).length > 0 ||
+					!this._geometryIndex.raycastMesh(
+						probe,
+						this._raycaster,
+						hits,
+					)
+				)
+					probe.raycast(this._raycaster, hits);
 				for (const hit of hits) {
 					hit.instanceId = slot;
 					hit.object = mesh;
@@ -525,6 +579,7 @@ export class IntersectionEngine implements IIntersectionEngine {
 		instanceSlots?: readonly IInstanceSlot[],
 		instanceSlotCache: InstanceSlotCache = new Map(),
 	): IRayTracingIntersection[] | undefined {
+		installRaycastWorkCounters();
 		if (rayCasterParams) this._raycaster.params = rayCasterParams;
 
 		this._raycaster.ray.direction.set(

@@ -1,6 +1,7 @@
 import {type IRenderingEngine} from "@shapediver/viewer.rendering-engine.rendering-engine";
 import {Box} from "@shapediver/viewer.shared.math";
 import {
+	currentEditCount,
 	type ITree,
 	type ITreeNode,
 	Tree,
@@ -57,8 +58,8 @@ export class CameraEngine implements ICameraEngine {
 	private _loadDefaultCameras: boolean = true;
 	private _settingsApplied: boolean = false;
 	private _update?: () => void;
-	// The root version of the tree at the last search for new cameras.
-	private _searchedRootVersion?: string;
+	// The edit count of the tree at the last search of the whole tree.
+	private _searchedEditCount?: number;
 
 	protected _boundingBox: Box = new Box();
 
@@ -762,15 +763,15 @@ export class CameraEngine implements ICameraEngine {
 				while (top.parent) top = top.parent;
 				if (top === this._tree.root) addCameras(node);
 			}
-		} else if (this._searchedRootVersion !== this._tree.root.version) {
-			// No node got a new version since the last search: nothing new.
+		} else if (this._searchedEditCount !== currentEditCount()) {
+			// No node was edited since the last search: nothing new.
 			const addTree = (node: ITreeNode) => {
 				addCameras(node);
 				for (let i = 0; i < node.children.length; i++)
 					addTree(node.children[i]);
 			};
 			addTree(this._tree.root);
-			this._searchedRootVersion = this._tree.root.version;
+			this._searchedEditCount = currentEditCount();
 		}
 		if (this._update) this._update();
 	}
