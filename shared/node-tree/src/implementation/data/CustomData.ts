@@ -4,7 +4,7 @@ import {AbstractTreeNodeData} from "../AbstractTreeNodeData";
 export class CustomData extends AbstractTreeNodeData implements ICustomData {
 	// #region Properties (1)
 
-	#data: {[key: string]: any};
+	private _data: {[key: string]: any};
 
 	// #endregion Properties (1)
 
@@ -18,7 +18,7 @@ export class CustomData extends AbstractTreeNodeData implements ICustomData {
 	 */
 	constructor(data: {[key: string]: any}, id?: string, version?: string) {
 		super(id, version);
-		this.#data = data;
+		this._data = data;
 	}
 
 	// #endregion Constructors (1)
@@ -26,11 +26,11 @@ export class CustomData extends AbstractTreeNodeData implements ICustomData {
 	// #region Public Accessors (2)
 
 	public get data(): {[key: string]: any} {
-		return this.#data;
+		return this._data;
 	}
 
 	public set data(value: {[key: string]: any}) {
-		this.#data = value;
+		this._data = value;
 	}
 
 	// #endregion Public Accessors (2)

@@ -5,12 +5,13 @@ import {open, skipOnSoftwareRenderer, test} from "./harness";
  * SS-10484: a scene update compiles only the objects it created or
  * re-materialized. A change of something every program depends on (light
  * set, shadows forced off or on, renderer type, instancing, first update of
- * a viewport) still compiles the whole scene. In both cases the first frame
- * after the update compiles no program.
+ * a viewport) still compiles every visible object of the scene (SS-10646:
+ * not the hidden ones). In both cases the first frame after the update
+ * compiles no program.
  *
  * `watch` wraps `renderer.compile` and `renderer.render` of the viewport:
  * - `compiles`: one entry per compile call with the number of meshes it
- *   walks and whether it was given the whole scene (no target scene),
+ *   walks and whether it covers all drawn meshes of the scene,
  * - `renderCompiled`: the programs created inside each render call.
  */
 function installWatch() {
@@ -28,7 +29,13 @@ function installWatch() {
 			scene.traverse((object: any) => {
 				if (object.isMesh) meshes++;
 			});
-			log.compiles.push({meshes, full: !target});
+			// A full compile (SS-10646) is given the visible meshes of the
+			// scene, not the scene. It walks every mesh the next frame draws.
+			let drawn = 0;
+			(target ?? scene).traverseVisible((object: any) => {
+				if (object.isMesh && !object.userData.batchedMesh) drawn++;
+			});
+			log.compiles.push({meshes, full: !target || meshes >= drawn});
 			return compile(scene, camera, target);
 		};
 		const render = renderer.render.bind(renderer);

@@ -16,24 +16,24 @@ export class MaterialGemData
 {
 	// #region Properties (5)
 
-	#refractionIndex: number = 2.4;
-	#impurityMap?: IMapData;
-	#impurityScale: number = 1.0;
-	#colorTransferBegin: Color = "#ffffff";
-	#colorTransferEnd: Color = "#ffffff";
-	#attenuationColor: Color = "#ffffff";
-	#attenuationDistance: number = Infinity;
-	#center: vec3 = vec3.create();
-	#radius: number = 1;
-	#sphericalNormalMap?: IMapData;
-	#gamma: number = 1;
-	#contrast: number = 1;
-	#brightness: number = 0;
-	#dispersion: number = 0;
-	#tracingDepth: number = 5;
-	#tracingOpacity: number = 0;
-	#envMap?: string | string[];
-	#normalMapResolution?: number;
+	private _refractionIndex: number = 2.4;
+	private _impurityMap?: IMapData;
+	private _impurityScale: number = 1.0;
+	private _colorTransferBegin: Color = "#ffffff";
+	private _colorTransferEnd: Color = "#ffffff";
+	private _attenuationColor: Color = "#ffffff";
+	private _attenuationDistance: number = Infinity;
+	private _center: vec3 = vec3.create();
+	private _radius: number = 1;
+	private _sphericalNormalMap?: IMapData;
+	private _gamma: number = 1;
+	private _contrast: number = 1;
+	private _brightness: number = 0;
+	private _dispersion: number = 0;
+	private _tracingDepth: number = 5;
+	private _tracingOpacity: number = 0;
+	private _envMap?: string | string[];
+	private _normalMapResolution?: number;
 
 	// #endregion Properties (5)
 
@@ -92,43 +92,43 @@ export class MaterialGemData
 	// #region Public Accessors (10)
 
 	public get refractionIndex(): number {
-		return this.#refractionIndex;
+		return this._refractionIndex;
 	}
 
 	public set refractionIndex(value: number) {
-		this.#refractionIndex = value;
+		this._refractionIndex = value;
 	}
 
 	public get impurityMap(): IMapData | undefined {
-		return this.#impurityMap;
+		return this._impurityMap;
 	}
 
 	public set impurityMap(value: IMapData | undefined) {
-		this.#impurityMap = value;
+		this._impurityMap = value;
 	}
 
 	public get impurityScale(): number {
-		return this.#impurityScale;
+		return this._impurityScale;
 	}
 
 	public set impurityScale(value: number) {
-		this.#impurityScale = value;
+		this._impurityScale = value;
 	}
 
 	public get colorTransferBegin(): Color {
-		return this.#colorTransferBegin;
+		return this._colorTransferBegin;
 	}
 
 	public set colorTransferBegin(value: Color) {
-		this.#colorTransferBegin = value;
+		this._colorTransferBegin = value;
 	}
 
 	public get colorTransferEnd(): Color {
-		return this.#colorTransferEnd;
+		return this._colorTransferEnd;
 	}
 
 	public set colorTransferEnd(value: Color) {
-		this.#colorTransferEnd = value;
+		this._colorTransferEnd = value;
 	}
 
 	/**
@@ -136,11 +136,11 @@ export class MaterialGemData
 	 * {@link attenuationDistance} through the stone. Default white.
 	 */
 	public get attenuationColor(): Color {
-		return this.#attenuationColor;
+		return this._attenuationColor;
 	}
 
 	public set attenuationColor(value: Color) {
-		this.#attenuationColor = value;
+		this._attenuationColor = value;
 	}
 
 	/**
@@ -148,91 +148,91 @@ export class MaterialGemData
 	 * {@link attenuationColor}. Default `Infinity`: no absorption.
 	 */
 	public get attenuationDistance(): number {
-		return this.#attenuationDistance;
+		return this._attenuationDistance;
 	}
 
 	public set attenuationDistance(value: number) {
-		this.#attenuationDistance = value;
+		this._attenuationDistance = value;
 	}
 
 	public get center(): vec3 {
-		return this.#center;
+		return this._center;
 	}
 
 	public set center(value: vec3) {
-		this.#center = value;
+		this._center = value;
 	}
 
 	public get tracingDepth(): number {
-		return this.#tracingDepth;
+		return this._tracingDepth;
 	}
 
 	public set tracingDepth(value: number) {
-		this.#tracingDepth = value;
+		this._tracingDepth = value;
 	}
 
 	public get radius(): number {
-		return this.#radius;
+		return this._radius;
 	}
 
 	public set radius(value: number) {
-		this.#radius = value;
+		this._radius = value;
 	}
 
 	public get sphericalNormalMap(): IMapData | undefined {
-		return this.#sphericalNormalMap;
+		return this._sphericalNormalMap;
 	}
 
 	public set sphericalNormalMap(value: IMapData | undefined) {
-		this.#sphericalNormalMap = value;
+		this._sphericalNormalMap = value;
 	}
 
 	public get gamma(): number {
-		return this.#gamma;
+		return this._gamma;
 	}
 
 	public set gamma(value: number) {
-		this.#gamma = value;
+		this._gamma = value;
 	}
 
 	public get contrast(): number {
-		return this.#contrast;
+		return this._contrast;
 	}
 
 	public set contrast(value: number) {
-		this.#contrast = value;
+		this._contrast = value;
 	}
 
 	public get brightness(): number {
-		return this.#brightness;
+		return this._brightness;
 	}
 
 	public set brightness(value: number) {
-		this.#brightness = value;
+		this._brightness = value;
 	}
 
 	public get dispersion(): number {
-		return this.#dispersion;
+		return this._dispersion;
 	}
 
 	public set dispersion(value: number) {
-		this.#dispersion = value;
+		this._dispersion = value;
 	}
 
 	public get tracingOpacity(): number {
-		return this.#tracingOpacity;
+		return this._tracingOpacity;
 	}
 
 	public set tracingOpacity(value: number) {
-		this.#tracingOpacity = value;
+		this._tracingOpacity = value;
 	}
 
 	public get envMap(): string | string[] | undefined {
-		return this.#envMap;
+		return this._envMap;
 	}
 
 	public set envMap(value: string | string[] | undefined) {
-		this.#envMap = value;
+		this._envMap = value;
 	}
 
 	/**
@@ -241,11 +241,11 @@ export class MaterialGemData
 	 * is used (default 1024).
 	 */
 	public get normalMapResolution(): number | undefined {
-		return this.#normalMapResolution;
+		return this._normalMapResolution;
 	}
 
 	public set normalMapResolution(value: number | undefined) {
-		this.#normalMapResolution = value;
+		this._normalMapResolution = value;
 	}
 
 	// #endregion Public Accessors (10)

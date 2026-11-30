@@ -1,7 +1,8 @@
 import {SdtfTypeHintName} from "@shapediver/sdk.sdtf-v1";
 import {
 	type ISDTFAttributeData,
-	type ISDTFItemData} from "@shapediver/viewer.shared.types";
+	type ISDTFItemData,
+} from "@shapediver/viewer.shared.types";
 import {AbstractTreeNodeData} from "../AbstractTreeNodeData";
 
 export class SDTFItemData
@@ -10,13 +11,13 @@ export class SDTFItemData
 {
 	// #region Properties (3)
 
-	readonly #typeHint;
-	readonly #value;
+	private readonly _typeHint;
+	private readonly _value;
 
-	#attributes: {
+	private _attributes: {
 		[key: string]: ISDTFAttributeData;
 	} = {};
-	#resolvedValue: any;
+	private _resolvedValue: any;
 
 	// #endregion Properties (3)
 
@@ -32,9 +33,9 @@ export class SDTFItemData
 		version?: string,
 	) {
 		super(id, version);
-		this.#attributes = attributes;
-		this.#typeHint = typeHint;
-		this.#value = value;
+		this._attributes = attributes;
+		this._typeHint = typeHint;
+		this._value = value;
 	}
 
 	// #endregion Constructors (1)
@@ -44,21 +45,21 @@ export class SDTFItemData
 	public get attributes(): {
 		[key: string]: ISDTFAttributeData;
 	} {
-		return this.#attributes;
+		return this._attributes;
 	}
 
 	public get typeHint(): SdtfTypeHintName | string {
-		return this.#typeHint;
+		return this._typeHint;
 	}
 
 	public get value(): any {
-		if (this.#value instanceof Function && !this.#resolvedValue) {
-			this.#resolvedValue = this.#value();
-			return this.#resolvedValue;
-		} else if (this.#value instanceof Function) {
-			return this.#resolvedValue;
+		if (this._value instanceof Function && !this._resolvedValue) {
+			this._resolvedValue = this._value();
+			return this._resolvedValue;
+		} else if (this._value instanceof Function) {
+			return this._resolvedValue;
 		}
-		return this.#value;
+		return this._value;
 	}
 
 	// #endregion Public Accessors (3)
