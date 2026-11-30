@@ -380,3 +380,55 @@ test("SS-10620 6: a failing draw leaves every material and visibility as it was"
 	// and the list is usable again
 	expect(await frame(page)).toMatchObject({staleDetected: 0});
 });
+
+test("SS-10620 7: the gem mask uses the list, and the same normal target as a walk per frame", async ({
+	page,
+}) => {
+	await aec(page, {...BLENDED, floors: 2});
+	await page.evaluate(() => {
+		const probe = (window as any).__probe;
+		const SDV = (window as any).SDV;
+		// one pane becomes a gem
+		const node = probe.aec.glassNodes[0];
+		for (const d of node.data)
+			if (d.material !== undefined)
+				d.material = new SDV.MaterialGemData({refractionIndex: 2.42});
+		node.updateVersion();
+		// ambient occlusion that leaves gems out
+		const postProcessing = probe.viewport.postProcessing;
+		const tokens = postProcessing.getEffectTokens();
+		const token = Object.keys(tokens).find(
+			(key) => tokens[key] === SDV.POST_PROCESSING_EFFECT_TYPE.SSAO,
+		);
+		postProcessing.updateEffect(token, {
+			type: SDV.POST_PROCESSING_EFFECT_TYPE.SSAO,
+			properties: {excludeGems: true},
+		});
+		probe.viewport.update();
+	});
+	await page.clock.runFor(SETTLE_MS);
+	await page.evaluate(() => (window as any).__probe.trackNormalPass());
+	await frame(page);
+	await frame(page);
+	const gems = await page.evaluate(() => {
+		const pass = (window as any).__probe.ssaoEffect().normalPass;
+		return {
+			exclude: pass.excludeGems,
+			gems: pass.renderPass._list?.gems.length ?? 0,
+		};
+	});
+	expect(gems.exclude, "excludeGems is on").toBe(true);
+	expect(gems.gems, "the list holds the gem").toBeGreaterThan(0);
+
+	const result = await orbit(page, 5);
+	expect(result.renders).toBeGreaterThanOrEqual(5);
+	expect(result).toMatchObject({
+		traverseVisits: 0,
+		walkVisits: 0,
+		listBuilds: 0,
+		staleDetected: 0,
+	});
+	expect(await referenceHash(page), "the normal target").toBe(
+		await normalHash(page),
+	);
+});
