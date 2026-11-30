@@ -182,6 +182,7 @@ export const materialSettingsSchemaV7_2 = materialSettingsSchema.extend({
 	gemExitRefraction: z.enum(["legacy", "physical"]),
 	gemEnvironmentMapLookup: z.enum(["metal", "mirrored"]),
 	gemExitPointSearch: z.enum(["legacy", "reference", "exact"]),
+	gemDispersionMode: z.enum(["path", "exit"]),
 	gemInternalLight: z.enum(["legacy", "lossy"]),
 	gemLighting: z.enum(["all", "firstSurface", "environment"]),
 	gemEnvironmentMapIntensity: z.number().min(0),

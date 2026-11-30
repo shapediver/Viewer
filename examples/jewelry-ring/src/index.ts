@@ -39,6 +39,7 @@ const PRESET = SDV.defaultSettings.jewelry() as unknown as {
 		gemExitRefraction: "legacy" | "physical";
 		gemEnvironmentMapLookup: "metal" | "mirrored";
 		gemExitPointSearch: "legacy" | "reference" | "exact";
+		gemDispersionMode: "path" | "exit";
 		gemInternalLight: "legacy" | "lossy";
 		gemLighting: "all" | "firstSurface" | "environment";
 		gemEnvironmentMapIntensity: number;
@@ -105,6 +106,12 @@ const GEM_EXIT_POINT_SEARCH =
 	GEM_EXIT_POINT_SEARCH_PARAMETER === "exact"
 		? GEM_EXIT_POINT_SEARCH_PARAMETER
 		: "legacy";
+// `?gemDispersionMode=path|exit`: whether the colours split along the whole path or only at the exit
+const GEM_DISPERSION_MODE =
+	(urlParameters.get("gemDispersionMode") ??
+		PRESET.material.gemDispersionMode) === "exit"
+		? "exit"
+		: "path";
 // `?gemInternalLight=legacy|lossy`: how light is weighted inside a stone
 const GEM_INTERNAL_LIGHT =
 	(urlParameters.get("gemInternalLight") ??
@@ -227,6 +234,7 @@ const createGemMaterial = () =>
 	viewport.gemExitRefraction = GEM_EXIT_REFRACTION;
 	viewport.gemEnvironmentMapLookup = GEM_ENVIRONMENT_MAP_LOOKUP;
 	viewport.gemExitPointSearch = GEM_EXIT_POINT_SEARCH;
+	viewport.gemDispersionMode = GEM_DISPERSION_MODE;
 	viewport.gemInternalLight = GEM_INTERNAL_LIGHT;
 	viewport.gemEnvironmentMapIntensity = GEM_INTENSITY;
 	viewport.gemLighting = GEM_LIGHTING;
