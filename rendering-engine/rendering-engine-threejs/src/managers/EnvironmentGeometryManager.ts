@@ -28,6 +28,8 @@ export class EnvironmentGeometryManager implements IManager {
 	private _groundPlane?: GroundPlane;
 	private _groundPlaneShadow?: GroundPlaneShadow;
 	private _initialized: boolean = false;
+	// Helpers created while the scene was empty, with their offset factor
+	private readonly _unsized = new Map<IEnvironmentGeometry, number>();
 
 	// Settings of the helpers. A helper is created the first time it is
 	// switched on and gets these values then. The defaults are those of the
@@ -254,6 +256,7 @@ export class EnvironmentGeometryManager implements IManager {
 			return;
 
 		this._initialized = true;
+		this._unsized.clear();
 		// The grid is shown by default. Without applied settings (no
 		// session settings mode) no setter ran: create it for the scene.
 		if (!this._grid && this._renderingEngine.gridVisibility)
@@ -317,6 +320,9 @@ export class EnvironmentGeometryManager implements IManager {
 		if (!this._initialized) {
 			this.changeSceneExtents(bb);
 		} else {
+			// Helpers switched on while the scene was empty
+			for (const [helper, epsFactor] of [...this._unsized])
+				this.placeCreated(helper, epsFactor);
 			const bs = bb.boundingSphere;
 			const eps = bb.boundingSphere.radius * 0.001;
 
@@ -380,7 +386,20 @@ export class EnvironmentGeometryManager implements IManager {
 			this._renderingEngine.sceneTreeManager.boundingBox.min,
 			this._renderingEngine.sceneTreeManager.boundingBox.max,
 		);
-		if (bb.isEmpty()) return;
+		if (
+			(bb.min[0] === 0 &&
+				bb.min[1] === 0 &&
+				bb.min[2] === 0 &&
+				bb.max[0] === 0 &&
+				bb.max[1] === 0 &&
+				bb.max[2] === 0) ||
+			bb.isEmpty()
+		) {
+			// The scene is empty now: size it when the scene has content
+			this._unsized.set(helper, epsFactor);
+			return;
+		}
+		this._unsized.delete(helper);
 		const {divisions, gridExtents} = this.evaluateGridMeasurements(
 			vec3.distance(bb.min, bb.max),
 		);

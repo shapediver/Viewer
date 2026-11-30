@@ -229,6 +229,48 @@ test.describe("SS-10651 helpers only when switched on", () => {
 		expect(result.drawn, note).toBe(result.gridVisibility);
 	});
 
+	test("a ground plane switched on while the scene is empty is sized when content returns", async ({
+		page,
+	}) => {
+		await setup(page);
+		const result = await page.evaluate(async () => {
+			const perf = (window as any).__perf;
+			const SDV = (window as any).SDV;
+			const viewport = perf.viewport;
+			const root = SDV.sceneTree.root;
+			perf.addBoxes(3, new SDV.MaterialStandardData({color: "#66cc88"}));
+			viewport.update();
+			viewport.show = true;
+			await perf.nextFrame();
+			// the scene becomes empty
+			for (const child of [...root.children]) root.removeChild(child);
+			root.updateVersion();
+			viewport.update();
+			await perf.nextFrame();
+			viewport.groundPlaneVisibility = true;
+			viewport.update();
+			await perf.nextFrame();
+			const width = () => {
+				let value = -1;
+				perf.viewport.threeJsCoreObjects.scene.traverse((o: any) => {
+					if (o.isMesh && o.geometry?.type === "PlaneGeometry")
+						if (o.parent?.SDid === "groundPlane")
+							value = o.geometry.parameters.width;
+				});
+				return value;
+			};
+			const empty = width();
+			perf.addBoxes(3, new SDV.MaterialStandardData({color: "#66cc88"}));
+			viewport.update();
+			await perf.nextFrame();
+			return {empty, content: width()};
+		});
+		const note = JSON.stringify(result);
+		// Created with the default 1 x 1 plane, sized for the scene later
+		expect(result.empty, note).toBe(1);
+		expect(result.content, note).toBeGreaterThan(1);
+	});
+
 	test("a colour set while the helper is off is applied when it is created", async ({
 		page,
 	}) => {
