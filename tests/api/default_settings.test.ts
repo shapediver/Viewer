@@ -30,6 +30,7 @@ const readOptions = () => {
 		gemExitRefraction: viewport.gemExitRefraction,
 		gemEnvironmentMapLookup: viewport.gemEnvironmentMapLookup,
 		gemExitPointSearch: viewport.gemExitPointSearch,
+		gemDispersionMode: viewport.gemDispersionMode,
 		gemInternalLight: viewport.gemInternalLight,
 		gemLighting: viewport.gemLighting,
 		gemEnvironmentMapIntensity: viewport.gemEnvironmentMapIntensity,
@@ -77,6 +78,7 @@ const OLD_LOOK = {
 	gemExitRefraction: "legacy",
 	gemEnvironmentMapLookup: "metal",
 	gemExitPointSearch: "legacy",
+	gemDispersionMode: "path",
 	gemInternalLight: "legacy",
 	gemLighting: "all",
 	gemEnvironmentMapIntensity: 1,
@@ -113,6 +115,8 @@ const NEW_LOOK = {
 	gemEnvironmentMapLookup: "metal",
 	// only the jewelry preset reads the exit facet again at the hit point (SS-10719)
 	gemExitPointSearch: "legacy",
+	// only the jewelry preset splits the colours at the exit (SS-10720)
+	gemDispersionMode: "path",
 	// only the jewelry preset uses the lossy inner light model (SS-10705)
 	gemInternalLight: "legacy",
 	gemLighting: "environment",
@@ -189,6 +193,8 @@ test.describe("Default settings", () => {
 			gemEnvironmentMapLookup: "mirrored",
 			// the exit facet is read again at the hit point (SS-10719)
 			gemExitPointSearch: "reference",
+			// the colours split only where light leaves the stone (SS-10720)
+			gemDispersionMode: "exit",
 			// light inside gems is lost at every bounce (SS-10705)
 			gemInternalLight: "lossy",
 			hdr: true,
