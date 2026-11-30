@@ -113,6 +113,91 @@ test.describe("Screen space reflections", () => {
 		expect(glErrors).toEqual([]);
 	});
 
+	test("a material with receiveScreenSpaceReflections false renders as without ssr", async ({
+		page,
+	}) => {
+		await page.goto("test-cdn/index.html");
+		// every part of the shelf becomes a mirror, so the reflections show
+		const setMaterials = `const receive = arg === undefined ? undefined : arg === "true";
+			SDV.sceneTree.root.traverse((node) => {
+				let changed = false;
+				for (const data of node.data) {
+					if (!(data instanceof SDV.GeometryData)) continue;
+					data.material = new SDV.MaterialStandardData({
+						color: "#ffffff",
+						metalness: 1,
+						roughness: 0,
+						receiveScreenSpaceReflections: receive,
+					});
+					changed = true;
+				}
+				if (changed) node.updateVersion();
+			});
+			SDV.viewports["myViewport"].update();`;
+		await changeAndSettle(
+			page,
+			`const viewport = await SDV.createViewport({
+				id: "myViewport",
+				canvas: document.getElementById("canvas"),
+			});
+			await SDV.createSession({
+				id: "mySession",
+				ticket: arg,
+				modelViewUrl: "https://sdr7euc1.eu-central-1.shapediver.com",
+			});
+			viewport.beautyRenderDelay = 100;
+			viewport.beautyRenderBlendingDuration = 1;
+			viewport.clearColor = "#e4e4e4";
+			viewport.toneMapping = SDV.TONE_MAPPING.ACES_FILMIC;
+			viewport.postProcessing.hdr = true;
+			viewport.postProcessing.addEffect({
+				type: SDV.POST_PROCESSING_EFFECT_TYPE.VIGNETTE,
+				properties: {darkness: 0},
+			});`,
+			shelfTicket,
+		);
+		await changeAndSettle(page, setMaterials);
+		const off = await page.locator("#canvas").screenshot();
+
+		await changeAndSettle(
+			page,
+			`SDV.viewports["myViewport"].postProcessing.addEffect({
+				type: SDV.POST_PROCESSING_EFFECT_TYPE.SSR,
+				properties: {intensity: 1},
+			});`,
+		);
+		const on = await page.locator("#canvas").screenshot();
+		// the mirrors reflect each other
+		expect(on.equals(off)).toBe(false);
+
+		await changeAndSettle(page, setMaterials, "false");
+		const excluded = await page.locator("#canvas").screenshot();
+		const defines = await page.evaluate(() => {
+			const SDV: typeof ShapeDiverViewer = (<any>window).SDV;
+			const result: boolean[] = [];
+			SDV.sceneTree.root.traverse((node) => {
+				for (const data of node.data) {
+					if (!(data instanceof SDV.GeometryData)) continue;
+					const object: any = data.convertedObject["myViewport"];
+					if (!object?.material) continue;
+					result.push(
+						"SDV_SCREEN_SSR" in (object.material.defines ?? {}),
+					);
+				}
+			});
+			return result;
+		});
+		expect(defines.length).toBeGreaterThan(0);
+		expect(defines).not.toContain(true);
+		// excluded, the shelf looks as without the effect
+		expect(excluded.equals(off)).toBe(true);
+
+		// set back to true, the reflections return
+		await changeAndSettle(page, setMaterials, "true");
+		const again = await page.locator("#canvas").screenshot();
+		expect(again.equals(off)).toBe(false);
+	});
+
 	test("a screenshot right after adding ssr or a resize has reflections", async ({
 		page,
 	}) => {
