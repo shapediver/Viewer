@@ -151,6 +151,8 @@ export const JewelryDefaults: () => ISettings = () => {
 			...NEW_LOOK_V7_2.material,
 			// SS-10704: rays leave the stones by Snell's law, like the reference
 			gemExitRefraction: "physical",
+			// SS-10719: the exit facet is read again at the hit point, like the reference
+			gemExitPointSearch: "reference",
 			// light inside gems is lost at every bounce, as in the reference
 			// renderer (SS-10705)
 			gemInternalLight: "lossy",

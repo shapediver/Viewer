@@ -310,6 +310,14 @@ export interface IViewportApi {
 	 */
 	gemEnvironmentMapLookup: "metal" | "mirrored";
 	/**
+	 * How a gem finds the point and facet where a ray leaves the stone. (default: "legacy", the legacy look)
+	 * "legacy": two plane steps, normal of the last plane kept (the legacy look).
+	 * "reference": two plane steps, then the facet normal is read again at the hit point, as other gem renderers do; more facets get dark.
+	 * "exact": eight plane steps, closer to the exact exit point, more texture reads per bounce.
+	 * Only has an effect with plane tracing (`gemTracing` "facets" with half-float normal maps).
+	 */
+	gemExitPointSearch: "legacy" | "reference" | "exact";
+	/**
 	 * How light is weighted inside gems. (default: "legacy", the legacy look)
 	 * "legacy" uses Schlick Fresnel weights, and after the last bounce the rest of the light always continues along the reflected direction.
 	 * "lossy" uses Fresnel weights from an approximation of the environment BRDF at roughness 0. Less light is carried on at every bounce than in "legacy", light may already leave at the first inner hit, and after the last bounce only totally reflected light continues, along its unreflected direction. Other facets light up and the stones get slightly darker. It replaces the weights of `physicalGemFresnel`.
