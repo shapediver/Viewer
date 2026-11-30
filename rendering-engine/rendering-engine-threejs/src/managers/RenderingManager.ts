@@ -593,32 +593,51 @@ export class RenderingManager implements IManager {
 		});
 		if (!casting) return;
 
+		// `renderer.compile` builds every material under the root. Objects
+		// that do not cast get no material while it runs, so only the depth
+		// programs are built.
 		const swapped: [THREE.Mesh, THREE.Material | THREE.Material[]][] = [];
+		let depthCount = 0;
 		root.traverse((object) => {
 			const mesh = object as THREE.Mesh;
 			if (
-				!object.castShadow ||
-				!object.visible ||
 				!(
 					mesh.isMesh ||
 					(object as THREE.Line).isLine ||
-					(object as THREE.Points).isPoints
+					(object as THREE.Points).isPoints ||
+					(object as THREE.Sprite).isSprite
 				)
 			)
 				return;
 			const material = mesh.material;
-			const depth = Array.isArray(material)
-				? material
-						.map((item) => this.shadowDepthMaterial(item))
-						.filter(
-							(item): item is THREE.MeshDepthMaterial => !!item,
-						)
-				: this.shadowDepthMaterial(material);
-			if (!depth || (Array.isArray(depth) && depth.length === 0)) return;
+			let depth: THREE.Material | THREE.Material[] | null = null;
+			if (
+				object.castShadow &&
+				object.visible &&
+				!(object as THREE.Sprite).isSprite
+			) {
+				const list = Array.isArray(material)
+					? material
+							.map((item) => this.shadowDepthMaterial(item))
+							.filter(
+								(item): item is THREE.MeshDepthMaterial =>
+									!!item,
+							)
+					: this.shadowDepthMaterial(material);
+				if (list && !(Array.isArray(list) && list.length === 0))
+					depth = list;
+			}
 			swapped.push([mesh, material]);
-			mesh.material = depth;
+			(mesh as {material: unknown}).material = depth;
+			if (depth) depthCount++;
 		});
-		if (swapped.length === 0) return;
+		const restore = () => {
+			for (const [mesh, material] of swapped) mesh.material = material;
+		};
+		if (depthCount === 0) {
+			restore();
+			return;
+		}
 
 		const toneMapping = renderer.toneMapping;
 		const previous = renderer.getRenderTarget();
@@ -632,7 +651,7 @@ export class RenderingManager implements IManager {
 			renderer.toneMapping = toneMapping;
 			renderer.setRenderTarget(previous, face, level);
 			this._compileRenderTarget.dispose();
-			for (const [mesh, material] of swapped) mesh.material = material;
+			restore();
 		}
 	}
 

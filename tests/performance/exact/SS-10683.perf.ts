@@ -100,6 +100,9 @@ test("SS-10683 softShadows off: the soft-shadow blend is 0 in every frame", asyn
 		perf.viewport.update();
 		perf.viewport.show = true;
 		await perf.nextFrame();
+		// the beauty rendering of the load, so the next frames are interactive
+		await new Promise((resolve) => setTimeout(resolve, 400));
+		await perf.nextFrame();
 		for (let i = 0; i < 5; i++) {
 			perf.viewport.render();
 			await perf.nextFrame();
@@ -175,10 +178,15 @@ test("SS-10683 softShadows off: no program contains the PCSS kernel", async ({
 			kernel: sources.filter((source: string) =>
 				source.includes("#define SDV_SOFT_SHADOWS"),
 			).length,
+			// the shader chunk that leaves the kernel out
+			guarded: sources.filter((source: string) =>
+				source.includes("#if defined( SDV_SOFT_SHADOWS )"),
+			).length,
 		};
 	});
 	const note = JSON.stringify(result);
 	expect(result.lit, note).toBeGreaterThan(0);
+	expect(result.guarded, note).toBe(result.lit);
 	expect(result.kernel, note).toBe(0);
 });
 

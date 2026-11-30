@@ -1353,6 +1353,10 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	public set softShadows(value: boolean) {
 		this.noteSetting("shadows", this.softShadows, value);
 		this._softShadows = value;
+		// SS-10683: the PCSS kernel is part of the programs; the materials
+		// follow the setting now, not at the next frame
+		if (this._materialLoader?.applySoftShadows())
+			this._renderingManager?.requestFullCompile();
 	}
 
 	/**
