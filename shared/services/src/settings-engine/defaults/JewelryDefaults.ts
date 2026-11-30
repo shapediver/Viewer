@@ -151,6 +151,9 @@ export const JewelryDefaults: () => ISettings = () => {
 			...NEW_LOOK_V7_2.material,
 			// SS-10704: rays leave the stones by Snell's law, like the reference
 			gemExitRefraction: "physical",
+			// light inside gems is lost at every bounce, as in the reference
+			// renderer (SS-10705)
+			gemInternalLight: "lossy",
 		},
 	};
 

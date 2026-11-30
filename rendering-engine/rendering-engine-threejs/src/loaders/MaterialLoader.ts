@@ -32,6 +32,7 @@ import {type ILoader} from "../interfaces/ILoader";
 import {type IScreenSSRUniforms} from "../managers/postprocessing/ssr/SSREffect";
 import {
 	type GemExitRefraction,
+	type GemInternalLight,
 	type GemLighting,
 	GemMaterial,
 	type GemMaterialParameters,
@@ -174,6 +175,7 @@ export class MaterialLoader implements ILoader {
 	private _physicalGemDispersion: boolean = false;
 	private _physicalGemFresnel: boolean = false;
 	private _gemExitRefraction: GemExitRefraction = "legacy";
+	private _gemInternalLight: GemInternalLight = "legacy";
 	private _gemLighting: GemLighting = "all";
 	private _gemEnvironmentMapIntensity: number = 1;
 	private _lightSizeUV: number = 0.025;
@@ -458,6 +460,7 @@ export class MaterialLoader implements ILoader {
 		if (material instanceof GemMaterial) {
 			material.physicalFresnel = this._physicalGemFresnel;
 			material.exitRefraction = this._gemExitRefraction;
+			material.internalLight = this._gemInternalLight;
 			material.lighting = this._gemLighting;
 			material.gemEnvMapIntensity = this._gemEnvironmentMapIntensity;
 		}
@@ -1223,6 +1226,15 @@ uniform vec3 sdvScreenAOColor;
 
 	public assignGemExitRefraction(value: GemExitRefraction) {
 		this._gemExitRefraction = value;
+		for (const cacheKey in this._materialCache) {
+			this.assignGemLightSettingsToMaterial(
+				this._materialCache[cacheKey].material,
+			);
+		}
+	}
+
+	public assignGemInternalLight(value: GemInternalLight) {
+		this._gemInternalLight = value;
 		for (const cacheKey in this._materialCache) {
 			this.assignGemLightSettingsToMaterial(
 				this._materialCache[cacheKey].material,

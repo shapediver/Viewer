@@ -37,6 +37,7 @@ const PRESET = SDV.defaultSettings.jewelry() as unknown as {
 		physicalGemDispersion: boolean;
 		physicalGemFresnel: boolean;
 		gemExitRefraction: "legacy" | "physical";
+		gemInternalLight: "legacy" | "lossy";
 		gemLighting: "all" | "firstSurface" | "environment";
 		gemEnvironmentMapIntensity: number;
 		gemTracing: "sphere" | "facets";
@@ -86,6 +87,12 @@ const GEM_EXIT_REFRACTION =
 	(urlParameters.get("gemExitRefraction") ??
 		PRESET.material.gemExitRefraction) === "physical"
 		? "physical"
+		: "legacy";
+// `?gemInternalLight=legacy|lossy`: how light is weighted inside a stone
+const GEM_INTERNAL_LIGHT =
+	(urlParameters.get("gemInternalLight") ??
+		PRESET.material.gemInternalLight) === "lossy"
+		? "lossy"
 		: "legacy";
 // `?gemIntensity=<factor>` scales the environment light of the gems only
 // (the reference uses 1.2 for its diamonds)
@@ -201,6 +208,7 @@ const createGemMaterial = () =>
 	viewport.physicalGemDispersion = PHYSICAL_DISPERSION;
 	viewport.physicalGemFresnel = PHYSICAL_FRESNEL;
 	viewport.gemExitRefraction = GEM_EXIT_REFRACTION;
+	viewport.gemInternalLight = GEM_INTERNAL_LIGHT;
 	viewport.gemEnvironmentMapIntensity = GEM_INTENSITY;
 	viewport.gemLighting = GEM_LIGHTING;
 	viewport.gemTracing = PRESET.material.gemTracing;

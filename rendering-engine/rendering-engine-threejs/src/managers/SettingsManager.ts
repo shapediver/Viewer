@@ -135,6 +135,7 @@ export class SettingsManager implements IManager {
 				physicalGemDispersion?: unknown;
 				physicalGemFresnel?: unknown;
 				gemExitRefraction?: unknown;
+				gemInternalLight?: unknown;
 				gemLighting?: unknown;
 				gemEnvironmentMapIntensity?: unknown;
 				gemClampColor?: unknown;
@@ -149,6 +150,8 @@ export class SettingsManager implements IManager {
 				material.gemExitRefraction === "physical"
 					? "physical"
 					: "legacy";
+			const internalLight =
+				material.gemInternalLight === "lossy" ? "lossy" : "legacy";
 			const gemLighting =
 				material.gemLighting === "firstSurface" ||
 				material.gemLighting === "environment"
@@ -185,6 +188,8 @@ export class SettingsManager implements IManager {
 				this._renderingEngine.physicalGemFresnel = fresnel;
 			if (this._renderingEngine.gemExitRefraction !== exitRefraction)
 				this._renderingEngine.gemExitRefraction = exitRefraction;
+			if (this._renderingEngine.gemInternalLight !== internalLight)
+				this._renderingEngine.gemInternalLight = internalLight;
 			if (this._renderingEngine.gemLighting !== gemLighting)
 				this._renderingEngine.gemLighting = gemLighting;
 			if (
@@ -485,6 +490,7 @@ export class SettingsManager implements IManager {
 			physicalGemDispersion?: boolean;
 			physicalGemFresnel?: boolean;
 			gemExitRefraction?: string;
+			gemInternalLight?: string;
 			gemLighting?: string;
 			gemEnvironmentMapIntensity?: number;
 			gemClampColor?: boolean;
@@ -496,6 +502,7 @@ export class SettingsManager implements IManager {
 		materialGem.physicalGemFresnel =
 			this._renderingEngine.physicalGemFresnel;
 		materialGem.gemExitRefraction = this._renderingEngine.gemExitRefraction;
+		materialGem.gemInternalLight = this._renderingEngine.gemInternalLight;
 		materialGem.gemLighting = this._renderingEngine.gemLighting;
 		materialGem.gemEnvironmentMapIntensity =
 			this._renderingEngine.gemEnvironmentMapIntensity;

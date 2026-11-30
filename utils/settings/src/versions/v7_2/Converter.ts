@@ -34,6 +34,8 @@ export const OLD_LOOK_V7_2 = {
 	physicalGemFresnel: false,
 	/** `material.gemExitRefraction` */
 	gemExitRefraction: "legacy",
+	/** `material.gemInternalLight` */
+	gemInternalLight: "legacy",
 	/** `material.gemLighting` */
 	gemLighting: "all",
 	/** `material.gemEnvironmentMapIntensity` */
@@ -156,6 +158,8 @@ export const convertFromPrevious = (
 			gemExitRefraction:
 				oldMaterial.gemExitRefraction ??
 				OLD_LOOK_V7_2.gemExitRefraction,
+			gemInternalLight:
+				oldMaterial.gemInternalLight ?? OLD_LOOK_V7_2.gemInternalLight,
 			gemLighting: oldMaterial.gemLighting ?? OLD_LOOK_V7_2.gemLighting,
 			gemEnvironmentMapIntensity:
 				oldMaterial.gemEnvironmentMapIntensity ??
@@ -191,7 +195,7 @@ export const convertToPrevious = (
 	// - environment.mapPbrMode, environment.mapOrientation, environment.mapAnalyticDfg,
 	//   environment.mapFiltering, environment.mapSquaredRoughnessBend
 	// - material.physicalGemDispersion, material.physicalGemFresnel,
-	//   material.gemExitRefraction, material.gemLighting,
+	//   material.gemExitRefraction, material.gemInternalLight, material.gemLighting,
 	//   material.gemEnvironmentMapIntensity, material.gemClampColor,
 	//   material.gemTracing, material.gemNormalMapResolution
 	// - rendering.accumulationFrames, rendering.accumulationFramesMobile, rendering.accumulationMode
@@ -237,6 +241,7 @@ export const convertToPrevious = (
 	delete material.physicalGemDispersion;
 	delete material.physicalGemFresnel;
 	delete material.gemExitRefraction;
+	delete material.gemInternalLight;
 	delete material.gemLighting;
 	delete material.gemEnvironmentMapIntensity;
 	delete material.gemClampColor;
