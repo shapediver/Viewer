@@ -195,7 +195,8 @@ ${sceneAmbient}
             irradiance += lightMapIrradiance;
         #endif
         #if defined( USE_ENVMAP ) && defined( STANDARD ) && defined( ENVMAP_TYPE_CUBE_UV )
-            iblIrradiance += getIBLIrradiance( currentGeometryNormal );
+            // getIBLIrradiance expects a view-space normal and turns it back into world space
+            iblIrradiance += getIBLIrradiance( transformDirection( currentGeometryNormal, viewMatrix ) );
         #endif
     #endif
     #if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )
@@ -382,13 +383,22 @@ uniform float gemEnvMapIntensity;
 #endif
 
 
+// viewDir and normal are world-space vectors here, so the lookup stays in world
+// space (no inverseTransformDirection with the view matrix, which would turn the
+// environment with the camera). The rotation and the LDR axis swap are the ones
+// of the patched envmap_physical_pars_fragment, so a gem sees the environment in
+// the same direction as the metal next to it.
 vec3 getIBLRadianceVariation( const in vec3 viewDir, const in vec3 normal, const in float roughness ) {
 	#if defined( ENVMAP_TYPE_CUBE_UV )
 		vec3 reflectVec = reflect( - viewDir, normal );
 		// Mixing the reflection with the normal is more accurate and keeps rough objects from gathering light from behind their tangent plane.
 		reflectVec = normalize( mix( reflectVec, normal, pow4( roughness ) ) );
-		reflectVec = inverseTransformDirection( reflectVec, viewMatrix );
-		vec4 envMapColor = textureCubeUV( envMap, envMapRotation * reflectVec, roughness );
+		#ifdef ENVMAP_TYPE_LDR
+			vec3 rotatedReflectVec = vec3( envMapRotation * reflectVec ).xzy;
+			vec4 envMapColor = textureCubeUV( envMap, vec3( rotatedReflectVec.xy, -rotatedReflectVec.z ), roughness );
+		#else
+			vec4 envMapColor = textureCubeUV( envMap, envMapRotation * reflectVec, roughness );
+		#endif
 		return envMapColor.rgb * envMapIntensity * gemEnvMapIntensity;
 	#else
 		return vec3( 0.0 );
