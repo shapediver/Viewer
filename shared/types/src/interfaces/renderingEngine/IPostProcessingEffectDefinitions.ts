@@ -362,13 +362,18 @@ export interface ISSREffectDefinition extends IPostProcessingEffectDefinition {
 		 * - "specular": the reflected color times the material's reflectance, at most white, replaces the whole indirect specular light. Every hit counts fully, surfaces that face the camera get no reflection, the reflections fade towards the screen edges, and `maxRoughness` applies to the material's roughness without the curvature of the surface. Used by the `jewelry` preset.
 		 */
 		compositing?: "radiance" | "specular";
+		/**
+		 * Whether a hit is refined to the exact point where the reflected ray meets the surface. (default: true)
+		 * Without it, the reflected color is taken at the first ray march step behind the surface, a little further along the ray. In narrow gaps and grooves the exact point mostly lies on the nearby dark walls; without the refinement the reflections there come out lighter and closer to the reference renderer's accumulated image. Used by the `jewelry` preset (false).
+		 */
+		refineHits?: boolean;
 		/** Whether the reflections are rendered on mobile devices. (default: false) */
 		enableOnMobile?: boolean;
 	};
 
 	type: POST_PROCESSING_EFFECT_TYPE.SSR;
 
-	// #endregion Properties (6)
+	// #endregion Properties (7)
 }
 
 export interface IScanlineEffectDefinition extends IPostProcessingEffectDefinition {

@@ -112,6 +112,7 @@ const ssrEffectSchema = z.object({
 			distance: z.number().min(0).optional(),
 			thickness: z.number().min(0).optional(),
 			compositing: z.enum(["radiance", "specular"]).optional(),
+			refineHits: z.boolean().optional(),
 			enableOnMobile: z.boolean().optional(),
 		})
 		.strict()
@@ -180,6 +181,9 @@ export const materialSettingsSchemaV7_2 = materialSettingsSchema.extend({
 	physicalGemDispersion: z.boolean(),
 	physicalGemFresnel: z.boolean(),
 	gemExitRefraction: z.enum(["legacy", "physical"]),
+	gemEnvironmentMapLookup: z.enum(["metal", "mirrored"]),
+	gemExitPointSearch: z.enum(["legacy", "reference", "exact"]),
+	gemDispersionMode: z.enum(["path", "exit"]),
 	gemInternalLight: z.enum(["legacy", "lossy"]),
 	gemLighting: z.enum(["all", "firstSurface", "environment"]),
 	gemEnvironmentMapIntensity: z.number().min(0),

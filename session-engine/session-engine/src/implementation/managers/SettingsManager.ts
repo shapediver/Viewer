@@ -303,6 +303,9 @@ export class SettingsManager {
 				physicalGemDispersion?: boolean;
 				physicalGemFresnel?: boolean;
 				gemExitRefraction?: string;
+				gemEnvironmentMapLookup?: string;
+				gemExitPointSearch?: string;
+				gemDispersionMode?: string;
 				gemInternalLight?: string;
 				gemLighting?: string;
 				gemEnvironmentMapIntensity?: number;
@@ -315,6 +318,10 @@ export class SettingsManager {
 				material.physicalGemDispersion;
 			currentMaterial.physicalGemFresnel = material.physicalGemFresnel;
 			currentMaterial.gemExitRefraction = material.gemExitRefraction;
+			currentMaterial.gemEnvironmentMapLookup =
+				material.gemEnvironmentMapLookup;
+			currentMaterial.gemExitPointSearch = material.gemExitPointSearch;
+			currentMaterial.gemDispersionMode = material.gemDispersionMode;
 			currentMaterial.gemInternalLight = material.gemInternalLight;
 			currentMaterial.gemLighting = material.gemLighting;
 			currentMaterial.gemEnvironmentMapIntensity =

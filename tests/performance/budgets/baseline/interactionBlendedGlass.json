@@ -62,8 +62,8 @@
 	"hoverMiss.programsCompiledInRender": 0,
 	"hoverMiss.raycastCalls": 0,
 	"hoverMiss.treeDataReads": 0,
-	"select.batchBoundsReads": 2679,
-	"select.batchRaycasts": 7,
+	"select.batchBoundsReads": 1149,
+	"select.batchRaycasts": 3,
 	"select.batchedMeshes": 3,
 	"select.events": 303,
 	"select.firstFrame.drawCalls": 7,
@@ -90,9 +90,9 @@
 	"select.materialUpdatesOutsideRender": 0,
 	"select.materialsCreated": 0,
 	"select.materialsInScene": 13,
-	"select.objectsValidated": 6912,
+	"select.objectsValidated": 3456,
 	"select.picks": 12,
 	"select.programsCompiledInRender": 0,
-	"select.raycastCalls": 2692,
+	"select.raycastCalls": 1152,
 	"select.treeDataReads": 0
 }

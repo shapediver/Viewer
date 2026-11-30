@@ -139,6 +139,8 @@ export interface ISSREffectDefinition {
 		thickness?: number;
 		/** "radiance": the reflection replaces the environment reflection; "specular": it replaces the whole indirect specular light, with no reflections on surfaces that face the camera (used by the jewelry preset). Default: "radiance" */
 		compositing?: "radiance" | "specular";
+		/** Whether a hit is refined to the exact point where the reflected ray meets the surface; false takes the color at the first step behind it (used by the jewelry preset). Default: true */
+		refineHits?: boolean;
 		/** Whether the reflections are rendered on mobile devices. Default: false */
 		enableOnMobile?: boolean;
 	};

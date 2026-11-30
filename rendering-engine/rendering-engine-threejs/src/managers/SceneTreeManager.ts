@@ -48,6 +48,7 @@ import {SD_DATA_TYPE, SDObject} from "../objects/SDObject";
 import {RenderingEngine} from "../RenderingEngine";
 import {ThreejsData} from "../types/ThreejsData";
 import {assignBoundingBox, removeData} from "./sceneTree/SceenTreeManagerUtils";
+import {registerSceneOwner} from "./sceneTree/SceneCacheGuard";
 import {
 	SCENE_CHANGE_CHANNEL_INDEX,
 	SCENE_CHANGE_CHANNELS,
@@ -120,6 +121,12 @@ export class SceneTreeManager implements IManager {
 
 	constructor(private readonly _renderingEngine: RenderingEngine) {
 		this._scene.background = new THREE.Color("#ffffff");
+		registerSceneOwner(this._scene, this);
+	}
+
+	/** Whether this viewport cuts branches from the render-list walk (SS-10606). */
+	public get renderListCut(): boolean {
+		return this._renderingEngine.renderListCut;
 	}
 
 	public get boundingBox(): IBox {

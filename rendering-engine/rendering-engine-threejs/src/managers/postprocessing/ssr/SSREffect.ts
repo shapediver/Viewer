@@ -40,6 +40,11 @@ export interface ISSREffectOptions {
 	 * weighted like the reference renderer (see MaterialLoader).
 	 */
 	compositing: "radiance" | "specular";
+	/**
+	 * true: a hit is refined to where the ray meets the surface. false: the
+	 * color is taken at the first step behind the surface (see MaterialLoader).
+	 */
+	refineHits: boolean;
 }
 
 /**
