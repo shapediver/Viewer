@@ -559,7 +559,8 @@ export class MaterialLoader implements ILoader {
 	/**
 	 * Turns the screen space reflections in the material shading on or off
 	 * for all cached materials. Only opaque metal / roughness materials
-	 * receive them; gems, transparent and unlit materials never do.
+	 * receive them; gems, transparent and unlit materials never do, nor do
+	 * materials whose data sets `receiveScreenSpaceReflections` to false.
 	 *
 	 * @param specular compositing "specular": the reflection replaces the
 	 * whole indirect specular light, clamped to 1, weighted like the
@@ -594,7 +595,8 @@ export class MaterialLoader implements ILoader {
 			material instanceof THREE.MeshStandardMaterial &&
 			!(material instanceof GemMaterial) &&
 			!(material instanceof SpecularGlossinessMaterial) &&
-			!material.transparent;
+			!material.transparent &&
+			material.userData.noScreenSSR !== true;
 		const materialWithDefines = material as THREE.Material & {
 			defines?: {[key: string]: string};
 		};
@@ -1777,6 +1779,11 @@ uniform vec3 sdvScreenAOColor;
 		);
 		this.assignPhysicalGemDispersionToMaterial(material);
 		this.assignGemLightSettingsToMaterial(material);
+		if (
+			materialData instanceof MaterialStandardData &&
+			materialData.receiveScreenSpaceReflections === false
+		)
+			material.userData.noScreenSSR = true;
 		this.assignScreenAOToMaterial(material);
 
 		if (
