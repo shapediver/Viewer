@@ -31,6 +31,8 @@ export class TreeNodeIndex<T> {
 	/** What the next list of entries has to do: nothing, filter or walk. */
 	private _order: "kept" | "filter" | "walk" = "walk";
 	private _version = 0;
+	/** The version of the root the entries were last made or updated for. */
+	private _rootVersion: string | undefined;
 
 	constructor(
 		private readonly _compute: (node: ITreeNode) => T | undefined,
@@ -71,6 +73,21 @@ export class TreeNodeIndex<T> {
 		}
 		for (const node of changes.nodes)
 			if (this.isAttached(node, root)) this.update(node);
+		this._rootVersion = root.version;
+	}
+
+	/**
+	 * Compute every node of the tree again, unless the index was made or
+	 * updated for the current version of `root`: no
+	 * node got a new version since, so the entries are still right (SS-10649).
+	 */
+	public refresh(root: ITreeNode): void {
+		if (
+			this._rootVersion !== undefined &&
+			this._rootVersion === root.version
+		)
+			return;
+		this.rebuild(root);
 	}
 
 	/** The entries in tree order. */
@@ -102,6 +119,7 @@ export class TreeNodeIndex<T> {
 		this._ordered = undefined;
 		this._order = "walk";
 		this._version++;
+		this._rootVersion = root.version;
 	}
 
 	private isAttached(node: ITreeNode, root: ITreeNode): boolean {

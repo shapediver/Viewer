@@ -57,6 +57,8 @@ export class CameraEngine implements ICameraEngine {
 	private _loadDefaultCameras: boolean = true;
 	private _settingsApplied: boolean = false;
 	private _update?: () => void;
+	// The root version of the tree at the last search for new cameras.
+	private _searchedRootVersion?: string;
 
 	protected _boundingBox: Box = new Box();
 
@@ -760,13 +762,15 @@ export class CameraEngine implements ICameraEngine {
 				while (top.parent) top = top.parent;
 				if (top === this._tree.root) addCameras(node);
 			}
-		} else {
+		} else if (this._searchedRootVersion !== this._tree.root.version) {
+			// No node got a new version since the last search: nothing new.
 			const addTree = (node: ITreeNode) => {
 				addCameras(node);
 				for (let i = 0; i < node.children.length; i++)
 					addTree(node.children[i]);
 			};
 			addTree(this._tree.root);
+			this._searchedRootVersion = this._tree.root.version;
 		}
 		if (this._update) this._update();
 	}
