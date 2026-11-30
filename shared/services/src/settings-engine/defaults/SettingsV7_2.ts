@@ -90,6 +90,7 @@ export type ISettingsV7_2 = Omit<
 	material: ISettings["material"] & {
 		physicalGemDispersion: boolean;
 		physicalGemFresnel: boolean;
+		gemExitRefraction: "legacy" | "physical";
 		gemLighting: "all" | "firstSurface" | "environment";
 		gemEnvironmentMapIntensity: number;
 		gemClampColor: boolean;
@@ -114,6 +115,8 @@ export const NEW_LOOK_V7_2 = {
 	material: {
 		physicalGemDispersion: true,
 		physicalGemFresnel: true,
+		// SS-10704: "physical" is an option; the default and the presets keep today's look
+		gemExitRefraction: "legacy",
 		gemLighting: "environment",
 		gemEnvironmentMapIntensity: 1.2,
 		gemClampColor: false,

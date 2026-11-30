@@ -141,6 +141,12 @@ export interface ISettings extends IGlobalSettings {
 		 */
 		physicalGemFresnel: boolean;
 		/**
+		 * How a ray bends when it leaves a gem: "legacy" with 1 / refraction index (the look tuned by eye),
+		 * "physical" with the refraction index (Snell's law).
+		 * Settings converted from before 7.2 use "legacy".
+		 */
+		gemExitRefraction: "legacy" | "physical";
+		/**
 		 * Which lights shade gems: "all" scene lights and the environment map on every surface the ray hits;
 		 * "firstSurface" for the point, spot, directional and rect-area lights on the first surface only (the light that bounces inside the stone uses the environment and ambient light);
 		 * "environment" for the environment map only, no scene lights at all.

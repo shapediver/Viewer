@@ -18,6 +18,13 @@ const GEM_LIGHTING_DEFINES: {[key in GemLighting]?: string} = {
 	environment: "GEM_LIGHTING_ENVIRONMENT",
 };
 
+/**
+ * How a ray bends when it leaves a gem.
+ * "legacy": with 1 / IOR, the look tuned by eye.
+ * "physical": with the IOR, by Snell's law.
+ */
+export type GemExitRefraction = "legacy" | "physical";
+
 export interface GemMaterialParameters extends MeshPhysicalMaterialParameters {
 	// #region Properties (4)
 
@@ -38,6 +45,8 @@ export interface GemMaterialParameters extends MeshPhysicalMaterialParameters {
 	physicalDispersion?: boolean | undefined;
 	/** See {@link GemMaterial.physicalFresnel}. */
 	physicalFresnel?: boolean | undefined;
+	/** See {@link GemMaterial.exitRefraction}. */
+	exitRefraction?: GemExitRefraction | undefined;
 	/** See {@link GemMaterial.lighting}. */
 	lighting?: GemLighting | undefined;
 	/** See {@link GemMaterial.gemEnvMapIntensity}. */
@@ -92,6 +101,8 @@ export class GemMaterial extends MeshPhysicalMaterial {
 	 * first facet it can pass.
 	 */
 	public physicalFresnel: boolean = false;
+	/** How a ray bends when it leaves the stone, see {@link GemExitRefraction}. */
+	public exitRefraction: GemExitRefraction = "legacy";
 	/** Which lights shade the gem, see {@link GemLighting}. */
 	public lighting: GemLighting = "all";
 	/** Factor on the environment reflections the gem traces, on top of envMapIntensity. */
@@ -133,6 +144,7 @@ export class GemMaterial extends MeshPhysicalMaterial {
 
 		let physicalDispersion = false;
 		let physicalFresnel = false;
+		let exitRefraction: GemExitRefraction = "legacy";
 		let lighting: GemLighting = "all";
 
 		(<any>this)._extraUniforms = uniforms;
@@ -322,6 +334,24 @@ export class GemMaterial extends MeshPhysicalMaterial {
 					this.needsUpdate = true;
 				},
 			},
+			exitRefraction: {
+				get: function () {
+					return exitRefraction;
+				},
+				set: function (v) {
+					exitRefraction = v === "physical" ? "physical" : "legacy";
+					// compare with the define, see physicalDispersion
+					const wanted = exitRefraction === "physical";
+					const defined = "GEM_PHYSICAL_EXIT" in this.defines;
+					if (wanted === defined) return;
+					if (wanted) {
+						this.defines.GEM_PHYSICAL_EXIT = "";
+					} else {
+						delete this.defines.GEM_PHYSICAL_EXIT;
+					}
+					this.needsUpdate = true;
+				},
+			},
 			lighting: {
 				get: function () {
 					return lighting;
@@ -415,6 +445,7 @@ export class GemMaterial extends MeshPhysicalMaterial {
 		this.dispersion = params.dispersion || 0;
 		this.physicalDispersion = params.physicalDispersion || false;
 		this.physicalFresnel = params.physicalFresnel || false;
+		this.exitRefraction = params.exitRefraction || "legacy";
 		this.lighting = params.lighting || "all";
 		this.gemEnvMapIntensity = params.gemEnvMapIntensity ?? 1;
 		this.tracingOpacity = params.tracingOpacity || 0;
@@ -452,6 +483,7 @@ export class GemMaterial extends MeshPhysicalMaterial {
 		this.dispersion = source.dispersion;
 		this.physicalDispersion = source.physicalDispersion;
 		this.physicalFresnel = source.physicalFresnel;
+		this.exitRefraction = source.exitRefraction;
 		this.lighting = source.lighting;
 		this.gemEnvMapIntensity = source.gemEnvMapIntensity;
 		this.tracingOpacity = source.tracingOpacity;

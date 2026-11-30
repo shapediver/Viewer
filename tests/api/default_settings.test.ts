@@ -27,6 +27,7 @@ const readOptions = () => {
 			viewport.environmentMapSquaredRoughnessBend,
 		physicalGemDispersion: viewport.physicalGemDispersion,
 		physicalGemFresnel: viewport.physicalGemFresnel,
+		gemExitRefraction: viewport.gemExitRefraction,
 		gemLighting: viewport.gemLighting,
 		gemEnvironmentMapIntensity: viewport.gemEnvironmentMapIntensity,
 		gemClampColor: viewport.gemClampColor,
@@ -70,6 +71,7 @@ const OLD_LOOK = {
 	environmentMapSquaredRoughnessBend: false,
 	physicalGemDispersion: false,
 	physicalGemFresnel: false,
+	gemExitRefraction: "legacy",
 	gemLighting: "all",
 	gemEnvironmentMapIntensity: 1,
 	gemClampColor: true,
@@ -99,6 +101,8 @@ const NEW_LOOK = {
 	environmentMapSquaredRoughnessBend: false,
 	physicalGemDispersion: true,
 	physicalGemFresnel: true,
+	// only the jewelry preset bends the rays leaving a gem physically (SS-10704)
+	gemExitRefraction: "legacy",
 	gemLighting: "environment",
 	gemEnvironmentMapIntensity: 1.2,
 	gemClampColor: false,
@@ -167,6 +171,8 @@ test.describe("Default settings", () => {
 			environmentMapAnalyticDfg: true,
 			environmentMapFiltering: "gaussian",
 			environmentMapSquaredRoughnessBend: true,
+			// rays leave the stones by Snell's law (SS-10704)
+			gemExitRefraction: "physical",
 			hdr: true,
 			antiAliasingOnAccumulation: false,
 			toneMapping: "aces_filmic",
