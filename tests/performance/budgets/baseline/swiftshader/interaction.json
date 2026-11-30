@@ -66,6 +66,6 @@
 	"select.objectsValidated": 0,
 	"select.picks": 12,
 	"select.programsCompiledInRender": 0,
-	"select.raycastCalls": 15,
+	"select.raycastCalls": 5,
 	"select.treeDataReads": 0
 }
