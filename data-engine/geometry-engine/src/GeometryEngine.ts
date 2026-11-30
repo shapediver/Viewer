@@ -1,4 +1,7 @@
-import {GeometryData, type ITreeNode} from "@shapediver/viewer.shared.node-tree";
+import {
+	GeometryData,
+	type ITreeNode,
+} from "@shapediver/viewer.shared.node-tree";
 import {
 	HashCreator,
 	HttpClient,
@@ -334,10 +337,7 @@ export class GeometryEngine {
 
 	// #region Private Methods (1)
 
-	private collectGeometryData(
-		node: ITreeNode,
-		out: GeometryData[],
-	): void {
+	private collectGeometryData(node: ITreeNode, out: GeometryData[]): void {
 		for (const data of node.data) {
 			if (data instanceof GeometryData) out.push(data);
 		}
@@ -392,9 +392,7 @@ export class GeometryEngine {
 		});
 		const indices = geometry.primitive.indices;
 		return JSON.stringify({
-			indices: indices
-				? `${indices.count}:${indices.array.length}`
-				: "",
+			indices: indices ? `${indices.count}:${indices.array.length}` : "",
 			material: this.createMaterialFingerprint(geometry.material),
 			parts,
 		});
@@ -412,7 +410,9 @@ export class GeometryEngine {
 			parts.push(
 				"indices:" + hashTypedArray(geometry.primitive.indices.array),
 			);
-		parts.push("material:" + this.createMaterialFingerprint(geometry.material));
+		parts.push(
+			"material:" + this.createMaterialFingerprint(geometry.material),
+		);
 		return parts.join("|");
 	}
 
@@ -443,6 +443,8 @@ export class GeometryEngine {
 			normalMap: mapId(material.normalMap),
 			normalScale: material.normalScale,
 			opacity: material.opacity,
+			receiveScreenSpaceReflections:
+				standard.receiveScreenSpaceReflections,
 			roughness: standard.roughness,
 			roughnessMap: mapId(standard.roughnessMap),
 			shading: material.shading,
