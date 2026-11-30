@@ -8,6 +8,7 @@ import * as THREE from "three";
 import {GemMaterial} from "../materials/GemMaterial";
 import {SD_DATA_TYPE, SDObject, setBatchHidden} from "../objects/SDObject";
 import {RenderingEngine} from "../RenderingEngine";
+import {TypedCopyBatchedMesh} from "./TypedCopyBatchedMesh";
 
 /**
  * One three.js batch. Every member uses the same material aside from color,
@@ -71,6 +72,14 @@ interface DragBatchEvent {
 const MAX_INSTANCES = 4096;
 const MAX_VERTICES = 1_000_000;
 const MAX_INDICES = 3_000_000;
+/**
+ * A chunk of fewer than this many members whose geometries average at least
+ * `LARGE_MEMBER_VERTICES` vertices stays individual meshes. Batching them
+ * saves a handful of draws, and costs a copy of every index and a vertex
+ * shader that reads the batch textures for every vertex.
+ */
+const FEW_MEMBERS = 8;
+const LARGE_MEMBER_VERTICES = 20_000;
 /** A full chunk grows by this factor, so a series of additions stays linear. */
 const GROWTH = 1.5;
 
@@ -697,7 +706,7 @@ export class MaterialBatchManager {
 			// (the amber around the insect) must stay a mesh. Several
 			// panes that share a transmissive material still batch:
 			// separate transmission draws stack and darken the volume.
-			if (chunk.length < 2) {
+			if (chunk.length < 2 || this.isFewLarge(chunk)) {
 				for (const entry of chunk) this.rememberLone(entry);
 				continue;
 			}
@@ -727,7 +736,7 @@ export class MaterialBatchManager {
 				vertices += entry.vertices;
 				indices += entry.indices;
 			}
-			const batchMesh = new THREE.BatchedMesh(
+			const batchMesh = new TypedCopyBatchedMesh(
 				chunk.length,
 				vertices,
 				indexed ? indices : 1,
@@ -772,6 +781,19 @@ export class MaterialBatchManager {
 		}
 		for (const mesh of released)
 			this._renderingEngine.renderingManager.requestCompile(mesh);
+	}
+
+	/** A few large meshes: a batch would save draws that cost nothing here. */
+	private isFewLarge(chunk: BatchEntry[]): boolean {
+		if (chunk.length >= FEW_MEMBERS) return false;
+		const unique = new Set<THREE.BufferGeometry>();
+		let vertices = 0;
+		for (const entry of chunk) {
+			if (unique.has(entry.mesh.geometry)) continue;
+			unique.add(entry.mesh.geometry);
+			vertices += entry.vertices;
+		}
+		return vertices / unique.size >= LARGE_MEMBER_VERTICES;
 	}
 
 	/**
