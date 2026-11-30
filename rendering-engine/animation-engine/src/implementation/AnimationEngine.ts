@@ -406,9 +406,10 @@ export class AnimationEngine implements IManager, IAnimationEngine {
 	}
 
 	public updateAnimationData(changes?: ISceneChanges): void {
-		// Without the nodes of a scene update the whole tree is read.
+		// Without the nodes of a scene update the whole tree is read, unless
+		// no node got a new version since the index was made.
 		if (changes) this._animationIndex.apply(changes, this._tree.root);
-		else this._animationIndex.rebuild(this._tree.root);
+		else this._animationIndex.refresh(this._tree.root);
 		if (this._animationIndex.version === this._animationsVersion) return;
 		this._animationsVersion = this._animationIndex.version;
 

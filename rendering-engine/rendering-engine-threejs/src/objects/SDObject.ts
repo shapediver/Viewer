@@ -1,5 +1,5 @@
 import {type ISDObject} from "@shapediver/viewer.rendering-engine.rendering-engine";
-import {nextSerial} from "@shapediver/viewer.shared.node-tree";
+import {nextRevision} from "@shapediver/viewer.shared.node-tree";
 import {type ITreeNode} from "@shapediver/viewer.shared.types";
 import {mat4} from "gl-matrix";
 import * as THREE from "three";
@@ -29,7 +29,7 @@ let drawSetSerial = 0;
  * `SceneCacheGuard`.
  */
 export function noteDrawSetChange(): void {
-	drawSetSerial = nextSerial();
+	drawSetSerial = nextRevision();
 }
 
 /** The clock value of the last {@link noteDrawSetChange}, `0` if none. */
