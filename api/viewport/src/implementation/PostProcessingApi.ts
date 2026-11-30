@@ -256,7 +256,7 @@ export class PostProcessingApi implements IPostProcessingApi {
 		);
 	}
 
-	public getEffect(token: string): Effect {
+	public getEffect(token: string): Effect | undefined {
 		const scope = "getEffect";
 		this.#inputValidator.validateAndError(
 			`PostProcessingApi.${scope}`,
