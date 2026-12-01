@@ -53,6 +53,25 @@ export interface IPostProcessingApi {
 	antiAliasingOnAccumulation: boolean;
 
 	/**
+	 * Blends each frame drawn while the camera moves with the reprojected previous frame (temporal anti-aliasing). (default: false, the legacy look)
+	 *
+	 * Noise that changes per frame (screen-space reflections, ambient occlusion) and edge crawl are averaged over time; the image is slightly softer in motion.
+	 * After the camera stops, the first frames of the HDR mean of the still frames (`IViewportApi.accumulationMode` "hdr") are cross-faded from the filtered image; the settled image is not changed.
+	 * Frames in which the scene itself moves (animations, object rotation) are not filtered.
+	 * Needs post-processing.
+	 *
+	 * Note: The post-processing API is still WIP. Breaking changes are to be expected.
+	 */
+	temporalAntiAliasing: boolean;
+
+	/**
+	 * Like {@link temporalAntiAliasing}, for mobile devices. (default: false)
+	 *
+	 * Note: The post-processing API is still WIP. Breaking changes are to be expected.
+	 */
+	temporalAntiAliasingMobile: boolean;
+
+	/**
 	 * Defines the anti-aliasing technique that is used when the post-processing is active. (default: ANTI_ALIASING_TECHNIQUE.SSAA)
 	 *
 	 * The various anti-aliasing technique have an impact on the performance and the rendering quality.
