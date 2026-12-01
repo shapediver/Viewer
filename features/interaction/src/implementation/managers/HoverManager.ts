@@ -19,10 +19,7 @@ import {
 import {type IHoverEvent} from "../../interfaces/events/IHoverEvent";
 import {INTERACTION_STATE} from "../../interfaces/IInteractionEngine";
 import {type IInteractionFilterOptions} from "../../interfaces/IInteractionManager";
-import {
-	type IInteractionEffect,
-	isPulseEffect,
-} from "../../interfaces/utils/IInteractionEffectUtils";
+import {type IInteractionEffect} from "../../interfaces/utils/IInteractionEffectUtils";
 import {AbstractInteractionManager} from "../AbstractInteractionManager";
 import {InteractionManagerUtils} from "../utils/InteractionManagerUtils";
 
@@ -330,14 +327,7 @@ export class HoverManager extends AbstractInteractionManager {
 		this.#interactionEffectTokens.push(token);
 		this.#groupInteractionEffectToken[this.#nodes.length - 1] = groupTokens;
 
-		InteractionManagerUtils.updateViewport(
-			this.viewport,
-			intersection.node,
-			this.#groupedNodes
-				? this.#groupedNodes[this.#nodes.length - 1]
-				: undefined,
-			!this.interactionEffect || !isPulseEffect(this.interactionEffect),
-		);
+		InteractionManagerUtils.updateViewport(this.viewport);
 
 		this.#eventEngine.emitEvent(EVENTTYPE.INTERACTION.HOVER_ON, {
 			viewportId: this.viewport.id,
@@ -392,12 +382,7 @@ export class HoverManager extends AbstractInteractionManager {
 			this.interactionEffectUtils,
 		);
 
-		InteractionManagerUtils.updateViewport(
-			this.viewport,
-			node,
-			this.#groupedNodes[index],
-			!this.interactionEffect || !isPulseEffect(this.interactionEffect),
-		);
+		InteractionManagerUtils.updateViewport(this.viewport);
 
 		// Store the grouped nodes before removing from arrays for the event
 		const groupedNodes = this.#groupedNodes[index];

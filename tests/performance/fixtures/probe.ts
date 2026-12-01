@@ -1,4 +1,5 @@
 import type {Page} from "@playwright/test";
+import {isSoftwareRenderer, SOFTWARE_BASELINES} from "../budgets/harness";
 import {installAecScene} from "./aecScene";
 import {COUNTER_INSTALLERS} from "./counters";
 
@@ -25,6 +26,12 @@ export interface PassRecord {
 	triangles: number;
 	/** `material.needsUpdate = true` assignments during this pass. */
 	materialUpdates: number;
+	/**
+	 * Objects the render-list walk of three.js entered in this pass. Only
+	 * counted for a scene pass while `__probe.countRenderList` is true,
+	 * otherwise 0.
+	 */
+	renderListVisits: number;
 	/** Pixels of the render target, or of the drawing buffer for the canvas. */
 	pixels: number;
 	/** Synchronous time inside `renderer.render`. Not GPU time. */
@@ -81,9 +88,41 @@ export function installProbe() {
 			callback(timestamp);
 		});
 
+	/**
+	 * The objects the render-list walk of three.js 0.184 (`projectObject`
+	 * in `WebGLRenderer`) enters: every object, but not below one whose
+	 * `visible` is false. three.js gives no hook into that closure, so this
+	 * mirrors its rule. It runs from the scene's `onBeforeRender`, inside
+	 * `render()`, where three.js reads `visible` (SS-10606).
+	 */
+	function renderListVisits(root: any): number {
+		let visits = 0;
+		const stack = [root];
+		while (stack.length > 0) {
+			const object = stack.pop();
+			visits++;
+			if (object.visible === false) continue;
+			const children = object.children;
+			for (let i = 0; i < children.length; i++) stack.push(children[i]);
+		}
+		return visits;
+	}
+
 	function track(renderer: any, mainScene: any) {
 		const original = renderer.render.bind(renderer);
 		renderer.render = (scene: any, camera: any) => {
+			// Off unless a test turns it on: the walk is work of the probe,
+			// and the work counts of `bench/count` must not include it.
+			let listVisits = 0;
+			const countList =
+				(window as any).__probe.countRenderList === true &&
+				scene === mainScene;
+			const onBeforeRender = scene.onBeforeRender;
+			if (countList)
+				scene.onBeforeRender = function (...args: any[]) {
+					listVisits = renderListVisits(scene);
+					return onBeforeRender.apply(this, args);
+				};
 			const info = renderer.info;
 			const callsBefore = info.render.calls;
 			const trianglesBefore = info.render.triangles;
@@ -96,6 +135,7 @@ export function installProbe() {
 				result = original(scene, camera);
 			} finally {
 				renderDepth--;
+				if (countList) scene.onBeforeRender = onBeforeRender;
 			}
 			const ms = performance.now() - start;
 			const target = renderer.getRenderTarget();
@@ -113,6 +153,7 @@ export function installProbe() {
 					? info.render.triangles
 					: info.render.triangles - trianglesBefore,
 				materialUpdates: updatesInRender - updatesBefore,
+				renderListVisits: listVisits,
 				ms,
 				programsCreated: Math.max(
 					0,
@@ -630,7 +671,109 @@ export function installProbe() {
 		};
 	}
 
+	/** The SSAO effect of the viewport, or null. */
+	function ssaoEffect() {
+		const probe = (window as any).__probe;
+		const postProcessing = probe.viewport.postProcessing;
+		const tokens = postProcessing.getEffectTokens();
+		const token = Object.keys(tokens).find(
+			(key) => tokens[key] === SDV.POST_PROCESSING_EFFECT_TYPE.SSAO,
+		);
+		return token === undefined ? null : postProcessing.getEffect(token);
+	}
+
+	let normalTraverseVisits = 0;
+	let normalRenders = 0;
+	let traverseTracked = false;
+	let normalInside = false;
+	const trackedNormalPasses = new WeakSet<object>();
+
+	/**
+	 * Counts the `Object3D.traverse` family calls (one per object visited)
+	 * while `normalPass.render` runs, and the renders (SS-10620). Call it
+	 * again after a change that may have replaced the effect.
+	 */
+	function trackNormalPass() {
+		const probe = (window as any).__probe;
+		const effect = ssaoEffect();
+		if (!effect?.normalPass) return;
+		if (!traverseTracked) {
+			const proto = Object.getPrototypeOf(
+				Object.getPrototypeOf(probe.scene),
+			);
+			for (const name of [
+				"traverse",
+				"traverseVisible",
+				"traverseAncestors",
+			]) {
+				const original = proto[name];
+				proto[name] = function (...args: any[]) {
+					if (normalInside) normalTraverseVisits++;
+					return original.apply(this, args);
+				};
+			}
+			traverseTracked = true;
+		}
+		const pass = effect.normalPass;
+		if (trackedNormalPasses.has(pass)) return;
+		trackedNormalPasses.add(pass);
+		const render = pass.render;
+		pass.render = function (...args: any[]) {
+			normalInside = true;
+			normalRenders++;
+			try {
+				return render.apply(this, args);
+			} finally {
+				normalInside = false;
+			}
+		};
+	}
+
+	/** The counters of the ambient occlusion normal pass, or null (SS-10620). */
+	function normalPassCounters() {
+		const effect = ssaoEffect();
+		const renderPass = effect?.normalPass?.renderPass;
+		if (!renderPass) return null;
+		return {
+			traverseVisits: normalTraverseVisits,
+			renders: normalRenders,
+			walkVisits: renderPass.walkVisits as number,
+			listBuilds: renderPass.listBuilds as number,
+			staleDetected: renderPass.staleDetected as number,
+			listLength: renderPass.listLength as number,
+		};
+	}
+
+	/**
+	 * A hash of the normal target's pixels (FNV-1a over the bytes), read
+	 * back after the last draw (SS-10620).
+	 */
+	function normalTargetHash() {
+		const probe = (window as any).__probe;
+		const effect = ssaoEffect();
+		const target = effect.normalPass.renderTarget;
+		const bytes = new Uint8Array(target.width * target.height * 4);
+		probe.renderer.readRenderTargetPixels(
+			target,
+			0,
+			0,
+			target.width,
+			target.height,
+			bytes,
+		);
+		let hash = 2166136261;
+		for (let i = 0; i < bytes.length; i++) {
+			hash ^= bytes[i];
+			hash = Math.imul(hash, 16777619) >>> 0;
+		}
+		return hash;
+	}
+
 	(window as any).__probe = {
+		ssaoEffect,
+		trackNormalPass,
+		normalPassCounters,
+		normalTargetHash,
 		create,
 		createViewport,
 		build,
@@ -672,6 +815,21 @@ export function installProbe() {
 	};
 }
 
+/**
+ * Fails when the browser's renderer does not match PERF_RENDERER, so a GPU
+ * baseline is never compared with SwiftShader counters or the other way
+ * round. Every budget scenario opens the viewer through `openViewer`.
+ */
+async function assertRendererMatchesBaselineSet(page: Page) {
+	const software = await isSoftwareRenderer(page);
+	if (software === SOFTWARE_BASELINES) return;
+	throw new Error(
+		software
+			? "Chrome runs on a software renderer (SwiftShader), but PERF_RENDERER is not 'swiftshader'. The GPU baselines would not match. Set PERF_RENDERER=swiftshader to use baseline/swiftshader/."
+			: "PERF_RENDERER=swiftshader is set, but Chrome runs on a hardware renderer. Its counters would not match the software baselines in baseline/swiftshader/.",
+	);
+}
+
 const EMPTY_SVG = "<svg xmlns='http://www.w3.org/2000/svg'/>";
 
 /**
@@ -695,6 +853,7 @@ export async function openViewer(
 	);
 	await page.goto(url);
 	await page.waitForFunction(() => Boolean((window as any).SDV));
+	await assertRendererMatchesBaselineSet(page);
 	await page.evaluate(installAecScene);
 	await page.evaluate(installProbe);
 	if (options.counters)

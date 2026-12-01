@@ -5,7 +5,8 @@ import {
 	type IMaterialStandardDataProperties,
 	MATERIAL_ALPHA,
 	MATERIAL_SHADING,
-	MATERIAL_SIDE} from "@shapediver/viewer.shared.types";
+	MATERIAL_SIDE,
+} from "@shapediver/viewer.shared.types";
 import {AbstractMaterialData} from "./AbstractMaterialData";
 
 export class MaterialStandardData
@@ -14,36 +15,37 @@ export class MaterialStandardData
 {
 	// #region Properties (26)
 
-	#attenuationColor: Color = "#ffffff";
-	#attenuationDistance = Infinity;
-	#clearcoat: number = 0;
-	#clearcoatMap?: IMapData;
-	#clearcoatNormalMap?: IMapData;
-	#clearcoatRoughness: number = 0;
-	#clearcoatRoughnessMap?: IMapData;
-	#displacementMap?: IMapData;
-	#displacementScale: number = 1;
-	#displacementBias: number = 0;
-	#envMap?: string | string[];
-	#ior: number = 1.5;
-	#metalness = 1.0;
-	#metalnessMap?: IMapData;
-	#metalnessRoughnessMap?: IMapData;
-	#roughness = 1.0;
-	#roughnessMap?: IMapData;
-	#sheen = 0.0;
-	#sheenColor: Color = "#ffffff";
-	#sheenColorMap?: IMapData;
-	#sheenRoughness = 1.0;
-	#sheenRoughnessMap?: IMapData;
-	#specularColor: Color = "#ffffff";
-	#specularColorMap?: IMapData;
-	#specularIntensity = 1.0;
-	#specularIntensityMap?: IMapData;
-	#thickness = 0.0;
-	#thicknessMap?: IMapData;
-	#transmission = 0.0;
-	#transmissionMap?: IMapData;
+	private _attenuationColor: Color = "#ffffff";
+	private _attenuationDistance = Infinity;
+	private _clearcoat: number = 0;
+	private _clearcoatMap?: IMapData;
+	private _clearcoatNormalMap?: IMapData;
+	private _clearcoatRoughness: number = 0;
+	private _clearcoatRoughnessMap?: IMapData;
+	private _displacementMap?: IMapData;
+	private _displacementScale: number = 1;
+	private _displacementBias: number = 0;
+	private _envMap?: string | string[];
+	private _ior: number = 1.5;
+	private _metalness = 1.0;
+	private _metalnessMap?: IMapData;
+	private _metalnessRoughnessMap?: IMapData;
+	private _receiveScreenSpaceReflections?: boolean;
+	private _roughness = 1.0;
+	private _roughnessMap?: IMapData;
+	private _sheen = 0.0;
+	private _sheenColor: Color = "#ffffff";
+	private _sheenColorMap?: IMapData;
+	private _sheenRoughness = 1.0;
+	private _sheenRoughnessMap?: IMapData;
+	private _specularColor: Color = "#ffffff";
+	private _specularColorMap?: IMapData;
+	private _specularIntensity = 1.0;
+	private _specularIntensityMap?: IMapData;
+	private _thickness = 0.0;
+	private _thicknessMap?: IMapData;
+	private _transmission = 0.0;
+	private _transmissionMap?: IMapData;
 
 	// #endregion Properties (26)
 
@@ -68,6 +70,9 @@ export class MaterialStandardData
 			this.metalnessMap = properties.metalnessMap;
 		if (properties.metalnessRoughnessMap !== undefined)
 			this.metalnessRoughnessMap = properties.metalnessRoughnessMap;
+		if (properties.receiveScreenSpaceReflections !== undefined)
+			this.receiveScreenSpaceReflections =
+				properties.receiveScreenSpaceReflections;
 		if (properties.roughness !== undefined)
 			this.roughness = properties.roughness;
 		if (properties.roughnessMap !== undefined)
@@ -126,243 +131,251 @@ export class MaterialStandardData
 	// #region Public Accessors (52)
 
 	public get attenuationColor(): Color {
-		return this.#attenuationColor;
+		return this._attenuationColor;
 	}
 
 	public set attenuationColor(value: Color) {
-		this.#attenuationColor = value;
+		this._attenuationColor = value;
 	}
 
 	public get attenuationDistance(): number {
-		return this.#attenuationDistance;
+		return this._attenuationDistance;
 	}
 
 	public set attenuationDistance(value: number) {
-		this.#attenuationDistance = value;
+		this._attenuationDistance = value;
 	}
 
 	public get clearcoat(): number {
-		return this.#clearcoat;
+		return this._clearcoat;
 	}
 
 	public set clearcoat(value: number) {
-		this.#clearcoat = value;
+		this._clearcoat = value;
 	}
 
 	public get clearcoatMap(): IMapData | undefined {
-		return this.#clearcoatMap;
+		return this._clearcoatMap;
 	}
 
 	public set clearcoatMap(value: IMapData | undefined) {
-		this.#clearcoatMap = value;
+		this._clearcoatMap = value;
 	}
 
 	public get clearcoatNormalMap(): IMapData | undefined {
-		return this.#clearcoatNormalMap;
+		return this._clearcoatNormalMap;
 	}
 
 	public set clearcoatNormalMap(value: IMapData | undefined) {
-		this.#clearcoatNormalMap = value;
+		this._clearcoatNormalMap = value;
 	}
 
 	public get clearcoatRoughness(): number {
-		return this.#clearcoatRoughness;
+		return this._clearcoatRoughness;
 	}
 
 	public set clearcoatRoughness(value: number) {
-		this.#clearcoatRoughness = value;
+		this._clearcoatRoughness = value;
 	}
 
 	public get clearcoatRoughnessMap(): IMapData | undefined {
-		return this.#clearcoatRoughnessMap;
+		return this._clearcoatRoughnessMap;
 	}
 
 	public set clearcoatRoughnessMap(value: IMapData | undefined) {
-		this.#clearcoatRoughnessMap = value;
+		this._clearcoatRoughnessMap = value;
 	}
 
 	public get displacementMap(): IMapData | undefined {
-		return this.#displacementMap;
+		return this._displacementMap;
 	}
 
 	public set displacementMap(value: IMapData | undefined) {
-		this.#displacementMap = value;
+		this._displacementMap = value;
 	}
 
 	public get displacementScale(): number {
-		return this.#displacementScale;
+		return this._displacementScale;
 	}
 
 	public set displacementScale(value: number) {
-		this.#displacementScale = value;
+		this._displacementScale = value;
 	}
 
 	public get displacementBias(): number {
-		return this.#displacementBias;
+		return this._displacementBias;
 	}
 
 	public set displacementBias(value: number) {
-		this.#displacementBias = value;
+		this._displacementBias = value;
 	}
 
 	public get envMap(): string | string[] | undefined {
-		return this.#envMap;
+		return this._envMap;
 	}
 
 	public set envMap(value: string | string[] | undefined) {
-		this.#envMap = value;
+		this._envMap = value;
 	}
 
 	public get ior(): number {
-		return this.#ior;
+		return this._ior;
 	}
 
 	public set ior(value: number) {
-		this.#ior = value;
+		this._ior = value;
 	}
 
 	public get metalness(): number {
-		return this.#metalness;
+		return this._metalness;
 	}
 
 	public set metalness(value: number) {
-		this.#metalness = value;
+		this._metalness = value;
 	}
 
 	public get metalnessMap(): IMapData | undefined {
-		return this.#metalnessMap;
+		return this._metalnessMap;
 	}
 
 	public set metalnessMap(value: IMapData | undefined) {
-		this.#metalnessMap = value;
+		this._metalnessMap = value;
 	}
 
 	public get metalnessRoughnessMap(): IMapData | undefined {
-		return this.#metalnessRoughnessMap;
+		return this._metalnessRoughnessMap;
 	}
 
 	public set metalnessRoughnessMap(value: IMapData | undefined) {
-		this.#metalnessRoughnessMap = value;
+		this._metalnessRoughnessMap = value;
+	}
+
+	public get receiveScreenSpaceReflections(): boolean | undefined {
+		return this._receiveScreenSpaceReflections;
+	}
+
+	public set receiveScreenSpaceReflections(value: boolean | undefined) {
+		this._receiveScreenSpaceReflections = value;
 	}
 
 	public get roughness(): number {
-		return this.#roughness;
+		return this._roughness;
 	}
 
 	public set roughness(value: number) {
-		this.#roughness = value;
+		this._roughness = value;
 	}
 
 	public get roughnessMap(): IMapData | undefined {
-		return this.#roughnessMap;
+		return this._roughnessMap;
 	}
 
 	public set roughnessMap(value: IMapData | undefined) {
-		this.#roughnessMap = value;
+		this._roughnessMap = value;
 	}
 
 	public get sheen(): number {
-		return this.#sheen;
+		return this._sheen;
 	}
 
 	public set sheen(value: number) {
-		this.#sheen = value;
+		this._sheen = value;
 	}
 
 	public get sheenColor(): Color {
-		return this.#sheenColor;
+		return this._sheenColor;
 	}
 
 	public set sheenColor(value: Color) {
-		this.#sheenColor = value;
+		this._sheenColor = value;
 	}
 
 	public get sheenColorMap(): IMapData | undefined {
-		return this.#sheenColorMap;
+		return this._sheenColorMap;
 	}
 
 	public set sheenColorMap(value: IMapData | undefined) {
-		this.#sheenColorMap = value;
+		this._sheenColorMap = value;
 	}
 
 	public get sheenRoughness(): number {
-		return this.#sheenRoughness;
+		return this._sheenRoughness;
 	}
 
 	public set sheenRoughness(value: number) {
-		this.#sheenRoughness = value;
+		this._sheenRoughness = value;
 	}
 
 	public get sheenRoughnessMap(): IMapData | undefined {
-		return this.#sheenRoughnessMap;
+		return this._sheenRoughnessMap;
 	}
 
 	public set sheenRoughnessMap(value: IMapData | undefined) {
-		this.#sheenRoughnessMap = value;
+		this._sheenRoughnessMap = value;
 	}
 
 	public get specularColor(): Color {
-		return this.#specularColor;
+		return this._specularColor;
 	}
 
 	public set specularColor(value: Color) {
-		this.#specularColor = value;
+		this._specularColor = value;
 	}
 
 	public get specularColorMap(): IMapData | undefined {
-		return this.#specularColorMap;
+		return this._specularColorMap;
 	}
 
 	public set specularColorMap(value: IMapData | undefined) {
-		this.#specularColorMap = value;
+		this._specularColorMap = value;
 	}
 
 	public get specularIntensity(): number {
-		return this.#specularIntensity;
+		return this._specularIntensity;
 	}
 
 	public set specularIntensity(value: number) {
-		this.#specularIntensity = value;
+		this._specularIntensity = value;
 	}
 
 	public get specularIntensityMap(): IMapData | undefined {
-		return this.#specularIntensityMap;
+		return this._specularIntensityMap;
 	}
 
 	public set specularIntensityMap(value: IMapData | undefined) {
-		this.#specularIntensityMap = value;
+		this._specularIntensityMap = value;
 	}
 
 	public get thickness(): number {
-		return this.#thickness;
+		return this._thickness;
 	}
 
 	public set thickness(value: number) {
-		this.#thickness = value;
+		this._thickness = value;
 	}
 
 	public get thicknessMap(): IMapData | undefined {
-		return this.#thicknessMap;
+		return this._thicknessMap;
 	}
 
 	public set thicknessMap(value: IMapData | undefined) {
-		this.#thicknessMap = value;
+		this._thicknessMap = value;
 	}
 
 	public get transmission(): number {
-		return this.#transmission;
+		return this._transmission;
 	}
 
 	public set transmission(value: number) {
-		this.#transmission = value;
+		this._transmission = value;
 	}
 
 	public get transmissionMap(): IMapData | undefined {
-		return this.#transmissionMap;
+		return this._transmissionMap;
 	}
 
 	public set transmissionMap(value: IMapData | undefined) {
-		this.#transmissionMap = value;
+		this._transmissionMap = value;
 	}
 
 	// #endregion Public Accessors (52)
@@ -406,6 +419,7 @@ export class MaterialStandardData
 		this.metalness = 0;
 		this.metalnessMap = undefined;
 		this.metalnessRoughnessMap = undefined;
+		this.receiveScreenSpaceReflections = undefined;
 		this.roughness = 0.5;
 		this.roughnessMap = undefined;
 		this.sheen = 0;
@@ -443,6 +457,8 @@ export class MaterialStandardData
 				metalness: this.metalness,
 				metalnessMap: this.metalnessMap,
 				metalnessRoughnessMap: this.metalnessRoughnessMap,
+				receiveScreenSpaceReflections:
+					this.receiveScreenSpaceReflections,
 				name: this.name,
 				normalMap: this.normalMap,
 				normalScale: this.normalScale,
@@ -519,6 +535,8 @@ export class MaterialStandardData
 		this.metalness = source.metalness;
 		this.metalnessMap = source.metalnessMap;
 		this.metalnessRoughnessMap = source.metalnessRoughnessMap;
+		this.receiveScreenSpaceReflections =
+			source.receiveScreenSpaceReflections;
 		this.roughness = source.roughness;
 		this.roughnessMap = source.roughnessMap;
 		this.sheen = source.sheen;

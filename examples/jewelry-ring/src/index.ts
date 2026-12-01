@@ -2,10 +2,10 @@ import * as SDV from "@shapediver/viewer";
 (<any>window).SDV = SDV;
 
 /**
- * Local counterpart of the iJewel3D / WebGi reference scene
- * https://appbuilder.shapediver.com/v1/ijewel3d/latest/?slug=ijewel3d-ring
+ * Jewelry ring example: a ring with gem and polished metal materials,
+ * set up to match a reference jewelry render.
  *
- * The values below were read from the reference scene:
+ * Scene setup:
  * - environment (scene and gems): one high-contrast .hdr, intensity 1
  *   (gems 1.2)
  * - metal: polished yellow gold, color #fec07a, roughness 0, metalness 1
@@ -25,13 +25,110 @@ const environmentMap = (name: string | null, fallback: string): string => {
 		? SDV.ENVIRONMENT_MAP[name as keyof typeof SDV.ENVIRONMENT_MAP]
 		: fallback;
 };
+// The viewer options are the values of the jewelry preset. The URL
+// parameters below override some of them.
+const PRESET = SDV.defaultSettings.jewelry() as unknown as {
+	environment: {
+		mapPbrMode: SDV.ENVIRONMENT_MAP_PBR_MODE;
+		mapOrientation: SDV.ENVIRONMENT_MAP_ORIENTATION;
+		mapAnalyticDfg: boolean;
+		mapFiltering: SDV.ENVIRONMENT_MAP_FILTERING;
+		mapSquaredRoughnessBend: boolean;
+	};
+	material: {
+		physicalGemDispersion: boolean;
+		physicalGemFresnel: boolean;
+		gemExitRefraction: "legacy" | "physical";
+		gemEnvironmentMapLookup: "metal" | "mirrored";
+		gemExitPointSearch: "legacy" | "reference" | "exact";
+		gemDispersionMode: "path" | "exit";
+		gemInternalLight: "legacy" | "lossy";
+		gemLighting: "all" | "firstSurface" | "environment";
+		gemEnvironmentMapIntensity: number;
+		gemTracing: "sphere" | "facets";
+		gemNormalMapResolution: 256 | 512 | 1024;
+	};
+	rendering: {
+		accumulationFrames: number;
+		accumulationFramesMobile: number;
+		accumulationMode: "display" | "hdr";
+	};
+	postprocessing: {
+		antiAliasingOnAccumulation: boolean;
+	};
+};
+// `?<name>=1` or `?<name>=0`; without the parameter the preset value
+const flag = (name: string, fallback: boolean): boolean => {
+	const value = urlParameters.get(name);
+	return value === null ? fallback : value === "1";
+};
 // `?late=1` applies the materials after the first render instead of before
 const LATE = urlParameters.get("late") === "1";
 // `?accumulation=<frames>` averages that many jittered frames of the still
-// view (default 32, 0 turns it off)
-const ACCUMULATION_FRAMES = Number(urlParameters.get("accumulation") ?? 32);
-// `?physicalDispersion=1` uses the physically based gem dispersion
-const PHYSICAL_DISPERSION = urlParameters.get("physicalDispersion") === "1";
+// view (0 turns it off)
+const ACCUMULATION_FRAMES = Number(
+	urlParameters.get("accumulation") ?? PRESET.rendering.accumulationFrames,
+);
+// `?accumulationMode=display|hdr`: "hdr" averages those frames before bloom
+// and tone mapping
+const ACCUMULATION_MODE =
+	(urlParameters.get("accumulationMode") ??
+		PRESET.rendering.accumulationMode) === "hdr"
+		? "hdr"
+		: "display";
+// `?physicalDispersion=0|1`: the physically based gem dispersion
+const PHYSICAL_DISPERSION = flag(
+	"physicalDispersion",
+	PRESET.material.physicalGemDispersion,
+);
+// `?physicalFresnel=0|1`: most light leaves the stone at the first facet it
+// can pass (larger, calmer facets)
+const PHYSICAL_FRESNEL = flag(
+	"physicalFresnel",
+	PRESET.material.physicalGemFresnel,
+);
+// `?gemExitRefraction=legacy|physical`: how rays bend when they leave a stone
+const GEM_EXIT_REFRACTION =
+	(urlParameters.get("gemExitRefraction") ??
+		PRESET.material.gemExitRefraction) === "physical"
+		? "physical"
+		: "legacy";
+// `?gemEnvironmentMapLookup=metal|mirrored`: how a stone looks up the environment
+const GEM_ENVIRONMENT_MAP_LOOKUP =
+	(urlParameters.get("gemEnvironmentMapLookup") ??
+		PRESET.material.gemEnvironmentMapLookup) === "mirrored"
+		? "mirrored"
+		: "metal";
+// `?gemExitPointSearch=legacy|reference|exact`: how a stone finds the point where a ray leaves it
+const GEM_EXIT_POINT_SEARCH_PARAMETER =
+	urlParameters.get("gemExitPointSearch") ??
+	PRESET.material.gemExitPointSearch;
+const GEM_EXIT_POINT_SEARCH =
+	GEM_EXIT_POINT_SEARCH_PARAMETER === "reference" ||
+	GEM_EXIT_POINT_SEARCH_PARAMETER === "exact"
+		? GEM_EXIT_POINT_SEARCH_PARAMETER
+		: "legacy";
+// `?gemDispersionMode=path|exit`: whether the colours split along the whole path or only at the exit
+const GEM_DISPERSION_MODE =
+	(urlParameters.get("gemDispersionMode") ??
+		PRESET.material.gemDispersionMode) === "exit"
+		? "exit"
+		: "path";
+// `?gemInternalLight=legacy|lossy`: how light is weighted inside a stone
+const GEM_INTERNAL_LIGHT =
+	(urlParameters.get("gemInternalLight") ??
+		PRESET.material.gemInternalLight) === "lossy"
+		? "lossy"
+		: "legacy";
+// `?gemIntensity=<factor>` scales the environment light of the gems only
+// (the reference uses 1.2 for its diamonds)
+const GEM_INTENSITY = Number(
+	urlParameters.get("gemIntensity") ??
+		PRESET.material.gemEnvironmentMapIntensity,
+);
+// `?gemLighting=all|firstSurface|environment`: which lights the gems use
+const GEM_LIGHTING = (urlParameters.get("gemLighting") ??
+	PRESET.material.gemLighting) as typeof PRESET.material.gemLighting;
 const SCENE_ENVIRONMENT_MAP = environmentMap(
 	urlParameters.get("sceneEnv"),
 	SDV.ENVIRONMENT_MAP.DEFAULT_STUDIO,
@@ -81,8 +178,8 @@ const createGemMaterial = () =>
 		dispersion: PHYSICAL_DISPERSION ? 0.044 : 0.07,
 		tracingDepth: 5,
 		tracingOpacity: 1,
-		// tuned by eye against the reference, with facet-plane tracing
-		contrast: 1.4,
+		// the material default: no contrast step, like the reference (SS-10706)
+		contrast: 1,
 	});
 
 (async () => {
@@ -126,20 +223,34 @@ const createGemMaterial = () =>
 	};
 
 	// scene setup matching the reference
+	// the environment prefiltering of the reference, set before the map so that it is filtered once
+	viewport.environmentMapFiltering = PRESET.environment.mapFiltering;
 	viewport.environmentMap = SCENE_ENVIRONMENT_MAP;
 	viewport.environmentMapIntensity = 1;
 	viewport.environmentMapAsBackground = false;
-	viewport.environmentMapPbrMode = SDV.ENVIRONMENT_MAP_PBR_MODE.MODERN;
+	viewport.environmentMapPbrMode = PRESET.environment.mapPbrMode;
+	// custom .hdr maps in the orientation of three.js and other tools
+	viewport.environmentMapOrientation = PRESET.environment.mapOrientation;
 	viewport.physicalGemDispersion = PHYSICAL_DISPERSION;
-	// the example was tuned with facet plane tracing and 512 px normal maps
-	viewport.gemTracing = "facets";
-	viewport.gemNormalMapResolution = 512;
+	viewport.physicalGemFresnel = PHYSICAL_FRESNEL;
+	viewport.gemExitRefraction = GEM_EXIT_REFRACTION;
+	viewport.gemEnvironmentMapLookup = GEM_ENVIRONMENT_MAP_LOOKUP;
+	viewport.gemExitPointSearch = GEM_EXIT_POINT_SEARCH;
+	viewport.gemDispersionMode = GEM_DISPERSION_MODE;
+	viewport.gemInternalLight = GEM_INTERNAL_LIGHT;
+	viewport.gemEnvironmentMapIntensity = GEM_INTENSITY;
+	viewport.gemLighting = GEM_LIGHTING;
+	viewport.gemTracing = PRESET.material.gemTracing;
+	viewport.gemNormalMapResolution = PRESET.material.gemNormalMapResolution;
 	// The background does not bloom (`backgroundBloom: false` below). The grey
 	// stays only because the reference's white background is tone mapped to a
-	// light grey.
-	viewport.clearColor = "#e4e4e4";
+	// light grey: ACES Filmic with exposure 1 maps white (1.0) to 226 in sRGB.
+	// Our tone mapping leaves the background as it is, so set that grey here.
+	viewport.clearColor = "#e2e2e2";
 	viewport.clearAlpha = 1;
-	viewport.toneMapping = SDV.TONE_MAPPING.NEUTRAL;
+	// the tone mapping of the jewelry preset
+	viewport.toneMapping = SDV.TONE_MAPPING.ACES_FILMIC;
+	viewport.toneMappingExposure = 1;
 	viewport.groundPlaneVisibility = false;
 	viewport.gridVisibility = false;
 	// tuned by eye towards the soft, faint ground shadow of the reference
@@ -147,28 +258,39 @@ const createGemMaterial = () =>
 	viewport.contactShadowBlur = 3.5;
 	viewport.contactShadowDarkness = 1.5;
 	viewport.contactShadowOpacity = 0.6;
-	// contact darkening in crevices and a glow on the brightest highlights
+	// the same reflection term as the reference renderer for polished metal
+	viewport.environmentMapAnalyticDfg = PRESET.environment.mapAnalyticDfg;
+	// the same reflection-vector bend as the reference renderer (roughness²)
+	viewport.environmentMapSquaredRoughnessBend =
+		PRESET.environment.mapSquaredRoughnessBend;
+	// The model stores effects of its own (an SSAO): remove them, so that two
+	// ambient occlusions do not stack, and use the effects of the jewelry
+	// preset instead: contact darkening in crevices, screen-space reflections
+	// on the metal and a glow on the brightest highlights.
 	viewport.postProcessing.hdr = true;
-	viewport.postProcessing.addEffect({
-		type: SDV.POST_PROCESSING_EFFECT_TYPE.HBAO,
-		// ?aoMode=shading darkens only the indirect light inside the materials
-		properties:
-			urlParameters.get("aoMode") === "shading"
-				? {mode: "shading", excludeGems: true}
-				: {excludeGems: true},
-	});
-	viewport.postProcessing.addEffect({
-		type: SDV.POST_PROCESSING_EFFECT_TYPE.BLOOM,
-		properties: {
-			highlightsOnly: true,
-			backgroundBloom: false,
-		},
-	});
+	const effectTokens = viewport.postProcessing.getEffectTokens();
+	for (const token in effectTokens)
+		viewport.postProcessing.removeEffect(token);
+	for (const effect of SDV.defaultSettings.jewelry().postprocessing.effects)
+		viewport.postProcessing.addEffect({
+			type: effect.type,
+			properties: effect.properties,
+		} as SDV.IPostProcessingEffectDefinition);
 	viewport.maximumRenderingSize = {width: 3840, height: 2160};
 	// the reference refines the still image over many frames: smoother
 	// edges, facets and highlights
 	viewport.accumulationFrames = ACCUMULATION_FRAMES;
-	viewport.accumulationFramesMobile = Math.min(ACCUMULATION_FRAMES, 8);
+	viewport.accumulationFramesMobile = Math.min(
+		ACCUMULATION_FRAMES,
+		PRESET.rendering.accumulationFramesMobile,
+	);
+	viewport.accumulationMode = ACCUMULATION_MODE;
+	// `?aaOnAccumulation=0|1`: SMAA also on the averaged still image (the
+	// reference has no anti-aliasing pass there)
+	viewport.postProcessing.antiAliasingOnAccumulation = flag(
+		"aaOnAccumulation",
+		PRESET.postprocessing.antiAliasingOnAccumulation,
+	);
 
 	if (viewport.camera?.type === SDV.CAMERA_TYPE.PERSPECTIVE)
 		(<SDV.IPerspectiveCameraApi>viewport.camera).fov = 25;

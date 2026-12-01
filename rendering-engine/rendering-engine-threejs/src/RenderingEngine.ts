@@ -38,18 +38,21 @@ import {
 import {
 	BUSY_MODE_DISPLAY,
 	type Color,
+	ENVIRONMENT_MAP_FILTERING,
 	ENVIRONMENT_MAP_ORIENTATION,
 	ENVIRONMENT_MAP_PBR_MODE,
 	FLAG_TYPE,
 	type IGeometryData,
 	type IIntersectionFilter,
+	type ISceneState,
 	type ISDTFAttributeVisualizationData,
 	type ISDTFItemData,
 	type ISDTFOverview,
-	type IViewportEvent,
 	type IViewportSettingsSections,
+	type IViewportUpdatedEvent,
 	MATERIAL_TYPE,
 	RENDERER_TYPE,
+	type SceneChangeChannel,
 	SPINNER_POSITIONING,
 	TEXTURE_ENCODING,
 	TONE_MAPPING,
@@ -79,7 +82,10 @@ import {SceneTracingManager} from "./managers/SceneTracingManager";
 import {createSDTFOverview} from "./managers/sceneTree/SDTFUtils";
 import {assignEnvironmentMapForThreeJsData} from "./managers/sceneTree/ThreeJsDataUtils";
 import {SceneTreeManager} from "./managers/SceneTreeManager";
-import {SettingsManager} from "./managers/SettingsManager";
+import {
+	DEFAULT_MAXIMUM_RENDERING_SIZE,
+	SettingsManager,
+} from "./managers/SettingsManager";
 import {SDColor} from "./objects/SDColor";
 import {css} from "./styling/viewport-css";
 
@@ -115,7 +121,17 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	// viewer essentials
 	private readonly _canvas: ICanvas;
 	private readonly _canvasEngine: CanvasEngine = CanvasEngine.instance;
-	private readonly _colorCache: SDColor[] = [];
+	// Every color made by createThreeJsColor, for a change of the automatic
+	// color adjustment. Weak: a color of a removed material must not stay
+	// alive for good, and every computation makes new ones.
+	private _colorCache: WeakRef<SDColor>[] = [];
+	// The first color made from each value, held strongly. A material copies
+	// the value into a color of its own (three's setValues), so nothing else
+	// holds that SDColor, and MaterialLoader.assignColorCorrection finds it by
+	// value. Bounded by the number of distinct colors, not by computations.
+	private readonly _colorByValue = new Map<string, SDColor>();
+	// the length at which the next createThreeJsColor drops the dead entries
+	private _colorCachePruneAt = 256;
 
 	// utils
 	private readonly _converter: Converter = Converter.instance;
@@ -154,6 +170,8 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	// settings
 	private _accumulationFrames: number = 0;
 	private _accumulationFramesMobile: number = 0;
+	private _accumulationMode: "display" | "hdr" = "display";
+	private _ambientOcclusionWhileMoving: boolean = true;
 	private _arRotation: vec3 = vec3.create();
 	private _arScale: vec3 = vec3.fromValues(1, 1, 1);
 	private _arTranslation: vec3 = vec3.create();
@@ -170,8 +188,11 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	private _closed: boolean = false;
 	private _enableAR: boolean = true;
 	private _environmentMap: string | string[] = "null";
+	private _environmentMapAnalyticDfg: boolean = false;
 	private _environmentMapAsBackground: boolean = false;
 	private _environmentMapBlurriness: number = 0;
+	private _environmentMapFiltering: ENVIRONMENT_MAP_FILTERING =
+		ENVIRONMENT_MAP_FILTERING.GGX;
 	private _environmentMapForUnlitMaterials: boolean = false;
 	private _environmentMapIntensity: number = 1;
 	private _environmentMapOrientation: ENVIRONMENT_MAP_ORIENTATION =
@@ -179,6 +200,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	private _environmentMapPbrMode: ENVIRONMENT_MAP_PBR_MODE =
 		ENVIRONMENT_MAP_PBR_MODE.LEGACY;
 	private _environmentMapResolution: string = "1024";
+	private _environmentMapSquaredRoughnessBend: boolean = false;
 	private _environmentMapRotation: quat = quat.create();
 	private _gemNormalMapResolution: number = 1024;
 	private _gemTracing: "sphere" | "facets" = "sphere";
@@ -189,10 +211,23 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	private _logoDivElement: HTMLDivElement;
 	private _maximumRenderingSize: {width: number; height: number} = this
 		._systemInfo.isMobile
-		? {width: 1280, height: 720}
-		: {width: 1920, height: 1080};
+		? {...DEFAULT_MAXIMUM_RENDERING_SIZE.mobile}
+		: {...DEFAULT_MAXIMUM_RENDERING_SIZE.desktop};
+	private _maximumRenderingSizeBeforeScreenshot?: {
+		width: number;
+		height: number;
+	};
 	private _pause: boolean = false;
 	private _physicalGemDispersion: boolean = false;
+	private _physicalGemFresnel: boolean = false;
+	private _gemExitRefraction: "legacy" | "physical" = "legacy";
+	private _gemEnvironmentMapLookup: "metal" | "mirrored" = "metal";
+	private _gemExitPointSearch: "legacy" | "reference" | "exact" = "legacy";
+	private _gemDispersionMode: "path" | "exit" = "path";
+	private _gemInternalLight: "legacy" | "lossy" = "legacy";
+	private _gemLighting: "all" | "firstSurface" | "environment" = "all";
+	private _gemEnvironmentMapIntensity: number = 1;
+	private _gemClampColor: boolean = true;
 	private _postRenderingCallback?:
 		| ((
 				renderer: THREE.WebGLRenderer,
@@ -208,11 +243,14 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	private _show: boolean = false;
 	private _showStatistics: boolean = false;
 	private _softShadows: boolean = true;
+	private _softShadowsWhileMoving: boolean = true;
+	private _shadowFilter: "smooth" | "hard" = "smooth";
 	private _spinnerDivElement: HTMLDivElement;
 	private _viewportCreationDefinition: ViewportCreationDefinition;
 	private _toneMapping: TONE_MAPPING = TONE_MAPPING.NONE;
 	private _type: RENDERER_TYPE = RENDERER_TYPE.STANDARD;
 	private _useLegacyLights: boolean = false;
+	private _renderListCut: boolean = true;
 	private _visualizeAttributes:
 		| ((
 				overview: ISDTFOverview,
@@ -347,6 +385,34 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 		this._accumulationFramesMobile = toFrameCount(value);
 	}
 
+	/**
+	 * Where the accumulated frames are averaged: "display" on the canvas,
+	 * after tone mapping, "hdr" in the HDR buffer of the post-processing,
+	 * before bloom and tone mapping. "hdr" falls back to "display" without
+	 * HDR post-processing.
+	 */
+	public get accumulationMode(): "display" | "hdr" {
+		return this._accumulationMode;
+	}
+
+	public set accumulationMode(value: "display" | "hdr") {
+		this._accumulationMode = value === "hdr" ? "hdr" : "display";
+		this._postProcessingManager.hdrAccumulation =
+			this._accumulationMode === "hdr";
+	}
+
+	/**
+	 * Whether ambient occlusion is drawn while the camera moves (SS-10553).
+	 * false: it returns with the beauty rendering after the camera stopped.
+	 */
+	public get ambientOcclusionWhileMoving(): boolean {
+		return this._ambientOcclusionWhileMoving;
+	}
+
+	public set ambientOcclusionWhileMoving(value: boolean) {
+		this._ambientOcclusionWhileMoving = value;
+	}
+
 	public get arRotation(): vec3 {
 		return this._arRotation;
 	}
@@ -376,9 +442,14 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	}
 
 	public set automaticColorAdjustment(value: boolean) {
+		this.noteSetting(
+			"colorManagement",
+			this.automaticColorAdjustment,
+			value,
+		);
 		if (this._automaticColorAdjustment === value) return;
 		this._automaticColorAdjustment = value;
-		this._colorCache.forEach((c) => c.colorCorrection(value));
+		this.colorCache.forEach((c) => c.colorCorrection(value));
 		this._materialLoader.assignColorCorrection(value);
 		this._instanceGroupManager.refreshColors();
 		this._pulseEffectManager.refreshInstanceBaseColors();
@@ -455,6 +526,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	}
 
 	public set clearAlpha(value: number) {
+		this.noteSetting("colorManagement", this.clearAlpha, value);
 		this._clearAlpha = value;
 	}
 
@@ -463,6 +535,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	}
 
 	public set clearColor(value: Color) {
+		this.noteSetting("colorManagement", this.clearColor, value);
 		this._clearColor = value;
 	}
 
@@ -470,48 +543,75 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 		return this._closed;
 	}
 
+	/** The colors made by createThreeJsColor that are still in use. */
 	public get colorCache(): SDColor[] {
-		return this._colorCache;
+		const colors: SDColor[] = [];
+		for (const ref of this._colorCache) {
+			const color = ref.deref();
+			if (color) colors.push(color);
+		}
+		return colors;
 	}
 
 	public get contactShadowBlur(): number {
-		return this._environmentGeometryManager.contactShadow.blur;
+		return this._environmentGeometryManager.contactShadowBlur;
 	}
 
 	public set contactShadowBlur(value: number) {
-		this._environmentGeometryManager.contactShadow.blur = value;
+		this.noteSetting("environmentGeometry", this.contactShadowBlur, value);
+		this._environmentGeometryManager.contactShadowBlur = value;
 	}
 
 	public get contactShadowDarkness(): number {
-		return this._environmentGeometryManager.contactShadow.darkness;
+		return this._environmentGeometryManager.contactShadowDarkness;
 	}
 
 	public set contactShadowDarkness(value: number) {
-		this._environmentGeometryManager.contactShadow.darkness = value;
+		this.noteSetting(
+			"environmentGeometry",
+			this.contactShadowDarkness,
+			value,
+		);
+		this._environmentGeometryManager.contactShadowDarkness = value;
 	}
 
 	public get contactShadowHeight(): number {
-		return this._environmentGeometryManager.contactShadow.height;
+		return this._environmentGeometryManager.contactShadowHeight;
 	}
 
 	public set contactShadowHeight(value: number) {
-		this._environmentGeometryManager.contactShadow.height = value;
+		this.noteSetting(
+			"environmentGeometry",
+			this.contactShadowHeight,
+			value,
+		);
+		this._environmentGeometryManager.contactShadowHeight = value;
 	}
 
 	public get contactShadowOpacity(): number {
-		return this._environmentGeometryManager.contactShadow.opacity;
+		return this._environmentGeometryManager.contactShadowOpacity;
 	}
 
 	public set contactShadowOpacity(value: number) {
-		this._environmentGeometryManager.contactShadow.opacity = value;
+		this.noteSetting(
+			"environmentGeometry",
+			this.contactShadowOpacity,
+			value,
+		);
+		this._environmentGeometryManager.contactShadowOpacity = value;
 	}
 
 	public get contactShadowVisibility(): boolean {
-		return this._environmentGeometryManager.contactShadow.visible;
+		return this._environmentGeometryManager.contactShadow?.visible ?? false;
 	}
 
 	public set contactShadowVisibility(value: boolean) {
-		this._environmentGeometryManager.contactShadow.visible = value;
+		this.noteSetting(
+			"environmentGeometry",
+			this.contactShadowVisibility,
+			value,
+		);
+		this._environmentGeometryManager.setContactShadowVisible(value);
 	}
 
 	public get continuousRendering(): boolean {
@@ -535,6 +635,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	}
 
 	public set defaultLineMaterial(value: MaterialBasicLineData) {
+		this.noteSetting("materialSettings", this.defaultLineMaterial, value);
 		this.materialLoader.defaultLineMaterialData = value;
 	}
 
@@ -543,6 +644,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	}
 
 	public set defaultMaterial(value: MaterialStandardData) {
+		this.noteSetting("materialSettings", this.defaultMaterial, value);
 		this.materialLoader.defaultMaterialData = value;
 	}
 
@@ -551,6 +653,18 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	}
 
 	public set defaultMaterialColor(value: Color) {
+		// It sets the line and point colors as well.
+		this.noteSetting("materialSettings", this.defaultMaterialColor, value);
+		this.noteSetting(
+			"materialSettings",
+			this.materialLoader.defaultLineMaterialData.color,
+			value,
+		);
+		this.noteSetting(
+			"materialSettings",
+			this.materialLoader.defaultPointMaterialData.color,
+			value,
+		);
 		this.materialLoader.defaultMaterialData.color = value;
 		this.materialLoader.assignDefaultMaterial();
 		this.materialLoader.defaultLineMaterialData.color = value;
@@ -564,6 +678,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	}
 
 	public set defaultPointMaterial(value: MaterialPointData) {
+		this.noteSetting("materialSettings", this.defaultPointMaterial, value);
 		this.materialLoader.defaultPointMaterialData = value;
 	}
 
@@ -588,6 +703,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	}
 
 	public set environmentMap(value: string | string[]) {
+		this.noteSetting("environment", this.environmentMap, value);
 		const previous = this._environmentMap;
 		this._environmentMap = value;
 		this._environmentMapLoader.load(this.environmentMap).catch((error) => {
@@ -604,11 +720,36 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 		});
 	}
 
+	public get environmentMapAnalyticDfg(): boolean {
+		return this._environmentMapAnalyticDfg;
+	}
+
+	public set environmentMapAnalyticDfg(value: boolean) {
+		this.noteSetting("environment", this.environmentMapAnalyticDfg, value);
+		this._environmentMapAnalyticDfg = value;
+		this._materialLoader.assignEnvironmentMapAnalyticDfg(value);
+	}
+
+	public get environmentMapSquaredRoughnessBend(): boolean {
+		return this._environmentMapSquaredRoughnessBend;
+	}
+
+	public set environmentMapSquaredRoughnessBend(value: boolean) {
+		this.noteSetting(
+			"environment",
+			this.environmentMapSquaredRoughnessBend,
+			value,
+		);
+		this._environmentMapSquaredRoughnessBend = value;
+		this._materialLoader.assignEnvironmentMapSquaredRoughnessBend(value);
+	}
+
 	public get environmentMapAsBackground(): boolean {
 		return this._environmentMapAsBackground;
 	}
 
 	public set environmentMapAsBackground(value: boolean) {
+		this.noteSetting("environment", this.environmentMapAsBackground, value);
 		this._environmentMapAsBackground = value;
 	}
 
@@ -617,9 +758,28 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	}
 
 	public set environmentMapBlurriness(value: number) {
+		this.noteSetting("environment", this.environmentMapBlurriness, value);
 		this._environmentMapBlurriness = value;
 		this._sceneTreeManager.scene.backgroundBlurriness =
 			this._environmentMapBlurriness;
+	}
+
+	public get environmentMapFiltering(): ENVIRONMENT_MAP_FILTERING {
+		return this._environmentMapFiltering;
+	}
+
+	public set environmentMapFiltering(value: ENVIRONMENT_MAP_FILTERING) {
+		this.noteSetting("environment", this.environmentMapFiltering, value);
+		if (this._environmentMapFiltering === value) return;
+		this.assignEnvironmentMapFiltering(value);
+		// HDR maps are prefiltered on load, reload the current one with the new filtering
+		this._environmentMapLoader
+			.load(this.environmentMap)
+			.catch((error) =>
+				this._logger.error(
+					`RenderingEngine.environmentMapFiltering: Error while reloading environment map ${this.environmentMap}: ${error}`,
+				),
+			);
 	}
 
 	public get environmentMapForUnlitMaterials(): boolean {
@@ -627,6 +787,11 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	}
 
 	public set environmentMapForUnlitMaterials(value: boolean) {
+		this.noteSetting(
+			"environment",
+			this.environmentMapForUnlitMaterials,
+			value,
+		);
 		this._environmentMapForUnlitMaterials = value;
 		this._materialLoader.assignEnvironmentMapForUnlitMaterials(value);
 	}
@@ -636,6 +801,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	}
 
 	public set environmentMapIntensity(value: number) {
+		this.noteSetting("environment", this.environmentMapIntensity, value);
 		this._environmentMapIntensity = value;
 		this._sceneTreeManager.scene.backgroundIntensity = value;
 		this._materialLoader.assignEnvironmentMapIntensity(value);
@@ -652,7 +818,11 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	}
 
 	public set environmentMapOrientation(value: ENVIRONMENT_MAP_ORIENTATION) {
+		this.noteSetting("environment", this.environmentMapOrientation, value);
 		this._environmentMapOrientation = value;
+		this._materialLoader.assignEnvironmentMapIrradianceMirror(
+			!this.threeJsOrientationApplied,
+		);
 		this._materialLoader.assignEnvironmentMapRotation(
 			this.effectiveEnvironmentMapRotation,
 		);
@@ -669,6 +839,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	}
 
 	public set environmentMapPbrMode(value: ENVIRONMENT_MAP_PBR_MODE) {
+		this.noteSetting("environment", this.environmentMapPbrMode, value);
 		this._environmentMapPbrMode = value;
 		this._materialLoader.assignEnvironmentMapPbrMode(value);
 	}
@@ -682,6 +853,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	}
 
 	public set environmentMapResolution(value: string) {
+		this.noteSetting("environment", this.environmentMapResolution, value);
 		this._environmentMapResolution = value;
 		this._environmentMapLoader.load(this.environmentMap);
 	}
@@ -691,6 +863,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	}
 
 	public set environmentMapRotation(value: quat) {
+		this.noteSetting("environment", this.environmentMapRotation, value);
 		this._environmentMapRotation = value;
 		this._materialLoader.assignEnvironmentMapRotation(
 			this.effectiveEnvironmentMapRotation,
@@ -708,9 +881,37 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	}
 
 	public set gemNormalMapResolution(value: number) {
+		this.noteSetting(
+			"materialSettings",
+			this.gemNormalMapResolution,
+			value,
+		);
 		if (this._gemNormalMapResolution === value) return;
 		this._gemNormalMapResolution = value;
 		this._geometryLoader.recaptureGemNormalMaps();
+	}
+
+	public get gemEnvironmentMapIntensity(): number {
+		return this._gemEnvironmentMapIntensity;
+	}
+
+	public set gemEnvironmentMapIntensity(value: number) {
+		this.noteSetting(
+			"materialSettings",
+			this.gemEnvironmentMapIntensity,
+			value,
+		);
+		this._gemEnvironmentMapIntensity = value;
+		this._materialLoader.assignGemEnvironmentMapIntensity(value);
+	}
+
+	public get gemClampColor(): boolean {
+		return this._gemClampColor;
+	}
+
+	public set gemClampColor(value: boolean) {
+		this.noteSetting("materialSettings", this.gemClampColor, value);
+		this._gemClampColor = value;
 	}
 
 	public get gemTracing(): "sphere" | "facets" {
@@ -718,6 +919,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	}
 
 	public set gemTracing(value: "sphere" | "facets") {
+		this.noteSetting("materialSettings", this.gemTracing, value);
 		if (this._gemTracing === value) return;
 		this._gemTracing = value;
 		this._geometryLoader.recaptureGemNormalMaps();
@@ -729,18 +931,27 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	 * orientation, where the orientation correction is applied on top.
 	 */
 	public get effectiveEnvironmentMapRotation(): quat {
-		if (
-			this._environmentMapOrientation ===
-				ENVIRONMENT_MAP_ORIENTATION.THREEJS &&
-			this._environmentMapLoader.type === ENVIRONMENT_MAP_TYPE.HDR &&
-			!this._environmentMapLoader.isBuiltInEnvironmentMap
-		)
+		if (this.threeJsOrientationApplied)
 			return quat.multiply(
 				quat.create(),
 				THREEJS_ORIENTATION_CORRECTION,
 				this._environmentMapRotation,
 			);
 		return this._environmentMapRotation;
+	}
+
+	/**
+	 * Whether the three.js orientation is applied to the current map: only
+	 * custom .hdr maps with the "threejs" orientation. Built-in maps and
+	 * cube maps look the same in both orientations.
+	 */
+	public get threeJsOrientationApplied(): boolean {
+		return (
+			this._environmentMapOrientation ===
+				ENVIRONMENT_MAP_ORIENTATION.THREEJS &&
+			this._environmentMapLoader.type === ENVIRONMENT_MAP_TYPE.HDR &&
+			!this._environmentMapLoader.isBuiltInEnvironmentMap
+		);
 	}
 
 	public get geometryLoader(): GeometryLoader {
@@ -760,11 +971,12 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	}
 
 	public get gridColor(): Color {
-		return this._environmentGeometryManager.grid.color;
+		return this._environmentGeometryManager.gridColor;
 	}
 
 	public set gridColor(value: Color) {
-		this._environmentGeometryManager.grid.color = value;
+		this.noteSetting("environmentGeometry", this.gridColor, value);
+		this._environmentGeometryManager.gridColor = value;
 	}
 
 	public get gridVisibility(): boolean {
@@ -772,24 +984,31 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	}
 
 	public set gridVisibility(value: boolean) {
-		this._environmentGeometryManager.grid.visible = value;
+		this.noteSetting("environmentGeometry", this.gridVisibility, value);
+		this._environmentGeometryManager.setGridVisible(value);
 		this._gridVisibility = value;
 	}
 
 	public get groundPlaneColor(): Color {
-		return this._environmentGeometryManager.groundPlane?.color;
+		return this._environmentGeometryManager.groundPlaneColor;
 	}
 
 	public set groundPlaneColor(value: Color) {
-		this._environmentGeometryManager.groundPlane.color = value;
+		this.noteSetting("environmentGeometry", this.groundPlaneColor, value);
+		this._environmentGeometryManager.groundPlaneColor = value;
 	}
 
 	public get groundPlaneShadowColor(): Color {
-		return this._environmentGeometryManager.groundPlaneShadow.color;
+		return this._environmentGeometryManager.groundPlaneShadowColor;
 	}
 
 	public set groundPlaneShadowColor(value: Color) {
-		this._environmentGeometryManager.groundPlaneShadow.color = value;
+		this.noteSetting(
+			"environmentGeometry",
+			this.groundPlaneShadowColor,
+			value,
+		);
+		this._environmentGeometryManager.groundPlaneShadowColor = value;
 	}
 
 	public get groundPlaneShadowVisibility(): boolean {
@@ -797,7 +1016,12 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	}
 
 	public set groundPlaneShadowVisibility(value: boolean) {
-		this._environmentGeometryManager.groundPlaneShadow.visible = value;
+		this.noteSetting(
+			"environmentGeometry",
+			this.groundPlaneShadowVisibility,
+			value,
+		);
+		this._environmentGeometryManager.setGroundPlaneShadowVisible(value);
 		this._groundPlaneShadowVisibility = value;
 	}
 
@@ -806,7 +1030,12 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	}
 
 	public set groundPlaneVisibility(value: boolean) {
-		this._environmentGeometryManager.groundPlane.visible = value;
+		this.noteSetting(
+			"environmentGeometry",
+			this.groundPlaneVisibility,
+			value,
+		);
+		this._environmentGeometryManager.setGroundPlaneVisible(value);
 		this._groundPlaneVisibility = value;
 	}
 
@@ -843,6 +1072,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	}
 
 	public set lights(value: boolean) {
+		this.noteSetting("shadows", this.lights, value);
 		this._lights = value;
 	}
 
@@ -867,6 +1097,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	}
 
 	public set materialOverrideType(value: MATERIAL_TYPE | undefined) {
+		this.noteSetting("materialSettings", this.materialOverrideType, value);
 		this.materialLoader.materialOverrideType = value;
 	}
 
@@ -879,6 +1110,18 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 
 	public set maximumRenderingSize(value: {width: number; height: number}) {
 		this._maximumRenderingSize = value;
+	}
+
+	/**
+	 * The maximum rendering size to store in the settings. A screenshot with an
+	 * explicit resolution changes {@link maximumRenderingSize} until it is done;
+	 * this is the value from before.
+	 */
+	public get maximumRenderingSizeToSave(): {width: number; height: number} {
+		return (
+			this._maximumRenderingSizeBeforeScreenshot ??
+			this._maximumRenderingSize
+		);
 	}
 
 	public get minimalRendering(): boolean {
@@ -896,6 +1139,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	}
 
 	public set outputEncoding(value: TEXTURE_ENCODING) {
+		this.noteSetting("colorManagement", this.outputEncoding, value);
 		switch (value) {
 			case TEXTURE_ENCODING.SRGB:
 				this._renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -920,6 +1164,11 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	}
 
 	public set physicallyCorrectLights(value: boolean) {
+		this.noteSetting(
+			"colorManagement",
+			this.physicallyCorrectLights,
+			value,
+		);
 		this._useLegacyLights = !value;
 	}
 
@@ -928,8 +1177,83 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	}
 
 	public set physicalGemDispersion(value: boolean) {
+		this.noteSetting("materialSettings", this.physicalGemDispersion, value);
 		this._physicalGemDispersion = value;
 		this._materialLoader.assignPhysicalGemDispersion(value);
+	}
+
+	public get physicalGemFresnel(): boolean {
+		return this._physicalGemFresnel;
+	}
+
+	public set physicalGemFresnel(value: boolean) {
+		this.noteSetting("materialSettings", this.physicalGemFresnel, value);
+		this._physicalGemFresnel = value;
+		this._materialLoader.assignPhysicalGemFresnel(value);
+	}
+
+	public get gemExitRefraction(): "legacy" | "physical" {
+		return this._gemExitRefraction;
+	}
+
+	public set gemExitRefraction(value: "legacy" | "physical") {
+		this.noteSetting("materialSettings", this.gemExitRefraction, value);
+		this._gemExitRefraction = value;
+		this._materialLoader.assignGemExitRefraction(value);
+	}
+
+	public get gemEnvironmentMapLookup(): "metal" | "mirrored" {
+		return this._gemEnvironmentMapLookup;
+	}
+
+	public set gemEnvironmentMapLookup(value: "metal" | "mirrored") {
+		this.noteSetting(
+			"materialSettings",
+			this.gemEnvironmentMapLookup,
+			value,
+		);
+		this._gemEnvironmentMapLookup = value;
+		this._materialLoader.assignGemEnvironmentMapLookup(value);
+	}
+
+	public get gemDispersionMode(): "path" | "exit" {
+		return this._gemDispersionMode;
+	}
+
+	public set gemDispersionMode(value: "path" | "exit") {
+		this.noteSetting("materialSettings", this.gemDispersionMode, value);
+		this._gemDispersionMode = value;
+		this._materialLoader.assignGemDispersionMode(value);
+	}
+
+	public get gemExitPointSearch(): "legacy" | "reference" | "exact" {
+		return this._gemExitPointSearch;
+	}
+
+	public set gemExitPointSearch(value: "legacy" | "reference" | "exact") {
+		this.noteSetting("materialSettings", this.gemExitPointSearch, value);
+		this._gemExitPointSearch = value;
+		this._materialLoader.assignGemExitPointSearch(value);
+	}
+
+	public get gemInternalLight(): "legacy" | "lossy" {
+		return this._gemInternalLight;
+	}
+
+	public set gemInternalLight(value: "legacy" | "lossy") {
+		this.noteSetting("materialSettings", this.gemInternalLight, value);
+		this._gemInternalLight = value;
+		this._materialLoader.assignGemInternalLight(value);
+	}
+
+	public get gemLighting(): "all" | "firstSurface" | "environment" {
+		return this._gemLighting;
+	}
+
+	public set gemLighting(value: "all" | "firstSurface" | "environment") {
+		this.noteSetting("materialSettings", this.gemLighting, value);
+		this._gemLighting = value;
+		this._materialLoader.assignGemLighting(value);
 	}
 
 	public get pointSize(): number {
@@ -937,6 +1261,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	}
 
 	public set pointSize(value: number) {
+		this.noteSetting("materialSettings", this.pointSize, value);
 		this.materialLoader.defaultPointMaterialData.size = value;
 		this.materialLoader.assignDefaultPointMaterial();
 	}
@@ -995,6 +1320,11 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 		return this._sceneTracingManager;
 	}
 
+	/** The scene state of this viewport (see `ISceneState`). */
+	public get sceneState(): ISceneState {
+		return this._sceneTreeManager.sceneState;
+	}
+
 	public get sceneTreeManager(): SceneTreeManager {
 		return this._sceneTreeManager;
 	}
@@ -1011,11 +1341,47 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 		return this._settingsManager.settingsEngine;
 	}
 
+	/**
+	 * Cut branches whose meshes are all drawn by batches or instance groups
+	 * from the render-list walk of three.js (SS-10606). Default true; false
+	 * walks every object, as before (tests compare both).
+	 *
+	 * @internal
+	 */
+	public get renderListCut(): boolean {
+		return this._renderListCut;
+	}
+
+	public set renderListCut(value: boolean) {
+		if (this._renderListCut === value) return;
+		this._renderListCut = value;
+		this._renderingManager.render();
+	}
+
+	/**
+	 * Draw static batches as ranges of neighbouring visible members, with a
+	 * draw list that is built only when membership or visibility changes
+	 * (SS-10682). Default true; false restores the per-member list, with
+	 * blended batches sorted and culled per member (tests compare both).
+	 *
+	 * @internal
+	 */
+	public get batchDrawRanges(): boolean {
+		return this._materialBatchManager.drawRanges;
+	}
+
+	public set batchDrawRanges(value: boolean) {
+		if (this._materialBatchManager.drawRanges === value) return;
+		this._materialBatchManager.setDrawRanges(value);
+		this._renderingManager.render();
+	}
+
 	public get shadows(): boolean {
 		return this._shadows;
 	}
 
 	public set shadows(value: boolean) {
+		this.noteSetting("shadows", this.shadows, value);
 		this._shadows = value;
 		this._renderingManager.applyShadowMapEnabled();
 	}
@@ -1041,7 +1407,48 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	}
 
 	public set softShadows(value: boolean) {
+		this.noteSetting("shadows", this.softShadows, value);
 		this._softShadows = value;
+		// SS-10683: the PCSS kernel is part of the programs; the materials
+		// follow the setting now, not at the next frame
+		if (this._materialLoader?.applySoftShadows())
+			this._renderingManager?.requestFullCompile();
+	}
+
+	/**
+	 * How the shadow of a light is filtered (SS-10690). "hard" reads the
+	 * shadow map once per pixel and has no soft shadows.
+	 */
+	public get shadowFilter(): "smooth" | "hard" {
+		return this._shadowFilter;
+	}
+
+	public set shadowFilter(value: "smooth" | "hard") {
+		this.noteSetting("shadows", this.shadowFilter, value);
+		this._shadowFilter = value === "hard" ? "hard" : "smooth";
+		// the lookup is part of the programs: the materials follow now
+		if (this._materialLoader?.applySoftShadows())
+			this._renderingManager?.requestFullCompile();
+	}
+
+	/**
+	 * Whether the soft-shadow (PCSS) kernel is part of the programs and the
+	 * fade runs: softShadows on and the shadow filter "smooth".
+	 */
+	public get pcssShadows(): boolean {
+		return this._softShadows && this._shadowFilter !== "hard";
+	}
+
+	/**
+	 * Whether soft shadows are drawn while the camera moves (SS-10553).
+	 * false: hard shadows until the soft shadows fade in after the stop.
+	 */
+	public get softShadowsWhileMoving(): boolean {
+		return this._softShadowsWhileMoving;
+	}
+
+	public set softShadowsWhileMoving(value: boolean) {
+		this._softShadowsWhileMoving = value;
 	}
 
 	public get spinnerDivElement(): HTMLDivElement {
@@ -1067,6 +1474,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	}
 
 	public set textureEncoding(value: TEXTURE_ENCODING) {
+		this.noteSetting("colorManagement", this.textureEncoding, value);
 		switch (value) {
 			case TEXTURE_ENCODING.SRGB:
 				this.environmentMapLoader.textureEncoding =
@@ -1087,6 +1495,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	}
 
 	public set toneMapping(value: TONE_MAPPING) {
+		this.noteSetting("colorManagement", this.toneMapping, value);
 		this._toneMapping = value;
 		switch (value) {
 			case TONE_MAPPING.LINEAR:
@@ -1120,6 +1529,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	}
 
 	public set toneMappingExposure(value: number) {
+		this.noteSetting("colorManagement", this.toneMappingExposure, value);
 		this._renderer.toneMappingExposure = value;
 	}
 
@@ -1128,6 +1538,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	}
 
 	public set type(value: RENDERER_TYPE) {
+		this.noteSetting("rendererType", this.type, value);
 		this._type = value;
 	}
 
@@ -1164,6 +1575,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 			  ) => ISDTFAttributeVisualizationData)
 			| undefined,
 	) {
+		this.noteSetting("rendererType", this.visualizeAttributes, value);
 		this._visualizeAttributes = value;
 	}
 
@@ -1191,6 +1603,19 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 		);
 	}
 
+	/**
+	 * Set the environment map filtering without reloading the current map of the viewport
+	 * (the environment maps of single materials are reloaded).
+	 * Used when the environment map is loaded right after, for example from settings.
+	 * Use {@link environmentMapFiltering} to change it for the current map.
+	 */
+	public assignEnvironmentMapFiltering(value: ENVIRONMENT_MAP_FILTERING) {
+		if (this._environmentMapFiltering === value) return;
+		this._environmentMapFiltering = value;
+		// environment maps of single materials are loaded with the filtering too
+		this._materialLoader.reloadOwnedEnvironmentMaps();
+	}
+
 	public assignSettingsEngine(settingsEngine: SettingsEngine): void {
 		this._settingsManager.assignSettingsEngine(settingsEngine);
 	}
@@ -1198,11 +1623,13 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	public async close(): Promise<void> {
 		this._closed = true;
 		this._pulseEffectManager.dispose();
+		this._sceneTracingManager.dispose();
 		this._instanceGroupManager.clear();
 		this._materialBatchManager.clear();
 		this._lightEngine.close();
 		this._cameraEngine.close();
 		this._renderingManager.dispose();
+		this._environmentMapLoader.dispose();
 		this._renderer.clear(true, true, true);
 		this._renderer.dispose();
 		this._domEventEngine.removeAllDomEventListener();
@@ -1232,12 +1659,22 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	}
 
 	public createThreeJsColor(color: Color): THREE.Color {
-		const sdColor = new SDColor(
-			this._converter.toThreeJsColorInput(color),
-			color,
-		);
+		const input = this._converter.toThreeJsColorInput(color);
+		const sdColor = new SDColor(input, color);
 		sdColor.colorCorrection(this.automaticColorAdjustment);
-		this._colorCache.push(sdColor);
+		const valueKey = `${sdColor.originalColorSpace}:${input}`;
+		if (!this._colorByValue.has(valueKey))
+			this._colorByValue.set(valueKey, sdColor);
+		this._colorCache.push(new WeakRef(sdColor));
+		if (this._colorCache.length >= this._colorCachePruneAt) {
+			this._colorCache = this._colorCache.filter(
+				(ref) => ref.deref() !== undefined,
+			);
+			this._colorCachePruneAt = Math.max(
+				256,
+				this._colorCache.length * 2,
+			);
+		}
 		return sdColor;
 	}
 
@@ -1321,6 +1758,9 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 			// An explicitly requested screenshot resolution describes output
 			// pixels, not CSS pixels. Ignore the device pixel ratio temporarily.
 			this._renderingManager.pixelRatioOverride = 1;
+			this._maximumRenderingSizeBeforeScreenshot = JSON.parse(
+				originalMaximumRenderingSize,
+			);
 			this.maximumRenderingSize = {
 				width: resolution.width,
 				height: resolution.height,
@@ -1497,6 +1937,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 			this.maximumRenderingSize = JSON.parse(
 				originalMaximumRenderingSize,
 			);
+			this._maximumRenderingSizeBeforeScreenshot = undefined;
 		}
 
 		if (screenshotCameraPose) {
@@ -1626,17 +2067,44 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 		}
 	}
 
-	// eslint-disable-next-line @typescript-eslint/no-unused-vars
-	public update(id: string): void {
+	/**
+	 * Applies the current changes of the scene tree now, as the next frame
+	 * would.
+	 *
+	 * @param id who asked for the update (unused)
+	 * @param unknownWithoutPass when no scene update runs, mark everything as
+	 * changed in the scene state (channel `unknown`): an edit the viewport
+	 * cannot see may have been made. `false` for the update a setting runs
+	 * after it recorded its own channel.
+	 */
+	public update(id: string, unknownWithoutPass: boolean = true): void {
 		if (this.closed) return;
 		if (this.sceneTreeManager.suspendSceneUpdates === true) return;
 		this._sceneTreeManager.updateSceneTree(this._tree.root);
+		const sceneChanges =
+			this._sceneTreeManager.takeSceneChanges(unknownWithoutPass);
 		this._renderingManager.updateShadowMap();
-		this._animationEngine.updateAnimationData();
+		this._animationEngine.updateAnimationData(sceneChanges);
 		this._renderingManager.render();
 		this._eventEngine.emitEvent(EVENTTYPE_VIEWPORT.VIEWPORT_UPDATED, {
 			viewportId: this.id,
-		} as IViewportEvent);
+			sceneChanges,
+		} as IViewportUpdatedEvent);
+	}
+
+	/**
+	 * Records a change of a setting group in the revisions of the scene
+	 * state when the new value differs from the current one. The same
+	 * object or array set again counts as a change: it may have been edited
+	 * in place.
+	 */
+	private noteSetting(
+		channel: SceneChangeChannel,
+		current: unknown,
+		value: unknown,
+	): void {
+		if (sameSettingValue(current, value)) return;
+		this._sceneTreeManager?.recordChannel(channel);
 	}
 
 	public updateEnvironmentGeometry(): void {
@@ -1658,6 +2126,19 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 		return this._arManager.viewableInAR();
 	}
 }
+
+/**
+ * Whether a setting keeps its value: the same primitive, or two different
+ * arrays (or typed arrays) with the same elements.
+ */
+const sameSettingValue = (a: unknown, b: unknown): boolean => {
+	if (a === b) return typeof a !== "object" || a === null;
+	const arrayLike = (v: unknown): v is ArrayLike<unknown> =>
+		Array.isArray(v) || ArrayBuffer.isView(v);
+	if (!arrayLike(a) || !arrayLike(b) || a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+	return true;
+};
 
 /** A non-negative whole number of frames; anything else is 0. */
 const toFrameCount = (value: number): number =>

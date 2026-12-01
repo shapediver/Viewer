@@ -1,7 +1,8 @@
 import {SdtfPrimitiveTypeGuard} from "@shapediver/sdk.sdtf-primitives";
 import {
 	type ISDTFOverview,
-	type ISDTFOverviewData} from "@shapediver/viewer.shared.types";
+	type ISDTFOverviewData,
+} from "@shapediver/viewer.shared.types";
 import {AbstractTreeNodeData} from "../AbstractTreeNodeData";
 
 export class SDTFOverviewData
@@ -10,14 +11,14 @@ export class SDTFOverviewData
 {
 	// #region Properties (1)
 
-	#overview: ISDTFOverview = {};
+	private _overview: ISDTFOverview = {};
 	// #endregion Properties (1)
 
 	// #region Constructors (1)
 
 	constructor(overview: ISDTFOverview, id?: string, version?: string) {
 		super(id, version);
-		this.#overview = overview;
+		this._overview = overview;
 	}
 
 	// #endregion Constructors (1)
@@ -25,7 +26,7 @@ export class SDTFOverviewData
 	// #region Public Accessors (1)
 
 	public get overview(): ISDTFOverview {
-		return this.#overview;
+		return this._overview;
 	}
 
 	// #endregion Public Accessors (1)
@@ -36,7 +37,7 @@ export class SDTFOverviewData
 	 * Clones the scene graph data.
 	 */
 	public clone(): ISDTFOverviewData {
-		return new SDTFOverviewData(this.#overview, this.id, this.version);
+		return new SDTFOverviewData(this._overview, this.id, this.version);
 	}
 
 	public merge(data: ISDTFOverviewData) {

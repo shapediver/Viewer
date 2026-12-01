@@ -24,6 +24,10 @@ const zNumOrInf = z.union([
 ]);
 
 const ambientOcclusionModeSchema = z.enum(["composite", "shading"]);
+// optional: an unset value means "physical" at runtime (the look before the option existed)
+const ambientOcclusionSpecularOcclusionSchema = z.enum(["physical", "uniform"]);
+// optional: an unset value means "hemisphere" at runtime (the SSAO before the option existed)
+const ambientOcclusionAlgorithmSchema = z.enum(["hemisphere", "sao"]);
 
 const hbaoEffectSchema = z.object({
 	properties: z
@@ -44,6 +48,8 @@ const hbaoEffectSchema = z.object({
 			normalPhi: zNumOrInf.optional(),
 			samples: zNumOrInf.optional(),
 			mode: ambientOcclusionModeSchema.optional(),
+			specularOcclusion:
+				ambientOcclusionSpecularOcclusionSchema.optional(),
 			excludeGems: z.boolean(),
 		})
 		.optional(),
@@ -67,6 +73,9 @@ const ssaoEffectSchema = z.object({
 			normalPhi: zNumOrInf.optional(),
 			samples: zNumOrInf.optional(),
 			mode: ambientOcclusionModeSchema.optional(),
+			specularOcclusion:
+				ambientOcclusionSpecularOcclusionSchema.optional(),
+			algorithm: ambientOcclusionAlgorithmSchema.optional(),
 			excludeGems: z.boolean(),
 		})
 		.optional(),
@@ -85,20 +94,43 @@ const bloomEffectSchema = z.object({
 			mipmapBlur: z.boolean().optional(),
 			backgroundBloom: z.boolean(),
 			highlightsOnly: z.boolean(),
+			// optional: an unset value means 8 at runtime (the look before the option existed)
+			highlightLimit: zNumOrInf.optional(),
+			// optional: an unset value means "mipmap" at runtime (the look before the option existed)
+			filter: z.enum(["mipmap", "dualFilter"]).optional(),
 		})
 		.optional(),
 	type: z.literal("bloom"),
 });
 
+const ssrEffectSchema = z.object({
+	properties: z
+		.object({
+			intensity: z.number().min(0).optional(),
+			maxRoughness: z.number().min(0).optional(),
+			steps: z.number().int().min(1).max(64).optional(),
+			distance: z.number().min(0).optional(),
+			thickness: z.number().min(0).optional(),
+			compositing: z.enum(["radiance", "specular"]).optional(),
+			refineHits: z.boolean().optional(),
+			tracer: z.enum(["view", "screen"]).optional(),
+			enableOnMobile: z.boolean().optional(),
+		})
+		.strict()
+		.optional(),
+	type: z.literal("ssr"),
+});
+
 // The effect schemas of v5 are loose (zod strips unknown keys and most properties are optional),
-// so an HBAO/SSAO/bloom effect with an invalid property would still match another effect schema.
-// Therefore, the v5 effect schemas only apply to effects that are not HBAO, SSAO or bloom.
+// so an HBAO/SSAO/bloom/SSR effect with an invalid property would still match another effect schema.
+// Therefore, the v5 effect schemas only apply to effects that are not HBAO, SSAO, bloom or SSR.
 const otherEffectSchema = postProcessingSchemaV5.element.refine(
 	(effect) =>
 		effect.type !== "hbao" &&
 		effect.type !== "ssao" &&
-		effect.type !== "bloom",
-	{message: "Invalid HBAO, SSAO or bloom effect"},
+		effect.type !== "bloom" &&
+		effect.type !== "ssr",
+	{message: "Invalid HBAO, SSAO, bloom or SSR effect"},
 );
 
 export const postProcessingSchema = z.array(
@@ -106,6 +138,7 @@ export const postProcessingSchema = z.array(
 		hbaoEffectSchema,
 		ssaoEffectSchema,
 		bloomEffectSchema,
+		ssrEffectSchema,
 		otherEffectSchema,
 	]),
 );
@@ -117,20 +150,46 @@ export const postProcessingSettingsSchema = z.object({
 	ssaaSampleLevel: zNumOrInf,
 	effects: postProcessingSchema,
 	hdr: z.boolean(),
+	antiAliasingOnAccumulation: z.boolean(),
 });
 
 export const environmentSettingsSchemaV7_2 = environmentSettingsSchema.extend({
 	mapPbrMode: z.enum(["legacy", "modern"]),
 	mapOrientation: z.enum(["legacy", "threejs"]),
+	mapAnalyticDfg: z.boolean(),
+	mapFiltering: z.enum(["ggx", "gaussian"]),
+	mapSquaredRoughnessBend: z.boolean(),
 });
+
+const renderingSizeSchema = z
+	.object({
+		width: z.number().int().min(1),
+		height: z.number().int().min(1),
+	})
+	.strict();
 
 export const renderingSettingsSchemaV7_2 = renderingSettingsSchema.extend({
 	accumulationFrames: z.number().int().min(0),
 	accumulationFramesMobile: z.number().int().min(0),
+	accumulationMode: z.enum(["display", "hdr"]),
+	ambientOcclusionWhileMoving: z.boolean(),
+	softShadowsWhileMoving: z.boolean(),
+	shadowFilter: z.enum(["smooth", "hard"]),
+	maximumRenderingSize: renderingSizeSchema,
+	maximumRenderingSizeMobile: renderingSizeSchema,
 });
 
 export const materialSettingsSchemaV7_2 = materialSettingsSchema.extend({
 	physicalGemDispersion: z.boolean(),
+	physicalGemFresnel: z.boolean(),
+	gemExitRefraction: z.enum(["legacy", "physical"]),
+	gemEnvironmentMapLookup: z.enum(["metal", "mirrored"]),
+	gemExitPointSearch: z.enum(["legacy", "reference", "exact"]),
+	gemDispersionMode: z.enum(["path", "exit"]),
+	gemInternalLight: z.enum(["legacy", "lossy"]),
+	gemLighting: z.enum(["all", "firstSurface", "environment"]),
+	gemEnvironmentMapIntensity: z.number().min(0),
+	gemClampColor: z.boolean(),
 	gemTracing: z.enum(["sphere", "facets"]),
 	gemNormalMapResolution: z.union([
 		z.literal(256),

@@ -3,7 +3,9 @@ import {
 	type IAnchorDataImage,
 	type IAnchorDataText,
 	type IHTMLElementAnchorData,
-	type IHTMLElementAnchorUpdateProperties} from "@shapediver/viewer.shared.types";
+	type IHTMLElementAnchorUpdateProperties,
+	type SceneNodeChangeKind,
+} from "@shapediver/viewer.shared.types";
 import {vec3} from "gl-matrix";
 import {AbstractTreeNodeData} from "../AbstractTreeNodeData";
 
@@ -14,16 +16,16 @@ export abstract class HTMLElementAnchorData
 	// #region Properties (9)
 
 	protected internalHtmlElement: HTMLDivElement;
-	readonly #viewerHtmlElement: {
+	private readonly _viewerHtmlElement: {
 		[key: string]: HTMLDivElement;
 	} = {};
 
-	#data: IAnchorDataImage | IAnchorDataText | any;
-	#format: "text" | "image" | "custom";
-	#hideable: boolean = true;
-	#intersectionTarget?: Box | string | string[];
-	#location: vec3;
-	#viewports: string[] = [];
+	private _data: IAnchorDataImage | IAnchorDataText | any;
+	private _format: "text" | "image" | "custom";
+	private _hideable: boolean = true;
+	private _intersectionTarget?: Box | string | string[];
+	private _location: vec3;
+	private _viewports: string[] = [];
 
 	// #endregion Properties (9)
 
@@ -47,13 +49,13 @@ export abstract class HTMLElementAnchorData
 	}) {
 		super(properties.id, properties.version);
 
-		this.#location = properties.location;
-		this.#data = properties.data;
-		this.#format = properties.format;
-		this.#hideable =
+		this._location = properties.location;
+		this._data = properties.data;
+		this._format = properties.format;
+		this._hideable =
 			properties.hideable === undefined ? true : properties.hideable;
-		this.#viewports = properties.viewports || [];
-		this.#intersectionTarget = properties.intersectionTarget;
+		this._viewports = properties.viewports || [];
+		this._intersectionTarget = properties.intersectionTarget;
 
 		this.internalHtmlElement = <HTMLDivElement>(
 			document.createElement("div")
@@ -65,52 +67,57 @@ export abstract class HTMLElementAnchorData
 
 	// #region Public Accessors (12)
 
+	/** @internal An anchor is not drawn by WebGL: no change kind. */
+	public get changeKind(): SceneNodeChangeKind | undefined {
+		return undefined;
+	}
+
 	public get data(): IAnchorDataImage | IAnchorDataText | any {
-		return this.#data;
+		return this._data;
 	}
 
 	public set data(value: IAnchorDataImage | IAnchorDataText | any) {
-		this.#data = value;
+		this._data = value;
 	}
 
 	public get format(): "text" | "image" | "custom" {
-		return this.#format;
+		return this._format;
 	}
 
 	public set format(value: "text" | "image" | "custom") {
-		this.#format = value;
+		this._format = value;
 	}
 
 	public get hideable(): boolean {
-		return this.#hideable;
+		return this._hideable;
 	}
 
 	public set hideable(value: boolean) {
-		this.#hideable = value;
+		this._hideable = value;
 	}
 
 	public get intersectionTarget(): Box | string | string[] | undefined {
-		return this.#intersectionTarget;
+		return this._intersectionTarget;
 	}
 
 	public set intersectionTarget(value: Box | string | string[] | undefined) {
-		this.#intersectionTarget = value;
+		this._intersectionTarget = value;
 	}
 
 	public get location(): vec3 {
-		return this.#location;
+		return this._location;
 	}
 
 	public set location(value: vec3) {
-		this.#location = value;
+		this._location = value;
 	}
 
 	public get viewports(): string[] {
-		return this.#viewports;
+		return this._viewports;
 	}
 
 	public set viewports(value: string[]) {
-		this.#viewports = value;
+		this._viewports = value;
 	}
 
 	// #endregion Public Accessors (12)
@@ -118,24 +125,24 @@ export abstract class HTMLElementAnchorData
 	// #region Public Methods (3)
 
 	public createViewerHtmlElement(viewer: string): HTMLDivElement | null {
-		if (this.#viewerHtmlElement[viewer])
-			return this.#viewerHtmlElement[viewer];
+		if (this._viewerHtmlElement[viewer])
+			return this._viewerHtmlElement[viewer];
 		if (this.viewports.includes(viewer) || this.viewports.length === 0) {
-			this.#viewerHtmlElement[viewer] = <HTMLDivElement>(
+			this._viewerHtmlElement[viewer] = <HTMLDivElement>(
 				this.internalHtmlElement.cloneNode(true)
 			);
 			this.create({
 				anchor: this,
-				parent: this.#viewerHtmlElement[viewer],
+				parent: this._viewerHtmlElement[viewer],
 			});
-			return this.#viewerHtmlElement[viewer];
+			return this._viewerHtmlElement[viewer];
 		}
 		return null;
 	}
 
 	public getViewerHtmlElement(viewer: string): HTMLDivElement | null {
-		if (this.#viewerHtmlElement[viewer])
-			return this.#viewerHtmlElement[viewer];
+		if (this._viewerHtmlElement[viewer])
+			return this._viewerHtmlElement[viewer];
 		return null;
 	}
 
@@ -332,11 +339,13 @@ export class HTMLElementAnchorImageData extends HTMLElementAnchorData {
 export class HTMLElementAnchorCustomData extends HTMLElementAnchorData {
 	// #region Properties (1)
 
-	readonly #create: (properties: {
+	private readonly _create: (properties: {
 		anchor: HTMLElementAnchorData;
 		parent: HTMLDivElement;
 	}) => void;
-	readonly #update: (properties: IHTMLElementAnchorUpdateProperties) => void;
+	private readonly _update: (
+		properties: IHTMLElementAnchorUpdateProperties,
+	) => void;
 
 	// #endregion Properties (1)
 
@@ -367,8 +376,8 @@ export class HTMLElementAnchorCustomData extends HTMLElementAnchorData {
 			version: properties.version,
 		});
 
-		this.#create = properties.create;
-		this.#update = properties.update;
+		this._create = properties.create;
+		this._update = properties.update;
 	}
 
 	// #endregion Constructors (1)
@@ -377,11 +386,11 @@ export class HTMLElementAnchorCustomData extends HTMLElementAnchorData {
 		anchor: HTMLElementAnchorData;
 		parent: HTMLDivElement;
 	}) {
-		this.#create(properties);
+		this._create(properties);
 	}
 
 	public update(properties: IHTMLElementAnchorUpdateProperties) {
-		this.#update(properties);
+		this._update(properties);
 	}
 
 	// #region Public Methods (1)
@@ -395,8 +404,8 @@ export class HTMLElementAnchorCustomData extends HTMLElementAnchorData {
 			intersectionTarget: this.intersectionTarget,
 			id: this.id,
 			version: this.version,
-			create: this.#create,
-			update: this.#update,
+			create: this._create,
+			update: this._update,
 		});
 	}
 

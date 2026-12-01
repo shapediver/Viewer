@@ -19,6 +19,7 @@ export const removeData = (
 
 	switch (true) {
 		case dataObject.userData.SDtype === SD_DATA_TYPE.GEOMETRY:
+			renderingEngine.geometryLoader.unregisterGeometryObject(dataObject);
 			// Instanced-geometry placeholder: delegate removal to InstanceGroupManager
 			if (dataObject.userData.isInstanced) {
 				const instanceGeometry = dataObject.userData
@@ -58,6 +59,9 @@ export const removeData = (
 				) {
 					renderingEngine.scene.remove(o);
 					renderingEngine.pulseEffectManager.remove(o);
+					// A batch member keeps its instance until the next
+					// rebuild, when a new mesh may take it over.
+					renderingEngine.materialBatchManager.releaseMesh(o);
 
 					// a back and front pair is released with its source
 					renderingEngine.geometryLoader.releaseSideSplit(o);
@@ -84,7 +88,18 @@ export const removeData = (
 						}
 					}
 
+					// a gem normal map is shared by the meshes of one shape
+					renderingEngine.geometryLoader.releaseGemNormalMap(o);
+
 					for (const texture of texturesToRemove) {
+						// the loader disposes a gem normal map with its last user
+						if (
+							texture.name === "sphericalNormalMap" ||
+							renderingEngine.geometryLoader.isGemNormalMap(
+								texture,
+							)
+						)
+							continue;
 						if (
 							texture.userData.cacheKey &&
 							renderingEngine.materialLoader.threeJsTextureCache[
@@ -94,21 +109,17 @@ export const removeData = (
 							renderingEngine.materialLoader.threeJsTextureCache[
 								texture.userData.cacheKey
 							].usage--;
+							renderingEngine.materialLoader.markTextureDirty(
+								texture.userData.cacheKey,
+							);
 						} else {
-							if (texture.name === "sphericalNormalMap") {
-								renderingEngine.geometryLoader.removeFromGemSphericalMapsCache(
-									o.userData.primitiveSDid +
-										"_" +
-										o.userData.primitiveSDversion,
-								);
-								texture.dispose();
-							} else {
-								texture.dispose();
-							}
+							texture.dispose();
 						}
 					}
 				}
 			});
+			// maps left unused by a material change are freed with a removal
+			renderingEngine.geometryLoader.sweepPendingGemNormalMaps();
 			break;
 		case dataObject.userData.SDtype === SD_DATA_TYPE.THREEJS:
 			break;

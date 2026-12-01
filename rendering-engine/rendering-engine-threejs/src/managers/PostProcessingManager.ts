@@ -31,6 +31,7 @@ import {
 	type ISelectiveBloomEffectDefinition,
 	type ISepiaEffectDefinition,
 	type ISSAOEffectDefinition,
+	type ISSREffectDefinition,
 	type ITiltShiftEffectDefinition,
 	type IVignetteEffectDefinition,
 	POST_PROCESSING_EFFECT_TYPE,
@@ -41,6 +42,7 @@ import {
 	BlendFunction,
 	BloomEffect,
 	ChromaticAberrationEffect,
+	CopyPass,
 	DepthOfFieldEffect,
 	DotScreenEffect,
 	Effect,
@@ -54,6 +56,7 @@ import {
 	NoiseEffect,
 	OutlineEffect,
 	OverrideMaterialManager,
+	Pass,
 	PixelationEffect,
 	RenderPass,
 	ScanlineEffect,
@@ -75,12 +78,87 @@ import {HBAOEffect} from "./postprocessing/ao/hbao/HBAOEffect";
 import {PoissionDenoisePass} from "./postprocessing/ao/poissionDenoise/PoissionDenoisePass";
 import {SSAOEffect} from "./postprocessing/ao/ssao/SSAOEffect";
 import {BackgroundMaskedBloomEffect} from "./postprocessing/effects/bloom/BackgroundMaskedBloomEffect";
-import {HighlightBloomEffect} from "./postprocessing/effects/bloom/HighlightBloomEffect";
+import {applyDualFilterBloom} from "./postprocessing/effects/bloom/DualFilterBloom";
+import {
+	DEFAULT_HIGHLIGHT_LIMIT,
+	HighlightBloomEffect,
+} from "./postprocessing/effects/bloom/HighlightBloomEffect";
 import {ToneMappingEffect} from "./postprocessing/effects/tone-mapping/ToneMappingEffect";
 import {GodRaysManager} from "./postprocessing/GodRaysManager";
+import {HdrAccumulationPass} from "./postprocessing/HdrAccumulationPass";
 import {OutlineManager} from "./postprocessing/OutlineManager";
 import {SelectiveBloomManager} from "./postprocessing/SelectiveBloomManager";
 import {SSAARenderPass} from "./postprocessing/SSAARenderPass";
+import {SSREffect} from "./postprocessing/ssr/SSREffect";
+
+/**
+ * The blend function of a bloom: an explicit one wins; in a half-float (HDR)
+ * composer an unset one adds the bloom, because SCREEN removes light from
+ * pixels brighter than 1; 8-bit buffers keep the library default SCREEN (the
+ * old look).
+ */
+export const resolveBloomBlendFunction = (
+	explicit: BlendFunction | undefined,
+	halfFloat: boolean,
+): BlendFunction | undefined =>
+	explicit ?? (halfFloat ? BlendFunction.ADD : undefined);
+
+/**
+ * The SMAA/FXAA pass of the composer. While `skip` returns true it leaves the
+ * buffers alone (the way {@link HdrAccumulationPass} does when inactive), so the
+ * next pass reads the image the pass would have anti-aliased.
+ */
+class AntiAliasingPass extends EffectPass {
+	private _copyPass?: CopyPass;
+
+	constructor(
+		camera: THREE.Camera,
+		effect: Effect,
+		private readonly _skip: () => boolean,
+	) {
+		super(camera, effect);
+	}
+
+	public dispose(): void {
+		this._copyPass?.dispose();
+		super.dispose();
+	}
+
+	public render(
+		renderer: THREE.WebGLRenderer,
+		inputBuffer: THREE.WebGLRenderTarget,
+		outputBuffer: THREE.WebGLRenderTarget,
+		deltaTime?: number,
+		stencilTest?: boolean,
+	): void {
+		if (!this._skip()) {
+			this.needsSwap = true;
+			super.render(
+				renderer,
+				inputBuffer,
+				outputBuffer,
+				deltaTime,
+				stencilTest,
+			);
+			return;
+		}
+		this.needsSwap = false;
+		// the last pass shows the image (no tone mapping after it)
+		if (this.renderToScreen) {
+			if (!this._copyPass) {
+				this._copyPass = new CopyPass();
+				this._copyPass.renderToScreen = true;
+				// the precision of the half-float input, as the effect pass reads it
+				this._copyPass.initialize(
+					renderer,
+					false,
+					inputBuffer.texture.type,
+				);
+			}
+			this._copyPass.render(renderer, inputBuffer, null);
+		}
+	}
+}
 
 export class PostProcessingManager implements IManager {
 	// #region Properties (23)
@@ -90,6 +168,7 @@ export class PostProcessingManager implements IManager {
 	private readonly _systemInfo: SystemInfo = SystemInfo.instance;
 	private readonly _uuidGenerator: UuidGenerator = UuidGenerator.instance;
 
+	private _antiAliasingOnAccumulation: boolean = true;
 	private _antiAliasingTechnique: ANTI_ALIASING_TECHNIQUE =
 		ANTI_ALIASING_TECHNIQUE.SMAA;
 	private _antiAliasingTechniqueMobile: ANTI_ALIASING_TECHNIQUE =
@@ -108,12 +187,21 @@ export class PostProcessingManager implements IManager {
 	private _enablePostProcessingOnMobile: boolean = true;
 	// an AO effect in "shading" mode: it is not composited by an effect pass,
 	// the materials apply it to their indirect light instead
-	private _shadingAOEffect?: {token: string; effect: AOEffect};
+	private _shadingAOEffect?: {
+		token: string;
+		effect: AOEffect;
+		uniformSpecular: boolean;
+	};
+	// the screen space reflections, also applied by the materials
+	private _ssrEffect?: {token: string; effect: SSREffect};
 	private _fxaaEffect?: FXAAEffect;
 	private _godRaysManagers: {
 		[key: string]: GodRaysManager;
 	} = {};
 	private _hdr: boolean = false;
+	private _hdrAccumulation: boolean = false;
+	private _hdrAccumulationActive: boolean = false;
+	private _hdrAccumulationPass?: HdrAccumulationPass;
 	private _initialized: boolean = false;
 	private _lastSize?: {width: number; height: number};
 	private readonly _logger: Logger = Logger.instance;
@@ -157,11 +245,29 @@ export class PostProcessingManager implements IManager {
 
 	// #region Public Getters And Setters (16)
 
+	/**
+	 * Whether the SMAA/FXAA pass also runs on the HDR mean of a still view
+	 * (accumulationMode "hdr") once it holds two or more frames. With false
+	 * the jittered frames are the only anti-aliasing of the still image; the
+	 * first frame and the frames drawn while the camera moves keep the pass,
+	 * and so does every frame with a composited AO or an outline effect, which
+	 * are drawn after the mean from the last frame alone.
+	 */
+	public get antiAliasingOnAccumulation(): boolean {
+		return this._antiAliasingOnAccumulation;
+	}
+
+	public set antiAliasingOnAccumulation(value: boolean) {
+		if (this._antiAliasingOnAccumulation !== value) this.recordChange();
+		this._antiAliasingOnAccumulation = value;
+	}
+
 	public get antiAliasingTechnique(): ANTI_ALIASING_TECHNIQUE {
 		return this._antiAliasingTechnique;
 	}
 
 	public set antiAliasingTechnique(value: ANTI_ALIASING_TECHNIQUE) {
+		if (this._antiAliasingTechnique !== value) this.recordChange();
 		this._antiAliasingTechnique = value;
 		this.changeEffectPass();
 	}
@@ -171,6 +277,7 @@ export class PostProcessingManager implements IManager {
 	}
 
 	public set antiAliasingTechniqueMobile(value: ANTI_ALIASING_TECHNIQUE) {
+		if (this._antiAliasingTechniqueMobile !== value) this.recordChange();
 		this._antiAliasingTechniqueMobile = value;
 
 		// we don't allow SSAA on mobile devices anymore as it is too slow
@@ -185,8 +292,15 @@ export class PostProcessingManager implements IManager {
 	}
 
 	public get effects(): {token: string; effect: Effect}[] {
-		return this._shadingAOEffect
-			? [...this._effects, this._shadingAOEffect]
+		const shading: {token: string; effect: Effect}[] = [];
+		if (this._shadingAOEffect)
+			shading.push({
+				token: this._shadingAOEffect.token,
+				effect: this._shadingAOEffect.effect,
+			});
+		if (this._ssrEffect) shading.push(this._ssrEffect);
+		return shading.length > 0
+			? [...this._effects, ...shading]
 			: this._effects;
 	}
 
@@ -195,7 +309,12 @@ export class PostProcessingManager implements IManager {
 	}
 
 	public set enablePostProcessingOnMobile(value: boolean) {
+		const changed = this._enablePostProcessingOnMobile !== value;
+		if (changed) this.recordChange();
 		this._enablePostProcessingOnMobile = value;
+		// clears the built effects when turned off, builds them when turned on
+		if (changed && this._systemInfo.isMobile === true)
+			this.changeEffectPass();
 	}
 
 	public get godRaysManagers(): {
@@ -210,6 +329,7 @@ export class PostProcessingManager implements IManager {
 
 	public set hdr(value: boolean) {
 		if (this._hdr === value) return;
+		this.recordChange();
 		this._hdr = value;
 
 		const oldComposer = this._composer;
@@ -224,8 +344,97 @@ export class PostProcessingManager implements IManager {
 		this.changeEffectPass();
 	}
 
+	/**
+	 * Whether still frames are averaged in the HDR buffer, before the
+	 * effects and the tone mapping (accumulationMode "hdr").
+	 */
+	public get hdrAccumulation(): boolean {
+		return this._hdrAccumulation;
+	}
+
+	public set hdrAccumulation(value: boolean) {
+		if (this._hdrAccumulation === value) return;
+		this._hdrAccumulation = value;
+		this.changeEffectPass();
+	}
+
+	/**
+	 * Whether the frames rendered with post-processing can be averaged in
+	 * the HDR buffer, see {@link beginHdrAccumulation}.
+	 */
+	public get hdrAccumulationAvailable(): boolean {
+		return this._hdrAccumulationPass !== undefined;
+	}
+
+	/**
+	 * The number of frames in the HDR mean. A rebuild of the passes starts a
+	 * new mean, so it can be lower than the number of frames drawn.
+	 */
+	public get hdrAccumulationCount(): number {
+		return this._hdrAccumulationPass?.count ?? 0;
+	}
+
+	/**
+	 * Adds the frames rendered from now on to the HDR mean, until
+	 * {@link endHdrAccumulation}. The effects and the tone mapping then run
+	 * on the mean. With `restart`, the next frame starts a new mean.
+	 */
+	public beginHdrAccumulation(restart: boolean): void {
+		this._hdrAccumulationActive = true;
+		this._hdrAccumulationPass?.begin(restart);
+	}
+
+	/** Renders the following frames on their own again. */
+	public endHdrAccumulation(): void {
+		this._hdrAccumulationActive = false;
+		this._hdrAccumulationPass?.end();
+	}
+
 	public get initialized(): boolean {
 		return this._initialized;
+	}
+
+	/**
+	 * Whether the picture of the effects differs from frame to frame on a
+	 * still scene (SS-10688). Ambient occlusion varies its noise per frame,
+	 * reflections read the previous frame, the noise effect is random and a
+	 * pulsing outline depends on time. Manual passes are treated as changing.
+	 * Bloom, outline, vignette, colour adjustments and the like draw the same
+	 * picture every frame.
+	 */
+	public get effectsChangeBetweenFrames(): boolean {
+		return (
+			this._manualPostProcessing ||
+			this._effectDefinitions.some(({definition}) => {
+				switch (definition.type) {
+					case POST_PROCESSING_EFFECT_TYPE.BLOOM:
+					case POST_PROCESSING_EFFECT_TYPE.CHROMATIC_ABERRATION:
+					case POST_PROCESSING_EFFECT_TYPE.DEPTH_OF_FIELD:
+					case POST_PROCESSING_EFFECT_TYPE.DOT_SCREEN:
+					case POST_PROCESSING_EFFECT_TYPE.GOD_RAYS:
+					case POST_PROCESSING_EFFECT_TYPE.GRID:
+					case POST_PROCESSING_EFFECT_TYPE.HUE_SATURATION:
+					case POST_PROCESSING_EFFECT_TYPE.PIXELATION:
+					case POST_PROCESSING_EFFECT_TYPE.SCANLINE:
+					case POST_PROCESSING_EFFECT_TYPE.SELECTIVE_BLOOM:
+					case POST_PROCESSING_EFFECT_TYPE.SEPIA:
+					case POST_PROCESSING_EFFECT_TYPE.TILT_SHIFT:
+					case POST_PROCESSING_EFFECT_TYPE.VIGNETTE:
+						return false;
+					case POST_PROCESSING_EFFECT_TYPE.OUTLINE:
+						return (
+							((<IOutlineEffectDefinition>definition).properties
+								?.pulseSpeed || 0) > 0
+						);
+					case POST_PROCESSING_EFFECT_TYPE.HBAO:
+					case POST_PROCESSING_EFFECT_TYPE.SSAO:
+					case POST_PROCESSING_EFFECT_TYPE.SSR:
+					case POST_PROCESSING_EFFECT_TYPE.NOISE:
+					default:
+						return true;
+				}
+			})
+		);
 	}
 
 	public get manualPostProcessing(): boolean {
@@ -233,13 +442,26 @@ export class PostProcessingManager implements IManager {
 	}
 
 	public set manualPostProcessing(value: boolean) {
+		const changed = this._manualPostProcessing !== value;
+		if (changed) this.recordChange();
 		this._manualPostProcessing = value;
 		if (this._composer && this._manualPostProcessing === true) {
+			// the passes built so far are ours, later ones are the user's
+			if (changed)
+				for (let i = 0; i < this._composer.passes.length; i++)
+					this._composer.passes[i].dispose();
 			this._composer.removeAllPasses();
+			this._hdrAccumulationPass?.dispose();
+			this._hdrAccumulationPass = undefined;
 			this._renderingEngine.materialLoader.setScreenSpaceAmbientOcclusion(
 				false,
 			);
+			this._renderingEngine.materialLoader.setScreenSpaceReflections(
+				false,
+			);
 		}
+		// clears the built effects when turned on, builds them when turned off
+		if (changed) this.changeEffectPass();
 	}
 
 	public get outlineManagers(): {
@@ -305,6 +527,7 @@ export class PostProcessingManager implements IManager {
 	}
 
 	public set ssaaSampleLevel(value: number) {
+		if (this.ssaaSampleLevel !== value) this.recordChange();
 		if (this._ssaaRenderPass) this._ssaaRenderPass.sampleLevel = value;
 	}
 
@@ -318,6 +541,7 @@ export class PostProcessingManager implements IManager {
 	): string {
 		const token = t || this._uuidGenerator.create();
 		this._effectDefinitions.push({token, definition});
+		this.recordChange();
 
 		switch (definition.type) {
 			case POST_PROCESSING_EFFECT_TYPE.GOD_RAYS:
@@ -352,6 +576,7 @@ export class PostProcessingManager implements IManager {
 			case POST_PROCESSING_EFFECT_TYPE.NOISE:
 			case POST_PROCESSING_EFFECT_TYPE.PIXELATION:
 			case POST_PROCESSING_EFFECT_TYPE.SSAO:
+			case POST_PROCESSING_EFFECT_TYPE.SSR:
 			case POST_PROCESSING_EFFECT_TYPE.SCANLINE:
 			case POST_PROCESSING_EFFECT_TYPE.SEPIA:
 			case POST_PROCESSING_EFFECT_TYPE.TILT_SHIFT:
@@ -385,6 +610,12 @@ export class PostProcessingManager implements IManager {
 		this.hdr =
 			(settingsEngine.settings.postprocessing as {hdr?: boolean}).hdr ??
 			false;
+		this.antiAliasingOnAccumulation =
+			(
+				settingsEngine.settings.postprocessing as {
+					antiAliasingOnAccumulation?: boolean;
+				}
+			).antiAliasingOnAccumulation !== false;
 
 		this._effectDefinitions = [];
 		const effects = settingsEngine.settings.postprocessing.effects;
@@ -400,6 +631,7 @@ export class PostProcessingManager implements IManager {
 			});
 		}
 		this._suspendEffectPassUpdate = false;
+		this.recordChange();
 		this.changeEffectPass();
 	}
 
@@ -411,7 +643,34 @@ export class PostProcessingManager implements IManager {
 				this._enablePostProcessingOnMobile === false) ||
 			this._manualPostProcessing
 		) {
+			// the passes are not built here, the frames are averaged on the canvas
+			// With manual post-processing the passes of the composer are the
+			// user's, the setter removed ours. Otherwise the composer is not
+			// rendered, so the passes built before the switch go as well.
+			if (!this._manualPostProcessing) {
+				for (let i = 0; i < this._composer.passes.length; i++)
+					this._composer.passes[i].dispose();
+				this._composer.removeAllPasses();
+			}
+			// effects built before the switch are no longer part of the
+			// render: getEffect returns undefined for them
+			this.disposeEffects();
+			for (const token in this._outlineManagers)
+				this._outlineManagers[token].detachEffects();
+			for (const token in this._selectiveBloomManagers)
+				this._selectiveBloomManagers[token].detachEffect();
+			this._effectPasses = [];
+			if (this._continuousRenderingToken !== undefined) {
+				this._renderingEngine.removeFlag(
+					this._continuousRenderingToken,
+				);
+				this._continuousRenderingToken = undefined;
+			}
+			this._hdrAccumulationPass = undefined;
 			this._renderingEngine.materialLoader.setScreenSpaceAmbientOcclusion(
+				false,
+			);
+			this._renderingEngine.materialLoader.setScreenSpaceReflections(
 				false,
 			);
 			return;
@@ -431,17 +690,8 @@ export class PostProcessingManager implements IManager {
 			this.addPassToEffectComposer(this._renderPass!);
 		}
 
-		// remove the effects where the tokens are not in the effectDefinitions
-		this._effects.forEach((e) => {
-			// Clear selection layer bits from meshes before disposing,
-			// otherwise stale layer bits remain on meshes and get picked up
-			// when layers are reused by newly created effects.
-			if (e.effect instanceof OutlineEffect) e.effect.selection.clear();
-			e.effect.dispose();
-		});
-		this._effects = [];
-		this._shadingAOEffect?.effect.dispose();
-		this._shadingAOEffect = undefined;
+		// the effects are built again from the effectDefinitions
+		this.disposeEffects();
 
 		for (let i = 0; i < this._effectDefinitions.length; i++) {
 			switch (this._effectDefinitions[i].definition.type) {
@@ -456,7 +706,12 @@ export class PostProcessingManager implements IManager {
 						// with highlightsOnly, unset values default to the highlight
 						// bloom values, otherwise they are passed through unchanged
 						const bloomOptions = {
-							blendFunction: properties.blendFunction,
+							blendFunction: resolveBloomBlendFunction(
+								properties.blendFunction,
+								// the same check as createComposer, the composer may not exist yet
+								this._hdr &&
+									this.isHalfFloatRenderingSupported(),
+							),
 							luminanceThreshold: highlightsOnly
 								? (properties.luminanceThreshold ?? 1)
 								: properties.luminanceThreshold,
@@ -469,17 +724,24 @@ export class PostProcessingManager implements IManager {
 							intensity: properties.intensity,
 							kernelSize: properties.kernelSize,
 						};
+						const bloomEffect =
+							properties.backgroundBloom === false
+								? new BackgroundMaskedBloomEffect(
+										bloomOptions,
+										highlightsOnly,
+										properties.highlightLimit,
+									)
+								: highlightsOnly
+									? new HighlightBloomEffect(
+											bloomOptions,
+											properties.highlightLimit,
+										)
+									: new BloomEffect(bloomOptions);
+						if (properties.filter === "dualFilter")
+							applyDualFilterBloom(bloomEffect);
 						this._effects.push({
 							token: this._effectDefinitions[i].token,
-							effect:
-								properties.backgroundBloom === false
-									? new BackgroundMaskedBloomEffect(
-											bloomOptions,
-											highlightsOnly,
-										)
-									: highlightsOnly
-										? new HighlightBloomEffect(bloomOptions)
-										: new BloomEffect(bloomOptions),
+							effect: bloomEffect,
 						});
 					}
 					break;
@@ -722,6 +984,7 @@ export class PostProcessingManager implements IManager {
 							this._effectDefinitions[i].token,
 							hbaoEffect,
 							properties.mode,
+							properties.specularOcclusion,
 						);
 					}
 					break;
@@ -901,6 +1164,62 @@ export class PostProcessingManager implements IManager {
 					}
 					break;
 
+				case POST_PROCESSING_EFFECT_TYPE.SSR:
+					{
+						// only one reflection effect, WebGL 2 only, and only on
+						// mobile devices when asked for
+						if (
+							this._ssrEffect ||
+							this._renderingEngine.renderer.capabilities
+								.isWebGL2 === false
+						)
+							break;
+						const definition: ISSREffectDefinition = this
+							._effectDefinitions[i]
+							.definition as ISSREffectDefinition;
+						const properties = definition.properties || {};
+						if (
+							this._systemInfo.isMobile === true &&
+							properties.enableOnMobile !== true
+						)
+							break;
+						// the same scene scale as the AO distance
+						const sceneSizeFactor = this._sceneExtents / 10.0;
+						// no ray to march: an empty scene or a distance of 0
+						if (!((properties.distance ?? 2) * sceneSizeFactor > 0))
+							break;
+						this._ssrEffect = {
+							token: this._effectDefinitions[i].token,
+							effect: new SSREffect({
+								intensity: properties.intensity ?? 1,
+								maxRoughness: properties.maxRoughness ?? 0.3,
+								steps: Math.max(
+									1,
+									Math.min(
+										64,
+										Math.round(properties.steps ?? 16),
+									),
+								),
+								maxDistance:
+									(properties.distance ?? 2) *
+									sceneSizeFactor,
+								thickness:
+									(properties.thickness ?? 0.2) *
+									sceneSizeFactor,
+								compositing:
+									properties.compositing === "specular"
+										? "specular"
+										: "radiance",
+								refineHits: properties.refineHits !== false,
+								tracer:
+									properties.tracer === "screen"
+										? "screen"
+										: "view",
+							}),
+						};
+					}
+					break;
+
 				case POST_PROCESSING_EFFECT_TYPE.SSAO:
 					{
 						// we currently do not support devices with WebGL 1: https://shapediver.atlassian.net/browse/SS-7069
@@ -918,6 +1237,9 @@ export class PostProcessingManager implements IManager {
 						// we adjust the scene size slightly to make the factor fit our requirements
 						// with this adjusted factor, a distance value of 1 fits well as a default
 						const sceneSizeFactor = this._sceneExtents / 50.0;
+						const saoRadius =
+							((properties.distance ?? 1) * this._sceneExtents) /
+							4;
 						const ssaoEffect = new SSAOEffect(
 							this._composer,
 							this._renderingEngine.camera,
@@ -981,6 +1303,14 @@ export class PostProcessingManager implements IManager {
 									properties.samples !== undefined
 										? properties.samples
 										: 16,
+								algorithm: properties.algorithm ?? "hemisphere",
+								// with "sao", distance 1 is a quarter of the scene's bounding-box diagonal,
+								// the radius the reference renderer uses for its scene size;
+								// the hemisphere SSAO keeps distance * sceneExtents / 50
+								saoRadius:
+									Number.isFinite(saoRadius) && saoRadius > 0
+										? saoRadius
+										: 0,
 							},
 						);
 
@@ -990,6 +1320,7 @@ export class PostProcessingManager implements IManager {
 							this._effectDefinitions[i].token,
 							ssaoEffect,
 							properties.mode,
+							properties.specularOcclusion,
 						);
 					}
 					break;
@@ -1117,16 +1448,11 @@ export class PostProcessingManager implements IManager {
 		// needsDepthBlit. The SSAA pass doesn't set it, so enable it only when the
 		// background-masked bloom needs depth (enabling it always would change
 		// existing SSAA renders of other depth-based effects).
-		this._ssaaRenderPass!.needsDepthBlit = this._effects.some(
-			(e) => e.effect instanceof BackgroundMaskedBloomEffect,
-		);
-
-		const effectArray = this._effects.map((v) => v.effect);
-		if (antiAliasingTechnique === ANTI_ALIASING_TECHNIQUE.FXAA) {
-			effectArray.unshift(this._fxaaEffect!);
-		} else if (antiAliasingTechnique === ANTI_ALIASING_TECHNIQUE.SMAA) {
-			effectArray.unshift(this._smaaEffect!);
-		}
+		this._ssaaRenderPass!.needsDepthBlit =
+			this._ssrEffect !== undefined ||
+			this._effects.some(
+				(e) => e.effect instanceof BackgroundMaskedBloomEffect,
+			);
 
 		this._effectPasses = [];
 		/**
@@ -1147,11 +1473,34 @@ export class PostProcessingManager implements IManager {
 			this.addPassToEffectComposer(effectPass);
 		}
 
-		// the AO of the "shading" mode is rendered before the scene, the materials read it
 		const materialLoader = this._renderingEngine.materialLoader;
+
+		// the reflections read the color and depth of the previous frame: one
+		// pass right after the scene keeps them, one before the scene sets the
+		// uniforms. The scene's render pass is the first pass at this point.
+		const ssrEffect = this._ssrEffect as
+			| {token: string; effect: SSREffect}
+			| undefined;
+		if (ssrEffect) {
+			const passes = ssrEffect.effect.createPasses(
+				materialLoader.screenSSRUniforms,
+			);
+			this.addPassToEffectComposer(passes.after, 1);
+			this.addPassToEffectComposer(passes.before, 0);
+			materialLoader.setScreenSpaceReflections(
+				true,
+				ssrEffect.effect.options.compositing === "specular",
+				ssrEffect.effect.options.refineHits,
+				ssrEffect.effect.options.tracer === "screen",
+			);
+		} else {
+			materialLoader.setScreenSpaceReflections(false);
+		}
+
+		// the AO of the "shading" mode is rendered before the scene, the materials read it
 		// the effect is set while the definitions are processed above
 		const shadingAOEffect = this._shadingAOEffect as
-			| {token: string; effect: AOEffect}
+			| {token: string; effect: AOEffect; uniformSpecular: boolean}
 			| undefined;
 		if (shadingAOEffect) {
 			this.addPassToEffectComposer(
@@ -1161,26 +1510,82 @@ export class PostProcessingManager implements IManager {
 				),
 				0,
 			);
-			materialLoader.setScreenSpaceAmbientOcclusion(true);
+			materialLoader.setScreenSpaceAmbientOcclusion(
+				true,
+				shadingAOEffect.uniformSpecular,
+			);
 		} else {
 			materialLoader.setScreenSpaceAmbientOcclusion(false);
 		}
 
-		// for the AO effects we need to add a separate AA pass at the end that anti-aliases the AO effect
+		// accumulationMode "hdr": average the still frames right after the
+		// scene (and after the reflections kept the single frame), before the
+		// effects and the tone mapping. Only with HDR buffers, otherwise the
+		// frames are averaged on the canvas.
+		this._hdrAccumulationPass = undefined;
 		if (
-			this._effectDefinitions.find(
-				(e) =>
-					e.definition.type === POST_PROCESSING_EFFECT_TYPE.HBAO ||
-					e.definition.type === POST_PROCESSING_EFFECT_TYPE.SSAO,
-			)
+			this._hdrAccumulation &&
+			this._composer.inputBuffer.texture.type === THREE.HalfFloatType
 		) {
-			// respect the AA choice if one of the effects was selected, use SMAA otherwise
+			const scenePass =
+				antiAliasingTechnique === ANTI_ALIASING_TECHNIQUE.SSAA
+					? this._ssaaRenderPass!
+					: this._renderPass!;
+			const sceneIndex = this._composer.passes.indexOf(scenePass);
+			if (sceneIndex !== -1) {
+				const pass = new HdrAccumulationPass();
+				// rebuilt while a frame is drawn (camera change): a new mean
+				if (this._hdrAccumulationActive) pass.begin(true);
+				this.addPassToEffectComposer(
+					pass,
+					sceneIndex + (ssrEffect ? 2 : 1),
+				);
+				this._hdrAccumulationPass = pass;
+			}
+		}
+
+		// The only anti-aliasing pass of the composer ("ssaa" renders the scene
+		// supersampled instead): after the effects, before the tone mapping.
+		// "smaa" and "fxaa" always get it. The AO effects also need it to
+		// anti-alias the composited AO, with SMAA unless "fxaa" is chosen, even
+		// with "none" or "ssaa". In the "shading" mode the AO is not composited,
+		// so there "none" gives no pass.
+		const aoShadingOnly =
+			!!this._shadingAOEffect &&
+			!this._effects.some((e) => e.effect instanceof AOEffect);
+		const hasAO = this._effectDefinitions.some(
+			(e) =>
+				e.definition.type === POST_PROCESSING_EFFECT_TYPE.HBAO ||
+				e.definition.type === POST_PROCESSING_EFFECT_TYPE.SSAO,
+		);
+		if (
+			antiAliasingTechnique === ANTI_ALIASING_TECHNIQUE.SMAA ||
+			antiAliasingTechnique === ANTI_ALIASING_TECHNIQUE.FXAA ||
+			(hasAO &&
+				!(
+					antiAliasingTechnique === ANTI_ALIASING_TECHNIQUE.NONE &&
+					aoShadingOnly
+				))
+		) {
+			// antiAliasingOnAccumulation false: not on a mean of 2 or more
+			// frames. A composited AO and an outline are drawn after the mean
+			// from the last frame alone, so they keep the pass.
+			const aliasedAfterMean = this._effects.some(
+				(e) =>
+					e.effect instanceof AOEffect ||
+					e.effect instanceof OutlineEffect,
+			);
 			this.addPassToEffectComposer(
-				new EffectPass(
+				new AntiAliasingPass(
 					this._renderingEngine.camera,
 					antiAliasingTechnique === ANTI_ALIASING_TECHNIQUE.FXAA
 						? this._fxaaEffect!
 						: this._smaaEffect!,
+					() =>
+						!this._antiAliasingOnAccumulation &&
+						!aliasedAfterMean &&
+						this._hdrAccumulationActive &&
+						(this._hdrAccumulationPass?.count ?? 0) >= 2,
 				),
 			);
 		}
@@ -1230,14 +1635,32 @@ export class PostProcessingManager implements IManager {
 		}
 	}
 
+	/** Disposes the built effects and forgets them. */
+	private disposeEffects(): void {
+		this._effects.forEach((e) => {
+			// Clear selection layer bits from meshes before disposing,
+			// otherwise stale layer bits remain on meshes and get picked up
+			// when layers are reused by newly created effects.
+			if (e.effect instanceof OutlineEffect) e.effect.selection.clear();
+			e.effect.dispose();
+		});
+		this._effects = [];
+		this._shadingAOEffect?.effect.dispose();
+		this._shadingAOEffect = undefined;
+		this._ssrEffect?.effect.dispose();
+		this._ssrEffect = undefined;
+	}
+
 	public getDefaultEffectProperties(type: POST_PROCESSING_EFFECT_TYPE) {
 		switch (type) {
 			case POST_PROCESSING_EFFECT_TYPE.BLOOM:
 				return {
 					backgroundBloom: true,
 					blendFunction: BlendFunction.ADD,
+					filter: "mipmap",
 					intensity: 1.0,
 					kernelSize: KernelSize.LARGE,
+					highlightLimit: DEFAULT_HIGHLIGHT_LIMIT,
 					highlightsOnly: false,
 					luminanceSmoothing: 0.025,
 					luminanceThreshold: 0.9,
@@ -1347,6 +1770,18 @@ export class PostProcessingManager implements IManager {
 					normalPhi: 3.25,
 					samples: 16,
 				};
+			case POST_PROCESSING_EFFECT_TYPE.SSR:
+				return {
+					intensity: 1,
+					maxRoughness: 0.3,
+					steps: 16,
+					distance: 2,
+					thickness: 0.2,
+					compositing: "radiance",
+					refineHits: true,
+					tracer: "view",
+					enableOnMobile: false,
+				};
 			case POST_PROCESSING_EFFECT_TYPE.SCANLINE:
 				return {
 					blendFunction: BlendFunction.OVERLAY,
@@ -1397,8 +1832,10 @@ export class PostProcessingManager implements IManager {
 		return;
 	}
 
-	public getEffect(token: string): Effect {
-		return this.effects.find((e) => e.token === token)!.effect;
+	public getEffect(token: string): Effect | undefined {
+		// undefined for effects that were not created on this device
+		// (e.g. skipped on mobile or WebGL 1) and for unknown tokens
+		return this.effects.find((e) => e.token === token)?.effect;
 	}
 
 	public getEffectTokens(): {[key: string]: POST_PROCESSING_EFFECT_TYPE} {
@@ -1427,6 +1864,8 @@ export class PostProcessingManager implements IManager {
 							properties: {
 								backgroundBloom: properties.backgroundBloom,
 								blendFunction: properties.blendFunction,
+								filter: properties.filter,
+								highlightLimit: properties.highlightLimit,
 								highlightsOnly: properties.highlightsOnly,
 								luminanceThreshold:
 									properties.luminanceThreshold,
@@ -1548,6 +1987,7 @@ export class PostProcessingManager implements IManager {
 								rings: properties.rings,
 								lumaPhi: properties.lumaPhi,
 								mode: properties.mode,
+								specularOcclusion: properties.specularOcclusion,
 								excludeGems: properties.excludeGems,
 								depthPhi: properties.depthPhi,
 								normalPhi: properties.normalPhi,
@@ -1634,10 +2074,36 @@ export class PostProcessingManager implements IManager {
 								rings: properties.rings,
 								lumaPhi: properties.lumaPhi,
 								mode: properties.mode,
+								specularOcclusion: properties.specularOcclusion,
+								algorithm: properties.algorithm,
 								excludeGems: properties.excludeGems,
 								depthPhi: properties.depthPhi,
 								normalPhi: properties.normalPhi,
 								samples: properties.samples,
+							},
+						});
+					}
+					break;
+
+				case POST_PROCESSING_EFFECT_TYPE.SSR:
+					{
+						const definition: ISSREffectDefinition = this
+							._effectDefinitions[i]
+							.definition as ISSREffectDefinition;
+						const properties = definition.properties || {};
+						effects.push({
+							type: POST_PROCESSING_EFFECT_TYPE.SSR,
+							token: this._effectDefinitions[i].token,
+							properties: {
+								intensity: properties.intensity,
+								maxRoughness: properties.maxRoughness,
+								steps: properties.steps,
+								distance: properties.distance,
+								thickness: properties.thickness,
+								compositing: properties.compositing,
+								refineHits: properties.refineHits,
+								tracer: properties.tracer,
+								enableOnMobile: properties.enableOnMobile,
 							},
 						});
 					}
@@ -1776,11 +2242,13 @@ export class PostProcessingManager implements IManager {
 		const effectToRemove = this._effectDefinitions.find(
 			(e) => e.token === token,
 		);
-		if (effectToRemove)
+		if (effectToRemove) {
 			this._effectDefinitions.splice(
 				this._effectDefinitions.indexOf(effectToRemove),
 				1,
 			);
+			this.recordChange();
+		}
 
 		if (this._godRaysManagers[token]) {
 			delete this._godRaysManagers[token];
@@ -1799,8 +2267,34 @@ export class PostProcessingManager implements IManager {
 		return true;
 	}
 
-	public render(deltaTime: number, camera: THREE.Camera) {
+	/**
+	 * Something in the scene changed: the screen-space reflections must not
+	 * reflect the frame before the change.
+	 */
+	public invalidateHistory(): void {
+		this._ssrEffect?.effect.invalidate();
+	}
+
+	/**
+	 * Whether the next frames leave the ambient occlusion out (SS-10553,
+	 * set by the rendering manager while the camera moves).
+	 */
+	public ambientOcclusionSuspended = false;
+
+	/**
+	 * @param single true when this frame is drawn on its own (a screenshot),
+	 * not as one frame of the render loop
+	 */
+	public render(deltaTime: number, camera: THREE.Camera, single = false) {
 		if (!this._composer) return;
+
+		// SS-10553: set on every frame, effects may have been added since
+		for (const e of this._effects)
+			if (e.effect instanceof AOEffect)
+				e.effect.suspended = this.ambientOcclusionSuspended;
+		if (this._shadingAOEffect)
+			this._shadingAOEffect.effect.suspended =
+				this.ambientOcclusionSuspended;
 
 		const cameraId = `${camera.id}_${camera.type}${camera.type === "PerspectiveCamera" ? "" : "_" + camera.up.toArray().toString()}`;
 		if (cameraId !== this._currentCameraId) {
@@ -1828,6 +2322,16 @@ export class PostProcessingManager implements IManager {
 				? 1
 				: 0;
 		this._composer.render();
+		// The reflections read the previous frame. Draw the frame again when
+		// it had none (new effect, resize), and for a single frame such as a
+		// screenshot, whose previous frame may show the scene before a change.
+		const ssrState = this._ssrEffect?.effect.takeFrameState() ?? "none";
+		if (ssrState === "invalid" || (single && ssrState === "valid")) {
+			// the HDR mean takes the second drawing of this frame only
+			this._hdrAccumulationPass?.discardLastFrame();
+			this._composer.render();
+			this._ssrEffect!.effect.takeFrameState();
+		}
 		GemMaterial.hdrOutputUniform.value = 0;
 
 		this._renderingEngine.renderer.toneMapping = currentToneMapping;
@@ -1873,6 +2377,11 @@ export class PostProcessingManager implements IManager {
 		// TODO: drop the cast once the @shapediver/viewer.settings pin includes settings 7.2
 		(settingsEngine.settings.postprocessing as {hdr?: boolean}).hdr =
 			this.hdr;
+		(
+			settingsEngine.settings.postprocessing as {
+				antiAliasingOnAccumulation?: boolean;
+			}
+		).antiAliasingOnAccumulation = this.antiAliasingOnAccumulation;
 		const effects = this.getPostProcessingEffectsArray();
 		// delete the tokens as we don't want to save them
 		effects.forEach((e) => delete e.token);
@@ -1918,6 +2427,11 @@ export class PostProcessingManager implements IManager {
 
 	// #region Private Methods (3)
 
+	/** Records a change of the post-processing in the scene state. */
+	private recordChange(): void {
+		this._renderingEngine.sceneTreeManager?.recordChannel("postProcessing");
+	}
+
 	private createComposer(): EffectComposer {
 		let frameBufferType: THREE.TextureDataType = THREE.UnsignedByteType;
 		if (this._hdr) {
@@ -1953,18 +2467,20 @@ export class PostProcessingManager implements IManager {
 		token: string,
 		effect: AOEffect,
 		mode: "composite" | "shading" | undefined,
+		specularOcclusion: "physical" | "uniform" | undefined,
 	) {
 		if (mode === "shading" && !this._shadingAOEffect) {
-			this._shadingAOEffect = {token, effect};
+			this._shadingAOEffect = {
+				token,
+				effect,
+				uniformSpecular: specularOcclusion === "uniform",
+			};
 		} else {
 			this._effects.push({token, effect});
 		}
 	}
 
-	private addPassToEffectComposer(
-		pass: EffectPass | RenderPass | SSAARenderPass | AOShadingPass,
-		index?: number,
-	) {
+	private addPassToEffectComposer(pass: Pass, index?: number) {
 		if (this._composer) {
 			try {
 				this._composer.addPass(pass, index);

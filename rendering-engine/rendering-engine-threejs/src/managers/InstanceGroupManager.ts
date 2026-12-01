@@ -48,6 +48,38 @@ interface InstanceGroup {
 const MATERIAL_OVERRIDE_PREFIX = "material-override:";
 
 /**
+ * Uploads one instance slot of an instance attribute in the next frame,
+ * instead of the whole attribute (SS-10564). Slots written one after the
+ * other (a group being filled) extend one range.
+ */
+function uploadSlot(attribute: THREE.BufferAttribute, index: number): void {
+	const size = attribute.itemSize;
+	const start = index * size;
+	const ranges = attribute.updateRanges;
+	const last = ranges[ranges.length - 1];
+	if (last !== undefined && last.start + last.count === start)
+		last.count += size;
+	else if (ranges.length >= MAX_UPLOAD_RANGES) {
+		// Ranges pile up while the mesh is not drawn (three.js clears them
+		// at the upload): one range over everything instead.
+		attribute.clearUpdateRanges();
+		attribute.addUpdateRange(0, attribute.array.length);
+	} else attribute.addUpdateRange(start, size);
+	attribute.needsUpdate = true;
+}
+
+/** Empty highlight meshes a group keeps for the next highlight. */
+const MAX_KEPT_OVERRIDE_MESHES = 4;
+
+/** More slot ranges than this upload the whole attribute. */
+const MAX_UPLOAD_RANGES = 64;
+
+/** Scratch objects of `_growBounds`. */
+const GROW_BOX = new THREE.Box3();
+const GROW_MATRIX = new THREE.Matrix4();
+const GROW_SPHERE = new THREE.Sphere();
+
+/**
  * Manages GPU-instanced meshes and their per-instance operations.
  *
  * Each group of primitives sharing the same geometry hash is represented by
@@ -63,7 +95,20 @@ export class InstanceGroupManager {
 	// #region Properties (3)
 
 	private readonly _groups = new Map<string, InstanceGroup>();
-	private _boundsDirty = false;
+	/**
+	 * Groups whose mesh bounds are recomputed at the next commit (over their
+	 * instances). A hide keeps the bounds and a show or move grows them by
+	 * the one instance (SS-10564): those groups are only loose, made exact
+	 * by {@link tightenBounds} at the next full scene update.
+	 */
+	private readonly _boundsDirtyGroups = new Set<InstanceGroup>();
+	/**
+	 * Effect meshes whose bounds are recomputed at the next commit, without
+	 * the rest of their group (a highlight moves one instance into one mesh).
+	 */
+	private readonly _boundsDirtyMeshes = new Set<THREE.InstancedMesh>();
+	/** Loose groups, with the number of loose updates since exact bounds. */
+	private readonly _looseGroups = new Map<InstanceGroup, number>();
 	private _suspendBoundsCommit = false;
 	// A tree node may contain more than one primitive. Keep those registrations
 	// separate: using only node.id makes every primitive after the first look like
@@ -161,6 +206,9 @@ export class InstanceGroupManager {
 			};
 			this._groups.set(groupKey, group);
 			this.instancedRoot.add(instancedMesh);
+			this._renderingEngine.renderingManager.requestCompile(
+				instancedMesh,
+			);
 		}
 
 		const nodeId = this._getNodeKey(node, geometry.id);
@@ -230,11 +278,11 @@ export class InstanceGroupManager {
 		group.count++;
 		group.defaultMesh.count = group.count;
 
-		group.defaultMesh.instanceMatrix.needsUpdate = true;
+		uploadSlot(group.defaultMesh.instanceMatrix, idx);
 		if (group.defaultMesh.instanceColor)
-			group.defaultMesh.instanceColor.needsUpdate = true;
+			uploadSlot(group.defaultMesh.instanceColor, idx);
 
-		this._boundsDirty = true;
+		this._growBounds(group, group.defaultMesh, matrix);
 		return group.defaultMesh;
 	}
 
@@ -251,6 +299,9 @@ export class InstanceGroupManager {
 		const group = this._groups.get(instanceHash);
 		if (!group) return false;
 
+		// The override is gone with the node: no other effect may move it
+		// into an override mesh while the effects are removed.
+		group.materialOverrides.delete(nodeId);
 		// Remove from effect first if applicable
 		const effectKeys = [...(group.nodeEffects.get(nodeId) ?? [])];
 		for (const effectKey of effectKeys)
@@ -287,10 +338,8 @@ export class InstanceGroupManager {
 		if (group.nodeMatrices.size === 0) {
 			this._disposeGroup(group);
 			this._groups.delete(instanceHash);
-			this._boundsDirty = true;
 			return true;
 		}
-		this._boundsDirty = true;
 		return false;
 	}
 
@@ -318,11 +367,17 @@ export class InstanceGroupManager {
 				effects.add(effectKey);
 				group.nodeEffects.set(nodeId, effects);
 				this._moveToEffectMesh(group, node, nodeId, effects);
+				// The occurrence is in another mesh now: the pick bounds
+				// hierarchy reads the slots again after a material change.
+				this._renderingEngine.sceneTreeManager.recordChannel(
+					"material",
+				);
 			}
 			const effectMesh = this._getEffectMesh(group, nodeId);
 			if (effectMesh && !meshes.includes(effectMesh))
 				meshes.push(effectMesh);
 		}
+		this.commitBounds();
 		return meshes;
 	}
 
@@ -338,7 +393,9 @@ export class InstanceGroupManager {
 				: undefined;
 			if (!group) continue;
 			this._removeKeyFromEffect(group, node, nodeId, effectKey);
+			this._renderingEngine.sceneTreeManager.recordChannel("material");
 		}
+		this.commitBounds();
 	}
 
 	/**
@@ -424,6 +481,9 @@ export class InstanceGroupManager {
 				`gpu-instance/${group.groupKey}`,
 			);
 			group.defaultMesh.material.needsUpdate = true;
+			this._renderingEngine.renderingManager.requestCompile(
+				group.defaultMesh,
+			);
 			group.effectMeshes.forEach((mesh) => {
 				if (mesh.userData.hasMaterialOverride) return;
 				this._disposeMaterial(mesh.material as THREE.Material);
@@ -435,6 +495,7 @@ export class InstanceGroupManager {
 					].join("|")}`,
 				);
 				(mesh.material as THREE.Material).needsUpdate = true;
+				this._renderingEngine.renderingManager.requestCompile(mesh);
 			});
 		});
 	}
@@ -444,13 +505,22 @@ export class InstanceGroupManager {
 	 * to the instances registered for the given GeometryData. The instances
 	 * move into their own effect batch carrying the override material, so the
 	 * rest of the group keeps its shared material.
+	 *
+	 * `material` is the loaded source material of the effect. The group
+	 * draws a clone of it, made once per (group, source material) and kept
+	 * when its batch empties, so the next highlight with the same effect
+	 * links no program and uploads no buffer of its own.
 	 */
 	public setMaterialOverride(
 		geometryId: string,
 		material: THREE.Material,
+		nodeKey?: string,
 	): void {
-		const effectKey = MATERIAL_OVERRIDE_PREFIX + geometryId;
-		for (const nodeId of this._nodeKeysByGeometry.get(geometryId) ?? []) {
+		// one effect per source material: the occurrences with the same
+		// effect share one mesh, and a node-less and a per-node call add and
+		// remove the same key
+		const effectKey = MATERIAL_OVERRIDE_PREFIX + material.uuid;
+		for (const nodeId of this._occurrenceKeys(geometryId, nodeKey)) {
 			const instanceHash = this._nodeToHash.get(nodeId);
 			const group = instanceHash
 				? this._groups.get(instanceHash)
@@ -458,26 +528,16 @@ export class InstanceGroupManager {
 			const node = group?.nodeRefs.get(nodeId);
 			if (!group || !node) continue;
 
-			group.materialOverrides.set(nodeId, material);
 			const effects = group.nodeEffects.get(nodeId) ?? new Set<string>();
+			// Override replaced while active: leave the old material's mesh.
+			const previous = group.materialOverrides.get(nodeId);
+			if (previous && previous !== material)
+				effects.delete(MATERIAL_OVERRIDE_PREFIX + previous.uuid);
+			group.materialOverrides.set(nodeId, material);
 			if (!effects.has(effectKey)) {
 				effects.add(effectKey);
 				group.nodeEffects.set(nodeId, effects);
 				this._moveToEffectMesh(group, node, nodeId, effects);
-			} else {
-				// Override replaced while active: swap the batch material.
-				const effectMesh = this._getEffectMesh(group, nodeId);
-				if (effectMesh && effectMesh.material !== material) {
-					this._disposeMaterial(
-						effectMesh.material as THREE.Material,
-					);
-					effectMesh.material = material;
-					this._trackMaterial(
-						material,
-						`gpu-instance/${group.groupKey}/${MATERIAL_OVERRIDE_PREFIX}${geometryId}`,
-					);
-					(effectMesh.material as THREE.Material).needsUpdate = true;
-				}
 			}
 		}
 		this.commitBounds();
@@ -497,6 +557,21 @@ export class InstanceGroupManager {
 				: undefined;
 			if (group) this._setNodeColor(group, nodeId, rgb);
 		}
+	}
+
+	/** The occurrences of a GeometryData: one when a node key is given, else all. */
+	private _occurrenceKeys(
+		geometryId: string,
+		nodeKey?: string,
+	): Iterable<string> {
+		const keys = this._nodeKeysByGeometry.get(geometryId);
+		if (nodeKey === undefined) return keys ?? [];
+		return keys?.has(nodeKey) ? [nodeKey] : [];
+	}
+
+	/** Whether the occurrence of the geometry under the node key is registered. */
+	public hasOccurrence(geometryId: string, nodeKey: string): boolean {
+		return this._nodeKeysByGeometry.get(geometryId)?.has(nodeKey) ?? false;
 	}
 
 	public hasGeometry(geometryId: string): boolean {
@@ -537,20 +612,25 @@ export class InstanceGroupManager {
 	}
 
 	/** Remove a per-occurrence material override set via setMaterialOverride. */
-	public clearMaterialOverride(geometryId: string): void {
-		const effectKey = MATERIAL_OVERRIDE_PREFIX + geometryId;
-		for (const nodeId of this._nodeKeysByGeometry.get(geometryId) ?? []) {
+	public clearMaterialOverride(geometryId: string, nodeKey?: string): void {
+		for (const nodeId of this._occurrenceKeys(geometryId, nodeKey)) {
 			const instanceHash = this._nodeToHash.get(nodeId);
 			const group = instanceHash
 				? this._groups.get(instanceHash)
 				: undefined;
 			const node = group?.nodeRefs.get(nodeId);
 			if (!group || !node) continue;
-			if (!group.materialOverrides.has(nodeId)) continue;
+			const material = group.materialOverrides.get(nodeId);
+			if (!material) continue;
 
 			group.materialOverrides.delete(nodeId);
-			// The override material itself is disposed when its batch empties.
-			this._removeKeyFromEffect(group, node, nodeId, effectKey);
+			// The override mesh and its material stay with the group.
+			this._removeKeyFromEffect(
+				group,
+				node,
+				nodeId,
+				MATERIAL_OVERRIDE_PREFIX + material.uuid,
+			);
 		}
 		this.commitBounds();
 	}
@@ -596,8 +676,9 @@ export class InstanceGroupManager {
 	public hasOccurrenceMaterialChanged(
 		geometryId: string,
 		materialId: string | undefined,
+		nodeKey?: string,
 	): boolean {
-		for (const nodeId of this._nodeKeysByGeometry.get(geometryId) ?? []) {
+		for (const nodeId of this._occurrenceKeys(geometryId, nodeKey)) {
 			const instanceHash = this._nodeToHash.get(nodeId);
 			const group = instanceHash
 				? this._groups.get(instanceHash)
@@ -653,7 +734,9 @@ export class InstanceGroupManager {
 		this._nodeKeysByGeometry.clear();
 		this._geometryIdByNodeKey.clear();
 		this.instancedRoot.clear();
-		this._boundsDirty = false;
+		this._boundsDirtyGroups.clear();
+		this._boundsDirtyMeshes.clear();
+		this._looseGroups.clear();
 	}
 
 	/**
@@ -670,12 +753,82 @@ export class InstanceGroupManager {
 	}
 
 	public commitBounds(): void {
-		if (this._suspendBoundsCommit || !this._boundsDirty) return;
-		this._boundsDirty = false;
-		this._groups.forEach((group) => {
+		if (
+			this._suspendBoundsCommit ||
+			(this._boundsDirtyGroups.size === 0 &&
+				this._boundsDirtyMeshes.size === 0)
+		)
+			return;
+		for (const group of this._boundsDirtyGroups) {
+			this._looseGroups.delete(group);
 			this._updateMeshBounds(group.defaultMesh);
-			group.effectMeshes.forEach((mesh) => this._updateMeshBounds(mesh));
-		});
+			group.effectMeshes.forEach((mesh) => {
+				this._boundsDirtyMeshes.delete(mesh);
+				this._updateMeshBounds(mesh);
+			});
+		}
+		this._boundsDirtyGroups.clear();
+		for (const mesh of this._boundsDirtyMeshes)
+			this._updateMeshBounds(mesh);
+		this._boundsDirtyMeshes.clear();
+	}
+
+	/**
+	 * The next commit makes the bounds of every group exact again that a
+	 * hide, show or move left larger than needed. For a scene update over
+	 * the whole tree.
+	 */
+	public tightenBounds(): void {
+		for (const group of this._looseGroups.keys())
+			this._boundsDirtyGroups.add(group);
+	}
+
+	/** The bounds of the group's meshes are recomputed at the next commit. */
+	private _markBounds(group: InstanceGroup): void {
+		this._boundsDirtyGroups.add(group);
+	}
+
+	/**
+	 * Grows the bounds of `mesh` by one instance at `matrix` (local box times
+	 * the matrix, as the regular meshes), instead of a pass over the group.
+	 * The bounds may then be larger than needed, which is safe for culling
+	 * and the ray test.
+	 */
+	private _growBounds(
+		group: InstanceGroup,
+		mesh: THREE.InstancedMesh,
+		matrix: ArrayLike<number>,
+	): void {
+		if (this._boundsDirtyGroups.has(group)) return;
+		const geometry = mesh.geometry;
+		if (!geometry.boundingBox) geometry.computeBoundingBox();
+		if (
+			!mesh.boundingBox ||
+			!mesh.boundingSphere ||
+			!geometry.boundingBox ||
+			mesh.boundingBox.isEmpty()
+		) {
+			this._markBounds(group);
+			return;
+		}
+		const box = GROW_BOX.copy(geometry.boundingBox).applyMatrix4(
+			GROW_MATRIX.fromArray(matrix),
+		);
+		mesh.boundingBox.union(box);
+		mesh.boundingSphere.union(box.getBoundingSphere(GROW_SPHERE));
+		this._loosen(group);
+	}
+
+	/**
+	 * Records a loose update of the group's bounds. After more of them than
+	 * the group has instances, the next commit makes the bounds exact again:
+	 * a drag or repeated moves cannot grow them without end, and the exact
+	 * pass costs at most one per loose update.
+	 */
+	private _loosen(group: InstanceGroup): void {
+		const updates = (this._looseGroups.get(group) ?? 0) + 1;
+		if (updates > Math.max(group.count, 8)) this._markBounds(group);
+		this._looseGroups.set(group, updates);
 	}
 
 	/** Snapshot of the current batching state, for debugging and support. */
@@ -690,7 +843,10 @@ export class InstanceGroupManager {
 		let drawCallCount = 0;
 		this._groups.forEach((group) => {
 			instanceCount += group.nodeMatrices.size;
-			effectMeshCount += group.effectMeshes.size;
+			// kept empty highlight meshes are not active
+			group.effectMeshes.forEach((mesh) => {
+				if (mesh.count > 0) effectMeshCount++;
+			});
 			if (group.defaultMesh.count > 0) drawCallCount++;
 			group.effectMeshes.forEach((mesh) => {
 				if (mesh.count > 0) drawCallCount++;
@@ -791,7 +947,7 @@ export class InstanceGroupManager {
 		const idx = group.nodeToIndex.get(nodeId);
 		if (idx !== undefined && group.defaultMesh.instanceColor) {
 			group.defaultMesh.setColorAt(idx, color);
-			group.defaultMesh.instanceColor.needsUpdate = true;
+			uploadSlot(group.defaultMesh.instanceColor, idx);
 		}
 
 		const effectMesh = this._getEffectMesh(group, nodeId);
@@ -855,10 +1011,14 @@ export class InstanceGroupManager {
 		group.indexToKey.delete(lastIdx);
 		this._clearInstanceSlot(group.defaultMesh, lastIdx);
 
-		group.defaultMesh.instanceMatrix.needsUpdate = true;
-		if (group.defaultMesh.instanceColor)
-			group.defaultMesh.instanceColor.needsUpdate = true;
-		this._boundsDirty = true;
+		// The last slot moved into the freed one; the count drops the last.
+		if (index !== lastIdx) {
+			uploadSlot(group.defaultMesh.instanceMatrix, index);
+			if (group.defaultMesh.instanceColor)
+				uploadSlot(group.defaultMesh.instanceColor, index);
+		}
+		// The bounds still hold the other instances.
+		this._loosen(group);
 	}
 
 	private _addBackToDefault(
@@ -890,10 +1050,10 @@ export class InstanceGroupManager {
 		group.count++;
 		group.defaultMesh.count = group.count;
 
-		group.defaultMesh.instanceMatrix.needsUpdate = true;
+		uploadSlot(group.defaultMesh.instanceMatrix, newIdx);
 		if (group.defaultMesh.instanceColor)
-			group.defaultMesh.instanceColor.needsUpdate = true;
-		this._boundsDirty = true;
+			uploadSlot(group.defaultMesh.instanceColor, newIdx);
+		this._growBounds(group, group.defaultMesh, matrix);
 	}
 
 	/** worldMatrix, composed with the baked-transform offset when present. */
@@ -920,10 +1080,12 @@ export class InstanceGroupManager {
 
 		const idx = group.nodeToIndex.get(nodeId);
 		if (idx !== undefined) {
+			const visibleMatrix = this._getVisibleMatrix(group, nodeId);
 			const tempMatrix = new THREE.Matrix4();
-			tempMatrix.fromArray(this._getVisibleMatrix(group, nodeId));
+			tempMatrix.fromArray(visibleMatrix);
 			group.defaultMesh.setMatrixAt(idx, tempMatrix);
-			group.defaultMesh.instanceMatrix.needsUpdate = true;
+			uploadSlot(group.defaultMesh.instanceMatrix, idx);
+			this._growBounds(group, group.defaultMesh, visibleMatrix);
 		}
 
 		const effectMesh = this._getEffectMesh(group, nodeId);
@@ -931,8 +1093,8 @@ export class InstanceGroupManager {
 			const tempMatrix = new THREE.Matrix4();
 			tempMatrix.fromArray(this._getVisibleMatrix(group, nodeId));
 			this._setMeshMatrix(effectMesh, nodeId, tempMatrix);
+			this._boundsDirtyMeshes.add(effectMesh);
 		}
-		this._boundsDirty = true;
 	}
 
 	private _removeKeyFromEffect(
@@ -992,12 +1154,15 @@ export class InstanceGroupManager {
 			);
 
 		effectMesh.count++;
+		effectMesh.visible = true;
 		this._writeInstanceSlot(effectMesh, effectIdx, node, nodeId);
-		effectMesh.instanceMatrix.needsUpdate = true;
+		uploadSlot(effectMesh.instanceMatrix, effectIdx);
 		if (effectMesh.instanceColor)
-			effectMesh.instanceColor.needsUpdate = true;
+			uploadSlot(effectMesh.instanceColor, effectIdx);
 		group.nodeEffectMeshKeys.set(nodeId, this._getEffectMeshKey(effects));
-		this._boundsDirty = true;
+		// Only this mesh gained an instance: the rest of the group keeps
+		// its bounds (the default mesh lost one, which only makes them larger).
+		this._boundsDirtyMeshes.add(effectMesh);
 	}
 
 	private _removeFromEffectMesh(group: InstanceGroup, nodeId: string): void {
@@ -1017,7 +1182,8 @@ export class InstanceGroupManager {
 		const effectIdx = instanceKeys.indexOf(nodeId);
 		if (effectIdx === -1) return;
 		const lastEffectIdx = effectMesh.count - 1;
-		if (effectIdx !== lastEffectIdx) {
+		const swapped = effectIdx !== lastEffectIdx;
+		if (swapped) {
 			const lastNode = instanceNodes[lastEffectIdx]!;
 			const lastKey = instanceKeys[lastEffectIdx]!;
 			const matrix = new THREE.Matrix4().fromArray(
@@ -1035,18 +1201,30 @@ export class InstanceGroupManager {
 
 		effectMesh.count--;
 		this._clearInstanceSlot(effectMesh, lastEffectIdx);
-		effectMesh.instanceMatrix.needsUpdate = true;
-		if (effectMesh.instanceColor)
-			effectMesh.instanceColor.needsUpdate = true;
+		// Only the slot that took the place of the removed one changed.
+		if (swapped) {
+			uploadSlot(effectMesh.instanceMatrix, effectIdx);
+			if (effectMesh.instanceColor)
+				uploadSlot(effectMesh.instanceColor, effectIdx);
+		}
 		group.nodeEffectMeshKeys.delete(nodeId);
 
 		if (effectMesh.count === 0) {
-			this.instancedRoot.remove(effectMesh);
-			effectMesh.dispose();
-			this._disposeMaterial(effectMesh.material as THREE.Material);
-			group.effectMeshes.delete(meshKey);
+			this._boundsDirtyMeshes.delete(effectMesh);
+			if (effectMesh.userData.hasMaterialOverride) {
+				// A highlight mesh stays, with its material and buffers: the
+				// next highlight with the same effect writes one slot.
+				effectMesh.visible = false;
+			} else {
+				this.instancedRoot.remove(effectMesh);
+				effectMesh.dispose();
+				this._disposeMaterial(effectMesh.material as THREE.Material);
+				group.effectMeshes.delete(meshKey);
+			}
+		} else {
+			// The bounds may stay larger than needed after a removal.
+			this._loosen(group);
 		}
-		this._boundsDirty = true;
 	}
 
 	private _getOrCreateEffectMesh(
@@ -1058,14 +1236,22 @@ export class InstanceGroupManager {
 		let effectMesh = group.effectMeshes.get(meshKey);
 		if (effectMesh) return effectMesh;
 
+		if (overrideMaterial) this._trimKeptOverrideMeshes(group);
 		effectMesh = new THREE.InstancedMesh(
 			group.defaultMesh.geometry,
-			overrideMaterial ??
-				(group.defaultMesh.material as THREE.Material).clone(),
+			// the group's own copy: it outlives the highlight
+			(
+				overrideMaterial ??
+				(group.defaultMesh.material as THREE.Material)
+			).clone(),
 			8,
 		);
 		effectMesh.userData.hasMaterialOverride =
 			overrideMaterial !== undefined;
+		// tells the loader this is an effect material, not a default copy
+		if (overrideMaterial)
+			(effectMesh.material as THREE.Material).userData.highlightOverride =
+				true;
 		effectMesh.count = 0;
 		effectMesh.frustumCulled = true;
 		effectMesh.matrixAutoUpdate = false;
@@ -1078,11 +1264,34 @@ export class InstanceGroupManager {
 		effectMesh.userData.instanceKeys = [] as (string | undefined)[];
 		group.effectMeshes.set(meshKey, effectMesh);
 		this.instancedRoot.add(effectMesh);
+		this._renderingEngine.renderingManager.requestCompile(effectMesh);
 		this._renderingEngine.materialLoader.trackMaterial(
 			`gpu-instance/${group.groupKey}/${meshKey}`,
 			effectMesh.material as THREE.Material,
 		);
 		return effectMesh;
+	}
+
+	/**
+	 * Highlight meshes stay when they empty. A group keeps at most
+	 * `MAX_KEPT_OVERRIDE_MESHES` of them: the ones of effects that are gone
+	 * (a changed effect material) are released.
+	 */
+	private _trimKeptOverrideMeshes(group: InstanceGroup): void {
+		const empty: [string, THREE.InstancedMesh][] = [];
+		group.effectMeshes.forEach((mesh, key) => {
+			if (mesh.userData.hasMaterialOverride && mesh.count === 0)
+				empty.push([key, mesh]);
+		});
+		// the oldest are first: a Map keeps its insertion order
+		while (empty.length >= MAX_KEPT_OVERRIDE_MESHES) {
+			const [key, mesh] = empty.shift()!;
+			this.instancedRoot.remove(mesh);
+			mesh.dispose();
+			this._disposeMaterial(mesh.material as THREE.Material);
+			group.effectMeshes.delete(key);
+			this._boundsDirtyMeshes.delete(mesh);
+		}
 	}
 
 	private _getEffectMesh(
@@ -1106,7 +1315,7 @@ export class InstanceGroupManager {
 		const index = keys.indexOf(nodeId);
 		if (index === -1) return;
 		mesh.setMatrixAt(index, matrix);
-		mesh.instanceMatrix.needsUpdate = true;
+		uploadSlot(mesh.instanceMatrix, index);
 	}
 
 	private _growMeshBuffers(mesh: THREE.InstancedMesh): void {
@@ -1157,10 +1366,13 @@ export class InstanceGroupManager {
 	}
 
 	private _disposeGroup(group: InstanceGroup): void {
+		this._boundsDirtyGroups.delete(group);
+		this._looseGroups.delete(group);
 		this.instancedRoot.remove(group.defaultMesh);
 		group.defaultMesh.dispose();
 		this._disposeMaterial(group.defaultMesh.material as THREE.Material);
 		group.effectMeshes.forEach((mesh) => {
+			this._boundsDirtyMeshes.delete(mesh);
 			this.instancedRoot.remove(mesh);
 			mesh.dispose();
 			this._disposeMaterial(mesh.material as THREE.Material);

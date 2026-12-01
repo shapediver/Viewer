@@ -796,4 +796,510 @@ test.describe("GPU instancing", () => {
 			expect(selection.inScene).toBe(true);
 		}
 	});
+
+	for (const parseTimeDetection of [false, true])
+		test.describe(`shared gem normal maps (parse-time instancing ${parseTimeDetection})`, () => {
+			const stoneAsset = `${ASSET_HOST}/pave-stones.glb`;
+			// every stone geometry gets its own gem material data before the
+			// first conversion, like a model that assigns one gem per mesh
+			const giveEveryStoneItsOwnGem = `(node) => {
+			const SDV = window.SDV;
+			const visit = (n) => {
+				for (const d of n.data)
+					if (d.primitive !== undefined)
+						d.material = new SDV.MaterialGemData({
+							refractionIndex: 2.42,
+						});
+				n.children.forEach(visit);
+			};
+			visit(node);
+		}`;
+
+			/** Stone meshes by node name, found through the geometry data. */
+			const collectMeshes = `(() => {
+			const viewer = window.viewer;
+			const stones = [];
+			let other;
+			let near;
+			const visit = (n) => {
+				for (const d of n.data) {
+					if (d.primitive === undefined) continue;
+					const mesh = d.convertedObject[viewer.id];
+					if (!mesh) continue;
+					if (n.name === "other_stone_node") other = {data: d, mesh, node: n};
+					else if (n.name === "near_stone_node") near = {data: d, mesh, node: n};
+					else if (n.name.startsWith("stone_node_"))
+						stones.push({data: d, mesh, node: n});
+				}
+				n.children.forEach(visit);
+			};
+			visit(window.SDV.sceneTree.root);
+			return {stones, other, near};
+		})()`;
+
+			test("identical stones share one normal map", async ({
+				workerPage,
+			}) => {
+				const pageErrors: string[] = [];
+				workerPage.on("pageerror", (error) =>
+					pageErrors.push(error.message),
+				);
+				const state = await workerPage.evaluate(
+					async ({uri, beforeAdd, collect, parseTimeDetection}) => {
+						(<any>(
+							window
+						)).SDV.GeometryEngine.instance.gpuInstancing =
+							parseTimeDetection;
+						try {
+							await (<any>window).addGLTF(uri, beforeAdd);
+						} finally {
+							(<any>(
+								window
+							)).SDV.GeometryEngine.instance.gpuInstancing = true;
+						}
+						const {stones, other, near} = (0, eval)(collect);
+						const maps = new Set(
+							stones.map(
+								(s: any) => s.mesh.material.sphericalNormalMap,
+							),
+						);
+						const centers = new Set(
+							stones.map((s: any) => {
+								const c = s.mesh.material.center;
+								return JSON.stringify(
+									c.toArray ? c.toArray() : c,
+								);
+							}),
+						);
+						return {
+							stones: stones.length,
+							allGems: stones.every(
+								(s: any) =>
+									s.mesh.material.isGemMaterial === true,
+							),
+							distinctMaps: maps.size,
+							hasMap: !!stones[0].mesh.material
+								.sphericalNormalMap,
+							otherHasOwnMap:
+								!!other.mesh.material.sphericalNormalMap &&
+								!maps.has(
+									other.mesh.material.sphericalNormalMap,
+								),
+							// 0.05 % larger: its own map, not the shared one
+							nearHasOwnMap:
+								!!near.mesh.material.sphericalNormalMap &&
+								!maps.has(
+									near.mesh.material.sphericalNormalMap,
+								) &&
+								near.mesh.material.sphericalNormalMap !==
+									other.mesh.material.sphericalNormalMap,
+							distinctCenters: centers.size,
+							distinctGeometries: new Set(
+								stones.map((s: any) => s.mesh.geometry),
+							).size,
+						};
+					},
+					{
+						uri: stoneAsset,
+						beforeAdd: giveEveryStoneItsOwnGem,
+						collect: collectMeshes,
+						parseTimeDetection,
+					},
+				);
+
+				expect(state.stones).toBe(120);
+				expect(state.allGems).toBe(true);
+				expect(state.hasMap).toBe(true);
+				expect(state.distinctMaps).toBe(1);
+				expect(state.otherHasOwnMap).toBe(true);
+				expect(state.nearHasOwnMap).toBe(true);
+				if (parseTimeDetection) {
+					// baked translations are recovered: one primitive alias
+					expect(state.distinctGeometries).toBe(1);
+				} else {
+					// separate primitives: the shape-hash path shares the map
+					expect(state.distinctGeometries).toBe(120);
+					expect(state.distinctCenters).toBe(120);
+				}
+				expect(pageErrors).toEqual([]);
+			});
+
+			test("a shared normal map lives until its last stone is removed", async ({
+				workerPage,
+			}) => {
+				const pageErrors: string[] = [];
+				workerPage.on("pageerror", (error) =>
+					pageErrors.push(error.message),
+				);
+				const state = await workerPage.evaluate(
+					async ({uri, beforeAdd, collect, parseTimeDetection}) => {
+						(<any>(
+							window
+						)).SDV.GeometryEngine.instance.gpuInstancing =
+							parseTimeDetection;
+						try {
+							await (<any>window).addGLTF(uri, beforeAdd);
+						} finally {
+							(<any>(
+								window
+							)).SDV.GeometryEngine.instance.gpuInstancing = true;
+						}
+						const SDV = (<any>window).SDV;
+						let {stones} = (0, eval)(collect);
+						const texture =
+							stones[0].mesh.material.sphericalNormalMap;
+						let disposed = 0;
+						texture.addEventListener("dispose", () => disposed++);
+
+						SDV.sceneTree.removeNode(stones[0].node);
+						await (<any>window).rerender();
+						({stones} = (0, eval)(collect));
+						const afterOne = {
+							disposed,
+							remaining: stones.length,
+							sameMap: stones.every(
+								(s: any) =>
+									s.mesh.material.sphericalNormalMap ===
+									texture,
+							),
+						};
+
+						for (const stone of stones)
+							SDV.sceneTree.removeNode(stone.node);
+						await (<any>window).rerender();
+						return {afterOne, disposedAtEnd: disposed};
+					},
+					{
+						uri: stoneAsset,
+						beforeAdd: giveEveryStoneItsOwnGem,
+						collect: collectMeshes,
+						parseTimeDetection,
+					},
+				);
+
+				expect(state.afterOne.disposed).toBe(0);
+				expect(state.afterOne.remaining).toBe(119);
+				expect(state.afterOne.sameMap).toBe(true);
+				expect(state.disposedAtEnd).toBe(1);
+				expect(pageErrors).toEqual([]);
+			});
+
+			test("an effect material on the stones and back keeps the same normal map", async ({
+				workerPage,
+			}) => {
+				const pageErrors: string[] = [];
+				workerPage.on("pageerror", (error) =>
+					pageErrors.push(error.message),
+				);
+				const state = await workerPage.evaluate(
+					async ({uri, beforeAdd, collect, parseTimeDetection}) => {
+						(<any>(
+							window
+						)).SDV.GeometryEngine.instance.gpuInstancing =
+							parseTimeDetection;
+						try {
+							await (<any>window).addGLTF(uri, beforeAdd);
+						} finally {
+							(<any>(
+								window
+							)).SDV.GeometryEngine.instance.gpuInstancing = true;
+						}
+						const SDV = (<any>window).SDV;
+						const viewer = (<any>window).viewer;
+						const {stones} = (0, eval)(collect);
+						const oldTexture =
+							stones[0].mesh.material.sphericalNormalMap;
+						let oldDisposed = 0;
+						oldTexture.addEventListener(
+							"dispose",
+							() => oldDisposed++,
+						);
+
+						for (const stone of stones) {
+							stone.data.effectMaterials.push({
+								material: new SDV.MaterialStandardData({
+									color: "#00ff00",
+								}),
+								token: "test-gem-effect",
+							});
+							viewer.updateGeometryData(stone.data);
+						}
+						await (<any>window).rerender();
+						const afterStandard = {
+							oldDisposed,
+							noGems: stones.every(
+								(s: any) =>
+									s.data.convertedObject[viewer.id].material
+										.isGemMaterial !== true,
+							),
+						};
+
+						for (const stone of stones) {
+							stone.data.effectMaterials.pop();
+							viewer.updateGeometryData(stone.data);
+						}
+						await (<any>window).rerender();
+						const meshes = stones.map(
+							(s: any) => s.data.convertedObject[viewer.id],
+						);
+						const maps = new Set(
+							meshes.map(
+								(m: any) => m.material.sphericalNormalMap,
+							),
+						);
+						const newTexture =
+							meshes[0].material.sphericalNormalMap;
+						await (<any>window).rerender();
+						return {
+							oldDisposedAtEnd: oldDisposed,
+							afterStandard,
+							allGems: meshes.every(
+								(m: any) => m.material.isGemMaterial === true,
+							),
+							distinctMaps: maps.size,
+							sameTexture: newTexture === oldTexture,
+						};
+					},
+					{
+						uri: stoneAsset,
+						beforeAdd: giveEveryStoneItsOwnGem,
+						collect: collectMeshes,
+						parseTimeDetection,
+					},
+				);
+
+				// a hover or selection effect material replaces the gem and is
+				// removed again: the map is not freed and captured again
+				expect(state.afterStandard.oldDisposed).toBe(0);
+				expect(state.afterStandard.noGems).toBe(true);
+				expect(state.allGems).toBe(true);
+				expect(state.distinctMaps).toBe(1);
+				expect(state.sameTexture).toBe(true);
+				expect(state.oldDisposedAtEnd).toBe(0);
+				expect(pageErrors).toEqual([]);
+			});
+
+			test("a map left unused by an effect material is freed when a node is removed", async ({
+				workerPage,
+			}) => {
+				const pageErrors: string[] = [];
+				workerPage.on("pageerror", (error) =>
+					pageErrors.push(error.message),
+				);
+				const state = await workerPage.evaluate(
+					async ({uri, beforeAdd, collect, parseTimeDetection}) => {
+						(<any>(
+							window
+						)).SDV.GeometryEngine.instance.gpuInstancing =
+							parseTimeDetection;
+						try {
+							await (<any>window).addGLTF(uri, beforeAdd);
+						} finally {
+							(<any>(
+								window
+							)).SDV.GeometryEngine.instance.gpuInstancing = true;
+						}
+						const SDV = (<any>window).SDV;
+						const viewer = (<any>window).viewer;
+						const {stones} = (0, eval)(collect);
+						const texture =
+							stones[0].mesh.material.sphericalNormalMap;
+						let disposed = 0;
+						texture.addEventListener("dispose", () => disposed++);
+
+						for (const stone of stones) {
+							stone.data.effectMaterials.push({
+								material: new SDV.MaterialStandardData({
+									color: "#00ff00",
+								}),
+								token: "test-gem-effect",
+							});
+							viewer.updateGeometryData(stone.data);
+						}
+						await (<any>window).rerender();
+						const afterChange = disposed;
+
+						SDV.sceneTree.removeNode(stones[0].node);
+						await (<any>window).rerender();
+						return {afterChange, disposed};
+					},
+					{
+						uri: stoneAsset,
+						beforeAdd: giveEveryStoneItsOwnGem,
+						collect: collectMeshes,
+						parseTimeDetection,
+					},
+				);
+
+				expect(state.afterChange).toBe(0);
+				expect(state.disposed).toBe(1);
+				expect(pageErrors).toEqual([]);
+			});
+		});
+
+	test.describe("one gem material shared by two stone shapes", () => {
+		const stoneAsset = `${ASSET_HOST}/pave-stones.glb`;
+		// stone_node_0 sits at the origin; other_stone_node is stretched 1.5x
+		// along y and sits at [0, -0.3, 0.0173]: a different shape at a
+		// different position
+		const sharedStoneNames = ["stone_node_0", "other_stone_node"];
+
+		/** Assigns one shared gem material data to both stones. */
+		const shareOneGem = `(node) => {
+			const SDV = window.SDV;
+			const names = ${JSON.stringify(sharedStoneNames)};
+			const shared = new SDV.MaterialGemData({refractionIndex: 2.42});
+			const visit = (n) => {
+				if (names.includes(n.name))
+					for (const d of n.data)
+						if (d.primitive !== undefined) d.material = shared;
+				n.children.forEach(visit);
+			};
+			visit(node);
+		}`;
+
+		/**
+		 * For each shared stone: the gem uniforms its mesh renders with and
+		 * the tight bounding sphere of its own vertices (what the gem setup
+		 * computes for that shape).
+		 */
+		const describeSharedStones = `(() => {
+			const viewer = window.viewer;
+			const names = ${JSON.stringify(sharedStoneNames)};
+			const result = {};
+			const visit = (n) => {
+				if (names.includes(n.name))
+					for (const d of n.data) {
+						if (d.primitive === undefined) continue;
+						const mesh = d.convertedObject[viewer.id];
+						const position = mesh.geometry.attributes.position;
+						const min = [Infinity, Infinity, Infinity];
+						const max = [-Infinity, -Infinity, -Infinity];
+						for (let i = 0; i < position.count; i++) {
+							const p = [position.getX(i), position.getY(i), position.getZ(i)];
+							for (let k = 0; k < 3; k++) {
+								min[k] = Math.min(min[k], p[k]);
+								max[k] = Math.max(max[k], p[k]);
+							}
+						}
+						const center = [0, 1, 2].map((k) => (min[k] + max[k]) / 2);
+						let radius = 0;
+						for (let i = 0; i < position.count; i++) {
+							const dx = position.getX(i) - center[0];
+							const dy = position.getY(i) - center[1];
+							const dz = position.getZ(i) - center[2];
+							radius = Math.max(radius, Math.sqrt(dx * dx + dy * dy + dz * dz));
+						}
+						const material = mesh.material;
+						result[n.name] = {
+							material,
+							isGem: material.isGemMaterial === true,
+							center: material.center ? material.center.toArray() : null,
+							radius: material.radius,
+							map: material.sphericalNormalMap,
+							expectedCenter: center,
+							expectedRadius: radius,
+						};
+					}
+				n.children.forEach(visit);
+			};
+			visit(window.SDV.sceneTree.root);
+			const [a, b] = names.map((name) => result[name]);
+			const strip = (s) => ({
+				isGem: s.isGem,
+				hasMap: !!s.map,
+				center: s.center,
+				radius: s.radius,
+				expectedCenter: s.expectedCenter,
+				expectedRadius: s.expectedRadius,
+			});
+			return {
+				a: strip(a),
+				b: strip(b),
+				sameMaterial: a.material === b.material,
+				sameMap: a.map === b.map,
+			};
+		})()`;
+
+		const expectOwnGemData = (state: any) => {
+			for (const stone of [state.a, state.b]) {
+				expect(stone.isGem).toBe(true);
+				expect(stone.hasMap).toBe(true);
+				// the mesh renders with the sphere of its own shape
+				for (let k = 0; k < 3; k++)
+					expect(stone.center[k]).toBeCloseTo(
+						stone.expectedCenter[k],
+						4,
+					);
+				expect(stone.radius).toBeCloseTo(stone.expectedRadius, 4);
+			}
+			// sanity: the two shapes really differ in center and radius
+			expect(
+				Math.abs(state.a.expectedRadius - state.b.expectedRadius),
+			).toBeGreaterThan(0.001);
+			expect(
+				Math.abs(state.a.expectedCenter[1] - state.b.expectedCenter[1]),
+			).toBeGreaterThan(0.1);
+			// different shapes need different facet maps
+			expect(state.sameMap).toBe(false);
+		};
+
+		test("on first load each stone renders with its own facet map, center and radius", async ({
+			workerPage,
+		}) => {
+			const pageErrors: string[] = [];
+			workerPage.on("pageerror", (error) =>
+				pageErrors.push(error.message),
+			);
+			const state = await workerPage.evaluate(
+				async ({uri, beforeAdd, describe}) => {
+					await (<any>window).addGLTF(uri, beforeAdd);
+					return (0, eval)(describe);
+				},
+				{
+					uri: stoneAsset,
+					beforeAdd: shareOneGem,
+					describe: describeSharedStones,
+				},
+			);
+
+			expectOwnGemData(state);
+			expect(pageErrors).toEqual([]);
+		});
+
+		test("assigned after the first render each stone renders with its own facet map, center and radius", async ({
+			workerPage,
+		}) => {
+			const pageErrors: string[] = [];
+			workerPage.on("pageerror", (error) =>
+				pageErrors.push(error.message),
+			);
+			const state = await workerPage.evaluate(
+				async ({uri, names, describe}) => {
+					await (<any>window).addGLTF(uri);
+					const SDV = (<any>window).SDV;
+					const viewer = (<any>window).viewer;
+					const shared = new SDV.MaterialGemData({
+						refractionIndex: 2.42,
+					});
+					for (const name of names) {
+						const node = (<any>window).findNode(name);
+						for (const d of node.data)
+							if (d.primitive !== undefined) d.material = shared;
+						viewer.updateNode(node);
+					}
+					await (<any>window).rerender();
+					return (0, eval)(describe);
+				},
+				{
+					uri: stoneAsset,
+					names: sharedStoneNames,
+					describe: describeSharedStones,
+				},
+			);
+
+			expectOwnGemData(state);
+			expect(pageErrors).toEqual([]);
+		});
+	});
 });

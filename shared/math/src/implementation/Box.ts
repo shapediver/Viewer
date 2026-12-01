@@ -26,29 +26,31 @@ export class Box implements IBox {
 	public intersect(origin: vec3, direction: vec3): number | null {
 		let tmin, tmax, txmin, txmax, tymin, tymax, tzmin, tzmax;
 
+		const min = this._min,
+			max = this._max;
 		const invdirx = 1 / direction[0],
 			invdiry = 1 / direction[1],
 			invdirz = 1 / direction[2];
 
 		txmin =
 			invdirx >= 0
-				? (this.min[0] - origin[0]) * invdirx
-				: (this.max[0] - origin[0]) * invdirx;
+				? (min[0] - origin[0]) * invdirx
+				: (max[0] - origin[0]) * invdirx;
 		txmax =
 			invdirx >= 0
-				? (this.max[0] - origin[0]) * invdirx
-				: (this.min[0] - origin[0]) * invdirx;
+				? (max[0] - origin[0]) * invdirx
+				: (min[0] - origin[0]) * invdirx;
 		tmin = txmin;
 		tmax = txmax;
 
 		tymin =
 			invdiry >= 0
-				? (this.min[1] - origin[1]) * invdiry
-				: (this.max[1] - origin[1]) * invdiry;
+				? (min[1] - origin[1]) * invdiry
+				: (max[1] - origin[1]) * invdiry;
 		tymax =
 			invdiry >= 0
-				? (this.max[1] - origin[1]) * invdiry
-				: (this.min[1] - origin[1]) * invdiry;
+				? (max[1] - origin[1]) * invdiry
+				: (min[1] - origin[1]) * invdiry;
 
 		if (tmin > tymax || tymin > tmax) return null;
 
@@ -60,12 +62,12 @@ export class Box implements IBox {
 
 		tzmin =
 			invdirz >= 0
-				? (this.min[2] - origin[2]) * invdirz
-				: (this.max[2] - origin[2]) * invdirz;
+				? (min[2] - origin[2]) * invdirz
+				: (max[2] - origin[2]) * invdirz;
 		tzmax =
 			invdirz >= 0
-				? (this.max[2] - origin[2]) * invdirz
-				: (this.min[2] - origin[2]) * invdirz;
+				? (max[2] - origin[2]) * invdirz
+				: (min[2] - origin[2]) * invdirz;
 
 		if (tmin > tzmax || tzmin > tmax) return null;
 		if (tzmin > tmin || tmin !== tmin) tmin = tzmin;
@@ -81,20 +83,23 @@ export class Box implements IBox {
 	}
 
 	public get boundingSphere(): ISphere {
+		const min = this._min,
+			max = this._max,
+			state = this._boundingSphereState;
 		if (
 			!(
-				this._boundingSphereState.min[0] === this.min[0] &&
-				this._boundingSphereState.min[1] === this.min[1] &&
-				this._boundingSphereState.min[2] === this.min[2] &&
-				this._boundingSphereState.max[0] === this.max[0] &&
-				this._boundingSphereState.max[1] === this.max[1] &&
-				this._boundingSphereState.max[2] === this.max[2]
+				state.min[0] === min[0] &&
+				state.min[1] === min[1] &&
+				state.min[2] === min[2] &&
+				state.max[0] === max[0] &&
+				state.max[1] === max[1] &&
+				state.max[2] === max[2]
 			)
 		) {
 			this._boundingSphere.setFromBox(this);
 			this._boundingSphereState = {
-				min: vec3.clone(this.min),
-				max: vec3.clone(this.max),
+				min: vec3.clone(min),
+				max: vec3.clone(max),
 			};
 		}
 		return this._boundingSphere;
@@ -121,101 +126,79 @@ export class Box implements IBox {
 	// #region Public Methods (5)
 
 	public applyMatrix(matrix: mat4): Box {
-		const points: vec3[] = [];
-		points.push(
-			vec3.transformMat4(
-				vec3.create(),
-				vec3.fromValues(this.min[0], this.min[1], this.min[2]),
-				matrix,
-			),
-		);
-		points.push(
-			vec3.transformMat4(
-				vec3.create(),
-				vec3.fromValues(this.min[0], this.min[1], this.max[2]),
-				matrix,
-			),
-		);
-		points.push(
-			vec3.transformMat4(
-				vec3.create(),
-				vec3.fromValues(this.min[0], this.max[1], this.min[2]),
-				matrix,
-			),
-		);
-		points.push(
-			vec3.transformMat4(
-				vec3.create(),
-				vec3.fromValues(this.min[0], this.max[1], this.max[2]),
-				matrix,
-			),
-		);
-		points.push(
-			vec3.transformMat4(
-				vec3.create(),
-				vec3.fromValues(this.max[0], this.min[1], this.min[2]),
-				matrix,
-			),
-		);
-		points.push(
-			vec3.transformMat4(
-				vec3.create(),
-				vec3.fromValues(this.max[0], this.min[1], this.max[2]),
-				matrix,
-			),
-		);
-		points.push(
-			vec3.transformMat4(
-				vec3.create(),
-				vec3.fromValues(this.max[0], this.max[1], this.min[2]),
-				matrix,
-			),
-		);
-		points.push(
-			vec3.transformMat4(
-				vec3.create(),
-				vec3.fromValues(this.max[0], this.max[1], this.max[2]),
-				matrix,
-			),
-		);
+		const min = this._min,
+			max = this._max;
+		let minX = Infinity,
+			minY = Infinity,
+			minZ = Infinity,
+			maxX = -Infinity,
+			maxY = -Infinity,
+			maxZ = -Infinity;
 
-		this.min = vec3.fromValues(Infinity, Infinity, Infinity);
-		this.max = vec3.fromValues(-Infinity, -Infinity, -Infinity);
-
-		for (let i = 0, il = points.length; i < il; i++) {
-			this.min = vec3.fromValues(
-				Math.min(this.min[0], points[i][0]),
-				Math.min(this.min[1], points[i][1]),
-				Math.min(this.min[2], points[i][2]),
-			);
-			this.max = vec3.fromValues(
-				Math.max(this.max[0], points[i][0]),
-				Math.max(this.max[1], points[i][1]),
-				Math.max(this.max[2], points[i][2]),
-			);
+		// The eight corners through the matrix, as vec3.transformMat4 does,
+		// without a vector per corner. The bounds are rounded once at the end:
+		// a minimum of rounded values is the rounded minimum.
+		for (let i = 0; i < 8; i++) {
+			const x = i & 4 ? max[0] : min[0],
+				y = i & 2 ? max[1] : min[1],
+				z = i & 1 ? max[2] : min[2];
+			const w =
+				matrix[3] * x + matrix[7] * y + matrix[11] * z + matrix[15] ||
+				1.0;
+			const px =
+					(matrix[0] * x +
+						matrix[4] * y +
+						matrix[8] * z +
+						matrix[12]) /
+					w,
+				py =
+					(matrix[1] * x +
+						matrix[5] * y +
+						matrix[9] * z +
+						matrix[13]) /
+					w,
+				pz =
+					(matrix[2] * x +
+						matrix[6] * y +
+						matrix[10] * z +
+						matrix[14]) /
+					w;
+			minX = Math.min(minX, px);
+			minY = Math.min(minY, py);
+			minZ = Math.min(minZ, pz);
+			maxX = Math.max(maxX, px);
+			maxY = Math.max(maxY, py);
+			maxZ = Math.max(maxZ, pz);
 		}
+
+		this._min = vec3.fromValues(minX, minY, minZ);
+		this._max = vec3.fromValues(maxX, maxY, maxZ);
 		return this;
 	}
 
 	public clone(): IBox {
-		return new Box(vec3.clone(this.min), vec3.clone(this.max));
+		return new Box(vec3.clone(this._min), vec3.clone(this._max));
 	}
 
 	public containsPoint(point: vec3): boolean {
-		return point[0] < this.min[0] ||
-			point[0] > this.max[0] ||
-			point[1] < this.min[1] ||
-			point[1] > this.max[1] ||
-			point[2] < this.min[2] ||
-			point[2] > this.max[2]
+		const min = this._min,
+			max = this._max;
+		return point[0] < min[0] ||
+			point[0] > max[0] ||
+			point[1] < min[1] ||
+			point[1] > max[1] ||
+			point[2] < min[2] ||
+			point[2] > max[2]
 			? false
 			: true;
 	}
 
 	public clampPoint(point: vec3): vec3 {
-		point[0] = Math.max(this.min[0], Math.min(this.max[0], point[0]));
-		point[1] = Math.max(this.min[1], Math.min(this.max[1], point[1]));
-		point[2] = Math.max(this.min[2], Math.min(this.max[2], point[2]));
+		const min = this._min,
+			max = this._max;
+		point[0] = Math.max(min[0], Math.min(max[0], point[0]));
+		point[1] = Math.max(min[1], Math.min(max[1], point[1]));
+		point[2] = Math.max(min[2], Math.min(max[2], point[2]));
 		return point;
 	}
 
@@ -271,36 +254,47 @@ export class Box implements IBox {
 	}
 
 	public union(box: IBox): IBox {
-		if (box.min[0] < this.min[0]) this.min[0] = box.min[0];
-		if (box.min[1] < this.min[1]) this.min[1] = box.min[1];
-		if (box.min[2] < this.min[2]) this.min[2] = box.min[2];
+		const min = this._min,
+			max = this._max,
+			otherMin = box.min,
+			otherMax = box.max;
+		if (otherMin[0] < min[0]) min[0] = otherMin[0];
+		if (otherMin[1] < min[1]) min[1] = otherMin[1];
+		if (otherMin[2] < min[2]) min[2] = otherMin[2];
 
-		if (box.max[0] > this.max[0]) this.max[0] = box.max[0];
-		if (box.max[1] > this.max[1]) this.max[1] = box.max[1];
-		if (box.max[2] > this.max[2]) this.max[2] = box.max[2];
+		if (otherMax[0] > max[0]) max[0] = otherMax[0];
+		if (otherMax[1] > max[1]) max[1] = otherMax[1];
+		if (otherMax[2] > max[2]) max[2] = otherMax[2];
 		return this;
 	}
 
 	public isEmpty(): boolean {
+		const min = this._min,
+			max = this._max;
 		return (
-			this.min[0] === Infinity &&
-			this.min[1] === Infinity &&
-			this.min[2] === Infinity &&
-			this.max[0] === -Infinity &&
-			this.max[1] === -Infinity &&
-			this.max[2] === -Infinity
+			min[0] === Infinity &&
+			min[1] === Infinity &&
+			min[2] === Infinity &&
+			max[0] === -Infinity &&
+			max[1] === -Infinity &&
+			max[2] === -Infinity
 		);
 	}
 
 	public reset(): void {
-		vec3.zero(this._boundingSphere.center);
+		// Plain stores: a reset runs for every node of every scene update.
+		const center = this._boundingSphere.center;
+		center[0] = center[1] = center[2] = 0;
 		this._boundingSphere.radius = 0;
 
-		vec3.zero(this._boundingSphereState.min);
-		vec3.zero(this._boundingSphereState.max);
+		const state = this._boundingSphereState;
+		state.min[0] = state.min[1] = state.min[2] = 0;
+		state.max[0] = state.max[1] = state.max[2] = 0;
 
-		vec3.set(this._min, Infinity, Infinity, Infinity);
-		vec3.set(this._max, -Infinity, -Infinity, -Infinity);
+		const min = this._min,
+			max = this._max;
+		min[0] = min[1] = min[2] = Infinity;
+		max[0] = max[1] = max[2] = -Infinity;
 	}
 
 	// #endregion Public Methods (5)

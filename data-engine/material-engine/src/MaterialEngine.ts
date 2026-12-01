@@ -292,6 +292,9 @@ export class MaterialEngine {
 				const gemDefinition: IMaterialGemDataPropertiesDefinition =
 					definition;
 
+				gemProperties.attenuationColor = gemDefinition.attenuationColor;
+				gemProperties.attenuationDistance =
+					gemDefinition.attenuationDistance;
 				gemProperties.brightness = gemDefinition.brightness;
 				gemProperties.center = gemDefinition.center;
 				gemProperties.colorTransferBegin =
@@ -448,6 +451,8 @@ export class MaterialEngine {
 						return map;
 					}),
 				);
+				standardProperties.receiveScreenSpaceReflections =
+					standardDefinition.receiveScreenSpaceReflections;
 				standardProperties.thickness = standardDefinition.thickness;
 				promises.push(
 					this.loadMapFromDefinition(

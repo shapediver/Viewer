@@ -13,6 +13,7 @@ New worktree: `node scripts/agents/setup-worktree.mjs` copies the local files li
 - Typecheck one package: `pnpm check` in that package dir (`tsc --noEmit`). Packages type-check against other packages' `dist/`: if types from a workspace dependency are missing or stale, `pnpm build` that dependency first (e.g. `rendering-engine/camera-engine` before `rendering-engine/rendering-engine-threejs`), or `npx lerna run build --scope <package name> --include-dependencies` for the whole chain.
 - Build one package: `pnpm build` in that package dir. Never root `pnpm build` for a one-package change (~29 packages); it is for a full compile before publish or a broad check.
 - Package `build` scripts call `bash`. On Windows, `bash` may be the WSL stub (`C:\Windows\System32\bash.exe`) and fail when no distribution is installed. Put `C:\Program Files\Git\bin` first on `PATH` so those scripts use Git Bash.
+- Unit tests (Jest): `pnpm test:unit` from the root, after `pnpm build` (tests import workspace packages from `dist/`) and, once, `pnpm install` in `utils/settings` (it is not part of the workspace).
 - Format: `npx prettier --write <files>`. Lint: `npx eslint <files>`.
 
 ## Line endings
@@ -27,6 +28,7 @@ The working tree is CRLF, git stores LF (`autocrlf`), and ESLint enforces `lineb
 ## Tests
 
 - E2E: `e2e-testing` skill (user level).
+- `tests/unit/*.test.ts` are Node-only tests run by the Playwright runner (not Jest) with `pnpm test:unit-playwright`. They import workspace packages from `dist/`: build first with `npx lerna run build --scope @shapediver/viewer.rendering-engine.rendering-engine-threejs --scope @shapediver/viewer.data-engine.material-engine --include-dependencies`. `tests/playwright.config.ts` ignores them, so `pnpm test` and the e2e shards never load them; CI runs them in the pull request `unit` job and the `unit` job of "Full Tests Preview". Add new built packages to that `--scope` list if a unit file imports them.
 - Root `pnpm test` runs Playwright against the hosted viewer (`https://viewer.shapediver.com/v3/latest/`), not your `src/` or `dist/`. For a manual check of uncommitted code, drive `localhost:8080` or `test-cdn`; for suite runs against the working tree, use the `e2e-testing` skill.
 - `VIEWER_TEST_ENV=staging` targets the staging CDN. Tests load `test-cdn/index.html`, which exposes `SDV` without creating a session.
 
@@ -62,6 +64,7 @@ Procedures. When a task matches, read the skill's `SKILL.md` and follow it (skip
 Before changing a file that matches a rule's globs, or working on the area it describes, read that rule and follow it.
 
 - `.agents/rules/beauty-shadow-materials.md` (`rendering-engine/rendering-engine-threejs/src/**`): When camera motion and the beauty fade may rebuild shadow materials. Apply when changing beauty rendering, shadow map settings or material updates.
+- `.agents/rules/environment-map-prefilter.md` (`rendering-engine/rendering-engine-threejs/src/loaders/EnvironmentMapLoader.ts`, `rendering-engine/rendering-engine-threejs/src/loaders/*PMREMGenerator.ts`, `rendering-engine/rendering-engine-threejs/src/three/loaders/**`): Environment map prefilter programs and the `.hdr` decode worker. Apply when changing environment map loading, PMREM generators or the RGBE decoder.
 - `.agents/rules/gltf-buffer-views.md` (`data-engine/geometry-engine/src/**`): Overlapping glTF bufferViews share the source buffer instead of being sliced. Apply when changing glTF buffer, accessor, Draco or image loading.
 - `.agents/rules/gpu-instancing.md` (`rendering-engine/rendering-engine-threejs/src/**`, `data-engine/geometry-engine/src/**`, `data-engine/gltf-converter/src/**`, `shared/node-tree/src/**`, `tests/instancing/**`): Automatic GPU instancing — detection, runtime toggling, bounds, color variants, export and picking. Apply when changing instancing or anything that creates, bounds or picks instanced meshes.
 - `.agents/rules/performance-tests.md` (`tests/performance/**`): What `pnpm test:performance` runs, what it asserts and which browser it needs. Apply when writing or running performance tests.
@@ -69,6 +72,7 @@ Before changing a file that matches a rule's globs, or working on the area it de
 - `.agents/rules/restriction-snapping.md` (`rendering-engine/intersection-restriction-engine/src/**`, `features/drawing-tools/src/**`, `features/interaction/src/**`, `features/transformation-tools/src/**`): Geometry restriction grids, placement picking and occlusion of hideable snaps. Apply when changing restrictions, snapping, placement picking or drag interaction.
 - `.agents/rules/screenshot-readback.md` (`rendering-engine/rendering-engine-threejs/src/**`, `api/viewport/src/**`): Drawing-buffer swaps and screenshot readback. Apply when changing screenshots or reading the canvas.
 - `.agents/rules/soft-shadow-blend.md` (`rendering-engine/rendering-engine-threejs/src/**`): When the PCSS soft-shadow blend runs and when it is exactly zero. Apply when changing soft shadows or the shadow shaders.
+- `.agents/rules/standard-physical-materials.md` (`rendering-engine/rendering-engine-threejs/src/**`): When a standard material is drawn with `MeshStandardMaterial` or `MeshPhysicalMaterial`, class checks, and when meshes reload a material. Apply when changing material creation, the default material or material updates.
 - `.agents/rules/static-batching.md` (`rendering-engine/rendering-engine-threejs/src/**`, `data-engine/geometry-engine/src/**`): Static triangle batches (`BatchedMesh`) and shared primitive geometry. Apply when changing mesh conversion, batching, the primitive cache or anything that picks, hides or recolors batched meshes.
 - `.agents/rules/texture-downloads.md` (`shared/services/src/http-client/**`, `session-engine/session-engine/src/**`, `api/session/src/**`, `data-engine/geometry-engine/src/gltfv2/loaders/TextureLoader.ts`, `data-engine/material-engine/src/**`): How texture downloads choose the image proxy or a direct fetch. Apply when changing texture or image loading.
 - `.agents/rules/viewer-load-performance.md` (`rendering-engine/rendering-engine-threejs/src/**`, `api/viewport/src/**`, `shared/node-tree/src/**`, `examples/simple/**`, `tests/**`): When the viewport is actually visible, scene bounding boxes and line draw calls. Apply when changing or measuring load time, viewport visibility or bounds.

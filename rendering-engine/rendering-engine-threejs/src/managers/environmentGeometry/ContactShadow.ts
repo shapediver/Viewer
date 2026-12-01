@@ -100,6 +100,11 @@ export class ContactShadow implements IEnvironmentGeometry {
 		(this._plane.material as THREE.MeshBasicMaterial).opacity = value;
 	}
 
+	/** The object that holds the planes of the contact shadow. */
+	public get object(): SDObject {
+		return this._contactShadowObject;
+	}
+
 	public get visible(): boolean {
 		return this._contactShadowObject.visible;
 	}
@@ -187,13 +192,7 @@ export class ContactShadow implements IEnvironmentGeometry {
 		// Read before the swap: the blur plane is a scene mesh as well.
 		const initialBlurMaterial = this._blurPlane.material;
 
-		const initialGridVisibility = engine.gridVisibility;
-		const initialGroundPlaneVisibility = engine.groundPlaneVisibility;
-		const initialGroundPlaneShadowVisibility =
-			engine.groundPlaneShadowVisibility;
-		engine.gridVisibility = false;
-		engine.groundPlaneVisibility = false;
-		engine.groundPlaneShadowVisibility = false;
+		this.hideEnvironmentGeometry();
 		const planes = [this._blurPlane, this._fillPlane, this._plane];
 		const planeVisibility = planes.map((plane) => plane.visible);
 		planes.forEach((plane) => (plane.visible = false));
@@ -210,6 +209,7 @@ export class ContactShadow implements IEnvironmentGeometry {
 			const skip =
 				!drawn.has(object) ||
 				object instanceof THREE.Line ||
+				(object as {isLine?: boolean}).isLine === true ||
 				object instanceof THREE.Points;
 			if (!skip && !(object instanceof THREE.Mesh)) return;
 			swapped.set(object, withMaterial.material);
@@ -233,12 +233,34 @@ export class ContactShadow implements IEnvironmentGeometry {
 			});
 			this._blurPlane.material = initialBlurMaterial;
 			planes.forEach((plane, i) => (plane.visible = planeVisibility[i]));
-			engine.gridVisibility = initialGridVisibility;
-			engine.groundPlaneVisibility = initialGroundPlaneVisibility;
-			engine.groundPlaneShadowVisibility =
-				initialGroundPlaneShadowVisibility;
+			this.restoreEnvironmentGeometry();
 			renderer.setRenderTarget(initialRenderTarget);
 		}
+	}
+
+	/**
+	 * Hide the grid, the ground plane and its shadow for a draw of the
+	 * contact shadow. Their objects only: the viewport's settings stay as
+	 * they are, so no setting change is recorded.
+	 */
+	private hideEnvironmentGeometry(): void {
+		const geometry = this._renderingEngine.environmentGeometryManager;
+		if (geometry.grid) geometry.grid.visible = false;
+		if (geometry.groundPlane) geometry.groundPlane.visible = false;
+		if (geometry.groundPlaneShadow)
+			geometry.groundPlaneShadow.visible = false;
+	}
+
+	/** Show what {@link hideEnvironmentGeometry} hid, as the settings say. */
+	private restoreEnvironmentGeometry(): void {
+		const engine = this._renderingEngine;
+		const geometry = engine.environmentGeometryManager;
+		if (geometry.grid) geometry.grid.visible = engine.gridVisibility;
+		if (geometry.groundPlane)
+			geometry.groundPlane.visible = engine.groundPlaneVisibility;
+		if (geometry.groundPlaneShadow)
+			geometry.groundPlaneShadow.visible =
+				engine.groundPlaneShadowVisibility;
 	}
 
 	public render() {
@@ -252,14 +274,7 @@ export class ContactShadow implements IEnvironmentGeometry {
 			this._renderingEngine.renderer.debug.checkShaderErrors;
 		this._renderingEngine.renderer.debug.checkShaderErrors = false;
 
-		const initialGridVisibility = this._renderingEngine.gridVisibility;
-		this._renderingEngine.gridVisibility = false;
-		const initialGroundPlaneVisibility =
-			this._renderingEngine.groundPlaneVisibility;
-		this._renderingEngine.groundPlaneVisibility = false;
-		const initialGroundPlaneShadowVisibility =
-			this._renderingEngine.groundPlaneShadowVisibility;
-		this._renderingEngine.groundPlaneShadowVisibility = false;
+		this.hideEnvironmentGeometry();
 
 		this._blurPlane.visible = false;
 		this._fillPlane.visible = false;
@@ -271,6 +286,7 @@ export class ContactShadow implements IEnvironmentGeometry {
 				object instanceof THREE.Line ||
 				object instanceof THREE.LineLoop ||
 				object instanceof THREE.LineSegments ||
+				(object as {isLine?: boolean}).isLine === true ||
 				object instanceof THREE.Points
 			) {
 				excludedObjects.push(object);
@@ -328,11 +344,7 @@ export class ContactShadow implements IEnvironmentGeometry {
 
 		this._plane.visible = true;
 
-		this._renderingEngine.gridVisibility = initialGridVisibility;
-		this._renderingEngine.groundPlaneVisibility =
-			initialGroundPlaneVisibility;
-		this._renderingEngine.groundPlaneShadowVisibility =
-			initialGroundPlaneShadowVisibility;
+		this.restoreEnvironmentGeometry();
 
 		this._renderingEngine.renderer.debug.checkShaderErrors =
 			initialCheckShaderErrors;

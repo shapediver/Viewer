@@ -2,9 +2,11 @@ import {type IViewportApi, sceneTree} from "@shapediver/viewer";
 import {
 	IntersectionEngine,
 	RaycasterParameters,
-	SelectionBox} from "@shapediver/viewer.rendering-engine.intersection-engine";
+	SelectionBox,
+} from "@shapediver/viewer.rendering-engine.intersection-engine";
 import {Box} from "@shapediver/viewer.shared.math";
 import {
+	currentSerial,
 	GeometryData,
 	type ITreeNode,
 } from "@shapediver/viewer.shared.node-tree";
@@ -12,7 +14,8 @@ import {
 	EventEngine,
 	EVENTTYPE,
 	ShapeDiverViewerInteractionError,
-	UuidGenerator} from "@shapediver/viewer.shared.services";
+	UuidGenerator,
+} from "@shapediver/viewer.shared.services";
 import {
 	FLAG_TYPE,
 	type IIntersectionDefinition,
@@ -26,11 +29,13 @@ import {
 import {
 	type IInteractionEngine,
 	INTERACTION_STATE,
-	type PointerClaim} from "../interfaces/IInteractionEngine";
+	type PointerClaim,
+} from "../interfaces/IInteractionEngine";
 import {type IInteractionManager} from "../interfaces/IInteractionManager";
 import {InteractionData} from "./InteractionData";
 import {IntersectionManager} from "./IntersectionManager";
 import {MultiSelectManager} from "./managers/MultiSelectManager";
+import {filterHits} from "./utils/filterHits";
 
 // distances closer than this count as a tie
 const EPSILON = 1e-4;
@@ -47,10 +52,33 @@ type PointerClaimEntry = {
  * A press another tool won, whose release is handed on to the managers of
  * the nodes under it.
  */
+/** The channels of the scene state that change what a ray hits. */
+const PICK_CHANNELS = [
+	"geometry",
+	"transformation",
+	"visibility",
+	"structure",
+	"unknown",
+	"rendererType",
+] as const;
+
+/** The hits of one scene query and the occlusion distances for its ray. */
+type QueryCache = {
+	key: string;
+	/** The value of the scene's change clock when the query ran. */
+	builtAt: number;
+	hits: IIntersectionDefinition[];
+	occluders: Map<string, number>;
+};
+
 type ClaimedPress = {
 	event: PointerEvent;
 	ray: IRay;
 	lists: {[key: string]: IIntersectionDefinition[]};
+	// all hits at the press, before the closest-object and claimer filtering
+	pressed: {[key: string]: IIntersectionDefinition[]};
+	// the nodes the tool which won the press acts on
+	claimerNodes: ITreeNode[];
 };
 
 /** The claims of one pointer event, shared by the engines of the viewport. */
@@ -161,6 +189,11 @@ export class InteractionEngine implements IInteractionEngine {
 		event: PointerEvent;
 		lists: {[key: string]: IIntersectionDefinition[]};
 	};
+	// The hits of the latest scene query along one ray, before any manager
+	// filter: hover, press and release at one pixel share one query. Valid
+	// for the exact ray, the change clock of the scene and the raycaster
+	// thresholds.
+	#queryCache?: QueryCache;
 	#intersectionOpacity: number = 0.01;
 	#lineIntersectionPercentage: number = 0.025;
 	#pointIntersectionPercentage: number = 0.025;
@@ -340,6 +373,7 @@ export class InteractionEngine implements IInteractionEngine {
 		if (engines?.size === 0)
 			InteractionEngine.#engines.delete(this.#viewport.id);
 		this.#intersectionCache = undefined;
+		this.#queryCache = undefined;
 		this.#closed = true;
 	}
 
@@ -490,6 +524,8 @@ export class InteractionEngine implements IInteractionEngine {
 	 * A press won by a distance claim while a node of this engine is under the
 	 * pointer: remember the nodes (the intersections at the press) to select
 	 * them when the pointer is released, see {@link releaseClaimedPress}.
+	 * While only a node of another engine is under the pointer, the press is
+	 * remembered without nodes, so a selection of this engine can deselect.
 	 */
 	private holdClaimedPress(event: PointerEvent, ray: IRay): void {
 		if (this.filtersPointer(event)) return;
@@ -504,7 +540,26 @@ export class InteractionEngine implements IInteractionEngine {
 		// press for itself
 		if (decision.unconditionalOwners.length > 0) return;
 		const candidate = decision.candidateDistances.get(this) ?? Infinity;
-		if (candidate === Infinity) return;
+		if (candidate === Infinity) {
+			// the press is on an object of another engine (which selects it on
+			// release, see below): the managers of this engine see a press
+			// beside their nodes, like a click on that object (a selection with
+			// deselectOnEmpty deselects)
+			const otherPressed = [...decision.candidateDistances].some(
+				([engine, distance]) => engine !== this && distance < Infinity,
+			);
+			if (!otherPressed) return;
+			const empty: {[key: string]: IIntersectionDefinition[]} = {};
+			for (const m in this.#managers) empty[m] = [];
+			this.#claimedPress = {
+				event,
+				ray,
+				lists: empty,
+				pressed: empty,
+				claimerNodes: winner.nodes ?? [],
+			};
+			return;
+		}
 
 		// only the closest object is pressed: an object behind it must not be
 		// selected. The claimer's own nodes are left out after that, so the
@@ -515,10 +570,12 @@ export class InteractionEngine implements IInteractionEngine {
 			INTERACTION_STATE.UP,
 		]);
 		const lists: {[key: string]: IIntersectionDefinition[]} = {};
+		const pressed: {[key: string]: IIntersectionDefinition[]} = {};
 		for (const m in this.#managers) {
 			const hits = intersections[m].filter(
 				(i) => i.type === "RayTracingIntersection",
 			) as IRayTracingIntersection[];
+			pressed[m] = hits;
 			// several nodes can share one surface (an object and the node it
 			// holds): they are hit at the same distance
 			lists[m] =
@@ -530,7 +587,13 @@ export class InteractionEngine implements IInteractionEngine {
 						)
 					: [];
 		}
-		this.#claimedPress = {event, ray, lists};
+		this.#claimedPress = {
+			event,
+			ray,
+			lists,
+			pressed,
+			claimerNodes: excluded,
+		};
 	}
 
 	/**
@@ -547,6 +610,8 @@ export class InteractionEngine implements IInteractionEngine {
 				press.event,
 				press.ray,
 				press.lists[m].filter((i) => this.isInScene(i.node)),
+				press.pressed[m],
+				press.claimerNodes,
 			);
 	}
 
@@ -954,29 +1019,78 @@ export class InteractionEngine implements IInteractionEngine {
 			for (const m in this.#managers)
 				filters.push(this.#managers[m].filter(state));
 
-		const intersections =
-			this.#intersectionManager.intersect(
-				ray,
+		let intersections: IIntersectionDefinition[];
+		let query: QueryCache | undefined;
+		if (selectionBox) {
+			intersections =
+				this.#intersectionManager.intersect(
+					ray,
+					this.#viewport.id,
+					filters,
+					{
+						selectionBox,
+						rayCasterParams: this.#rayCasterParams,
+					},
+				) || [];
+		} else {
+			// One query along the ray, without the filters of the managers;
+			// each call applies its filters to the hits the way the query
+			// did: a node counts if one filter takes it, a hit if one
+			// filter takes its node and geometry data.
+			// The hits stay valid while the viewport reports that no node
+			// moved, was shown or hidden, got new geometry or was added or
+			// removed since the query, and while the scene is static. The
+			// highlight of a manager only changes materials and draw sets.
+			const key = [
 				this.#viewport.id,
-				filters,
-				{
-					selectionBox,
-					rayCasterParams: this.#rayCasterParams,
-				},
-			) || [];
+				...ray.origin,
+				...ray.direction,
+				JSON.stringify(this.#rayCasterParams),
+			].join(",");
+			let cached = this.#queryCache;
+			if (
+				!cached ||
+				cached.key !== key ||
+				!this.sceneUnchangedSince(cached.builtAt)
+			) {
+				const builtAt = currentSerial();
+				cached = this.#queryCache = {
+					key,
+					builtAt,
+					hits:
+						this.#intersectionManager.intersect(
+							ray,
+							this.#viewport.id,
+							[() => true],
+							{rayCasterParams: this.#rayCasterParams},
+						) || [],
+					occluders: new Map(),
+				};
+			}
+			query = cached;
+			intersections = filterHits(query.hits, filters);
+		}
 
 		const needsOcclusion = Object.values(this.#managers).some(
 			(m) => m.occludeBySceneGeometry,
 		);
-		const occluderDist = needsOcclusion
-			? this.#intersectionManager.closestSceneGeometryDistance(
-					ray,
-					this.#viewport.id,
-					this.#rayCasterParams,
-					this.#intersectionOpacity,
-					Object.values(this.#managers).map((m) => m.id),
-				)
-			: Infinity;
+		const managerIds = Object.values(this.#managers).map((m) => m.id);
+		const occlusion = () =>
+			this.#intersectionManager.closestSceneGeometryDistance(
+				ray,
+				this.#viewport.id,
+				this.#rayCasterParams,
+				this.#intersectionOpacity,
+				managerIds,
+			);
+		let occluderDist = Infinity;
+		if (needsOcclusion) {
+			const occlusionKey = `${this.#intersectionOpacity},${managerIds.join(",")}`;
+			const known = query?.occluders.get(occlusionKey);
+			occluderDist = known ?? occlusion();
+			if (known === undefined)
+				query?.occluders.set(occlusionKey, occluderDist);
+		}
 		const lists: {[key: string]: IIntersectionDefinition[]} = {};
 		for (const m in this.#managers) {
 			lists[m] =
@@ -992,6 +1106,18 @@ export class InteractionEngine implements IInteractionEngine {
 
 		if (event && !selectionBox) this.#intersectionCache = {event, lists};
 		return lists;
+	}
+
+	/**
+	 * Whether nothing changed in the scene since the given value of the
+	 * change clock that a ray hit could depend on: no node got new geometry,
+	 * moved, was shown or hidden, added or removed, and the scene is static.
+	 * A change is seen when the viewport applies it.
+	 */
+	private sceneUnchangedSince(builtAt: number): boolean {
+		const state = this.#viewport.sceneState;
+		if (!state.static) return false;
+		return PICK_CHANNELS.every((c) => state.revisions[c] <= builtAt);
 	}
 
 	public removeInteractionManager(token: string): boolean {

@@ -3,15 +3,18 @@ import {MaterialEngine} from "@shapediver/viewer.data-engine.material-engine";
 import {
 	GeometryData,
 	type ITreeNode,
-	TreeNode} from "@shapediver/viewer.shared.node-tree";
+	TreeNode,
+} from "@shapediver/viewer.shared.node-tree";
 import {
 	Converter,
 	HttpClient,
-	Logger} from "@shapediver/viewer.shared.services";
+	Logger,
+} from "@shapediver/viewer.shared.services";
 import {
 	type IMaterialAbstractData,
 	type IMaterialGemDataPropertiesDefinition,
-	type IMaterialStandardDataPropertiesDefinition} from "@shapediver/viewer.shared.types";
+	type IMaterialStandardDataPropertiesDefinition,
+} from "@shapediver/viewer.shared.types";
 
 export class MaterialDatabaseEngine {
 	private readonly _converter: Converter = Converter.instance;
@@ -44,7 +47,6 @@ export class MaterialDatabaseEngine {
 		// gather the materials that still need to be created
 		// and the corresponding geometry data to assign the created material to
 		const materialsToCreate: {[key: string]: GeometryData[]} = {};
-		let updateNode = false;
 		node.traverse((n) => {
 			// check if the name of the material is corresponding to a material in the material database output
 			for (let i = 0; i < n.data.length; i++) {
@@ -72,17 +74,14 @@ export class MaterialDatabaseEngine {
 								data.material =
 									this._materialDatabase[materialName]
 										.material || null;
-								// trigger an update of the geometry and the node
+								// trigger an update of the geometry and its parents
 								data.updateVersion();
-								updateNode = true;
 							}
 						}
 					}
 				}
 			}
 		});
-
-		if (updateNode) node.updateVersion();
 
 		// create the materials that are missing
 		const materialNames = Object.keys(materialsToCreate);
@@ -100,8 +99,6 @@ export class MaterialDatabaseEngine {
 		// create the materials
 		const materials = await Promise.all(promises);
 
-		updateNode = false;
-
 		// assign the created materials to the corresponding geometry data
 		for (let i = 0; i < materialNames.length; i++) {
 			const material = materials[i];
@@ -111,11 +108,8 @@ export class MaterialDatabaseEngine {
 			for (const data of geometryData) {
 				data.material = material;
 				data.updateVersion();
-				updateNode = true;
 			}
 		}
-
-		if (updateNode) node.updateVersion();
 	}
 
 	/**

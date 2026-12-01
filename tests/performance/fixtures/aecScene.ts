@@ -28,6 +28,11 @@ export interface AecSceneOptions {
 	 * their opacity and still write depth.
 	 */
 	glassBlend?: boolean;
+	/**
+	 * Leaves the tree out of the scene tree, so the caller can place it,
+	 * for example as one output of a session (`budgets/outputReplaced`).
+	 */
+	detached?: boolean;
 }
 
 export const AEC_DEFAULT: AecSceneOptions = {
@@ -203,6 +208,7 @@ export function installAecScene() {
 
 		const root = new SDV.TreeNode("aec");
 		const glassNodes: any[] = [];
+		const mullionNodes: any[] = [];
 		// Item nodes carry interaction and sdTF data, as in a session model.
 		const glassItems: any[] = [];
 		const items: any[] = [];
@@ -263,6 +269,7 @@ export function installAecScene() {
 							item,
 						);
 						items.push(item);
+						if (part.name === "mullion") mullionNodes.push(node);
 						if (part.name === "glass") {
 							glassNodes.push(node);
 							glassItems.push(item);
@@ -272,13 +279,16 @@ export function installAecScene() {
 			}
 		}
 
-		SDV.sceneTree.root.addChild(root);
-		SDV.sceneTree.root.updateVersion();
+		if (!options.detached) {
+			SDV.sceneTree.root.addChild(root);
+			SDV.sceneTree.root.updateVersion();
+		}
 
 		const height = floors * floorHeight;
 		return {
 			root,
 			glassNodes,
+			mullionNodes,
 			glassItems,
 			items,
 			meshes,
@@ -291,5 +301,5 @@ export function installAecScene() {
 		};
 	}
 
-	(window as any).__aec = {build};
+	(window as any).__aec = {build, boxPrimitive};
 }

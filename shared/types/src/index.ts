@@ -198,7 +198,16 @@ import {
 	TASK_TYPE,
 	type TaskCategoryTypes,
 } from "./interfaces/events/ITaskEvent";
-import type {IViewportEvent} from "./interfaces/events/IViewportEvent";
+import type {
+	ISceneChanges,
+	ISceneState,
+	IViewportEvent,
+	IViewportSceneStateEvent,
+	IViewportUpdatedEvent,
+	SceneChangeChannel,
+	SceneDynamicReason,
+	SceneNodeChangeKind,
+} from "./interfaces/events/IViewportEvent";
 import type {IBox} from "./interfaces/math/IBox";
 import type {IGeometry} from "./interfaces/math/IGeometry";
 import type {IPlane} from "./interfaces/math/IPlane";
@@ -282,6 +291,7 @@ import {
 	type IPostProcessingEffectDefinition,
 	type IPostProcessingEffectsArray,
 	type ISSAOEffectDefinition,
+	type ISSREffectDefinition,
 	type IScanlineEffectDefinition,
 	type ISelectiveBloomEffectDefinition,
 	type ISepiaEffectDefinition,
@@ -301,6 +311,7 @@ import {
 } from "./interfaces/renderingEngine/cameraTypes";
 import {
 	BUSY_MODE_DISPLAY,
+	ENVIRONMENT_MAP_FILTERING,
 	ENVIRONMENT_MAP_ORIENTATION,
 	ENVIRONMENT_MAP_PBR_MODE,
 	FLAG_TYPE,
@@ -344,6 +355,7 @@ export {
 	ATTRIBUTE_VISUALIZATION,
 	BUSY_MODE_DISPLAY,
 	CAMERA_TYPE,
+	ENVIRONMENT_MAP_FILTERING,
 	ENVIRONMENT_MAP_ORIENTATION,
 	ENVIRONMENT_MAP_PBR_MODE,
 	EVENTTYPE,
@@ -507,8 +519,11 @@ export type {
 	ISDTFOverview,
 	ISDTFOverviewData,
 	ISSAOEffectDefinition,
+	ISSREffectDefinition,
 	IScanlineEffectDefinition,
+	ISceneChanges,
 	ISceneEvent,
+	ISceneState,
 	ISelectionParameterProps,
 	ISelectiveBloomEffectDefinition,
 	ISepiaEffectDefinition,
@@ -528,7 +543,9 @@ export type {
 	ITreeNodeData,
 	ITriangle,
 	IViewportEvent,
+	IViewportSceneStateEvent,
 	IViewportSettingsSections,
+	IViewportUpdatedEvent,
 	IVignetteEffectDefinition,
 	IVisualizationSettings,
 	InteractionEffect,
@@ -540,6 +557,9 @@ export type {
 	RestrictionDefinition,
 	Rotation,
 	SDImageBitmap,
+	SceneChangeChannel,
+	SceneDynamicReason,
+	SceneNodeChangeKind,
 	SelectionParameterValue,
 	SessionCreationDefinition,
 	TaskCategoryTypes,

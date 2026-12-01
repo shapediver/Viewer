@@ -28,8 +28,20 @@ export type Frame = {frame: number; passes: PassRecord[]};
 /** Long enough for the beauty delay (50 ms) and blend (1500 ms). */
 export const SETTLE_MS = 2500;
 
+/**
+ * `PERF_RENDERER=swiftshader` runs Chrome on the software renderer, which
+ * turns shadows and the soft-shadow fade off. Its counters differ from the
+ * GPU's, so it has its own baseline set in `baseline/swiftshader/`.
+ */
+export const SOFTWARE_BASELINES = process.env.PERF_RENDERER === "swiftshader";
+
 function baselineFile(id: string) {
-	return path.join(__dirname, "baseline", `${id}.json`);
+	return path.join(
+		__dirname,
+		"baseline",
+		...(SOFTWARE_BASELINES ? ["swiftshader"] : []),
+		`${id}.json`,
+	);
 }
 
 function readBaseline(id: string): Counters | undefined {
@@ -99,6 +111,11 @@ export function frameCounters(
 			(sum, p) => sum + p.materialUpdates,
 			0,
 		),
+		// Objects the render-list walk of three.js entered (SS-10606).
+		[`${prefix}.renderListVisits`]: scenePasses.reduce(
+			(sum, p) => sum + p.renderListVisits,
+			0,
+		),
 	};
 	scenePasses.forEach((pass, index) => {
 		counters[`${prefix}.scenePass${index}.drawCalls`] = pass.calls;
@@ -133,7 +150,11 @@ export async function createScene(
 	options: typeof AEC_DEFAULT = AEC_DEFAULT,
 ) {
 	const gpu = await page.evaluate(
-		([v, o]) => (window as any).__probe.create(v, o),
+		([v, o]) => {
+			const probe = (window as any).__probe;
+			probe.countRenderList = true;
+			return probe.create(v, o);
+		},
 		[variant, options] as const,
 	);
 	test.info().annotations.push({type: "gpu", description: gpu});

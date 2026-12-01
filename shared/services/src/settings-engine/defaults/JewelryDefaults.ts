@@ -26,6 +26,12 @@ export const JewelryDefaults: () => ISettings = () => {
 			intensity: 1,
 			blurriness: 0,
 			...NEW_LOOK_V7_2.environment,
+			// the metal reflectance of the reference renderer
+			mapAnalyticDfg: true,
+			// the environment prefiltering of the reference renderer (three.js r160)
+			mapFiltering: "gaussian",
+			// the reflection-vector bend of the reference renderer (roughness², three.js r160)
+			mapSquaredRoughnessBend: true,
 		},
 		environmentGeometry: {
 			gridColor: "#44444426",
@@ -61,28 +67,73 @@ export const JewelryDefaults: () => ISettings = () => {
 			enablePostProcessingOnMobile: true,
 			ssaaSampleLevel: 2,
 			hdr: true,
+			// the jittered still frames anti-alias the settled image; SMAA on
+			// top of their mean softens facet edges (SS-10701)
+			antiAliasingOnAccumulation: false,
 			effects: [
 				{
 					// contact darkening in crevices, not on the stones
 					properties: {
+						// the AO of the reference renderer: Scalable Ambient
+						// Obscurance, applied to the indirect light inside the
+						// material with three.js's specular occlusion;
+						// intensity 1 uses the occlusion as computed (SS-10653)
+						mode: "shading",
+						specularOcclusion: "physical",
+						algorithm: "sao",
+						intensity: 1,
 						excludeGems: true,
+						// a narrower denoise than the engine's 12 keeps the dark
+						// contact band where the metal meets a stone (SS-10702)
+						radius: 6,
 					},
-					type: "hbao",
+					type: "ssao",
 				},
 				{
-					// a glow on the brightest highlights only; the threshold,
-					// smoothing and mipmap blur use the highlight defaults
+					// polished metal reflects the neighbouring geometry, e.g. the
+					// gallery under a ring's head reflects the prongs (SS-10509);
+					// desktop only, it costs too much on mobile devices
 					properties: {
-						// stronger bloom puts halos around every pavé stone
-						intensity: 0.25,
+						// weighted and combined like the reference renderer's
+						// reflections (SS-10654)
+						compositing: "specular",
+						// the colour at the first step behind the surface, not the
+						// refined hit: in gaps and grooves the refined hit lands on
+						// the nearby dark walls (SS-10692)
+						refineHits: false,
+						// marched on the screen over a ray of one scene radius,
+						// with a depth tolerance of an eighth of the ray: on
+						// close-ups the prongs reflect in the gallery as wide
+						// bands, not as thin lines (SS-10730)
+						tracer: "screen",
+						distance: 5,
+						thickness: 0.625,
+						enableOnMobile: false,
+					},
+					type: "ssr",
+				},
+				{
+					// a glow on the brightest highlights only
+					properties: {
+						// The bloom numbers of the reference renderer. A lower
+						// threshold or a stronger bloom makes overview shots too
+						// bright and puts halos around every pavé stone.
+						intensity: 0.2,
+						luminanceThreshold: 2,
+						luminanceSmoothing: 0.5,
 						highlightsOnly: true,
 						backgroundBloom: false,
+						// the bloom algorithm of the reference renderer: with the
+						// same numbers, the same glow on metal and gem glints
+						// (SS-10655)
+						filter: "dualFilter",
 					},
 					type: "bloom",
 				},
 			],
 		},
 		rendering: {
+			...NEW_LOOK_V7_2.rendering,
 			automaticColorAdjustment: true,
 			beautyRenderDelay: 50,
 			beautyRenderBlendingDuration: 1500,
@@ -92,18 +143,35 @@ export const JewelryDefaults: () => ISettings = () => {
 			shadows: true,
 			softShadows: true,
 			textureEncoding: "srgb",
-			toneMapping: "neutral",
-			// brings the gold under jewelry_studio closer to the WebGi reference (SS-10494)
-			toneMappingExposure: 1.4,
+			// the tone mapping of the reference renderer: with the same
+			// environment map the gold is closest to it on every view
+			toneMapping: "aces_filmic",
+			toneMappingExposure: 1,
 			// averages jittered frames while the view is still (SS-10508);
 			// fewer frames on mobile, where each one costs more
 			accumulationFrames: 32,
 			accumulationFramesMobile: 8,
+			// averages the frames before bloom and tone mapping, so small
+			// mirror highlights keep their brightness, as in the reference
+			// renderer (SS-10607)
+			accumulationMode: "hdr",
 		},
 		session: {},
 		material: {
 			defaultMaterialColor: "#199b9bff",
 			...NEW_LOOK_V7_2.material,
+			// SS-10704: rays leave the stones by Snell's law, like the reference
+			gemExitRefraction: "physical",
+			// SS-10718: the stones show the environment mirrored, as in the
+			// reference renderer
+			gemEnvironmentMapLookup: "mirrored",
+			// SS-10719: the exit facet is read again at the hit point, like the reference
+			gemExitPointSearch: "reference",
+			// SS-10720: the colours split only where the light leaves the stone, like the reference
+			gemDispersionMode: "exit",
+			// light inside gems is lost at every bounce, as in the reference
+			// renderer (SS-10705)
+			gemInternalLight: "lossy",
 		},
 	};
 

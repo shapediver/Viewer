@@ -24,6 +24,7 @@ import {
 	type ISelectiveBloomEffectDefinition,
 	type ISepiaEffectDefinition,
 	type ISSAOEffectDefinition,
+	type ISSREffectDefinition,
 	type ITiltShiftEffectDefinition,
 	type IVignetteEffectDefinition,
 	POST_PROCESSING_EFFECT_TYPE,
@@ -39,6 +40,17 @@ export interface IPostProcessingApi {
 	 * Note: The post-processing API is still WIP. Breaking changes are to be expected.
 	 */
 	readonly effectComposer: EffectComposer | undefined;
+
+	/**
+	 * Whether the SMAA or FXAA pass of {@link antiAliasingTechnique} also runs on the averaged still image of `IViewportApi.accumulationMode` "hdr", once it holds two or more frames. (default: true)
+	 *
+	 * With false, the jittered frames are the only anti-aliasing of the still image, which keeps fine detail (facet edges, small highlights) sharper.
+	 * The first frame and the frames drawn while the camera moves are still anti-aliased.
+	 * No effect with other accumulation modes, and none while an HBAO/SSAO effect in the "composite" mode or an outline effect is active: they are drawn after the averaging from the last frame alone and keep the anti-aliasing.
+	 *
+	 * Note: The post-processing API is still WIP. Breaking changes are to be expected.
+	 */
+	antiAliasingOnAccumulation: boolean;
 
 	/**
 	 * Defines the anti-aliasing technique that is used when the post-processing is active. (default: ANTI_ALIASING_TECHNIQUE.SSAA)
@@ -161,6 +173,7 @@ export interface IPostProcessingApi {
 	addEffect(definition: IOutlineEffectDefinition): string;
 	addEffect(definition: IPixelationEffectDefinition): string;
 	addEffect(definition: ISSAOEffectDefinition): string;
+	addEffect(definition: ISSREffectDefinition): string;
 	addEffect(definition: IScanlineEffectDefinition): string;
 	addEffect(definition: ISelectiveBloomEffectDefinition): string;
 	addEffect(definition: ISepiaEffectDefinition): string;
@@ -194,14 +207,24 @@ export interface IPostProcessingApi {
 	 * Get the effect that was created with the specified token.
 	 * This functions returns the Effect-Classes as used by the postprocessing package.
 	 *
+	 * Returns `undefined` if no effect is built for the token: the effect is
+	 * skipped on this device (for example screen-space reflections on mobile
+	 * without `enableOnMobile`, or HBAO and SSAO on WebGL 1), the post-processing
+	 * passes are not built (before the scene has content, on mobile with
+	 * `enablePostProcessingOnMobile` set to false, or with
+	 * {@link manualPostProcessing}), or the token is unknown. This also holds
+	 * when the switch is changed at runtime: the effects built before are
+	 * disposed, and built again when the post-processing is turned back on.
+	 *
 	 * Note: The post-processing API is still WIP. Breaking changes are to be expected.
 	 *
 	 * @param token
 	 */
-	getEffect(token: string): Effect;
+	getEffect(token: string): Effect | undefined;
 	/**
 	 * Get all currently specified effects in a dictionary with the token as a key and
-	 * the type as a value.
+	 * the type as a value. This includes effects that were skipped on this device,
+	 * for which {@link getEffect} returns `undefined`.
 	 */
 	getEffectTokens(): {[key: string]: POST_PROCESSING_EFFECT_TYPE};
 	/**

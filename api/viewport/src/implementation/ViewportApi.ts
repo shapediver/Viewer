@@ -38,12 +38,14 @@ import {
 } from "@shapediver/viewer.shared.services";
 import {
 	type Color,
+	ENVIRONMENT_MAP_FILTERING,
 	ENVIRONMENT_MAP_ORIENTATION,
 	ENVIRONMENT_MAP_PBR_MODE,
 	FLAG_TYPE,
 	type IAnimationData,
 	type IGeometryData,
 	type IIntersectionFilter,
+	type ISceneState,
 	type ISDTFAttributeVisualizationData,
 	type ISDTFItemData,
 	type ISDTFOverview,
@@ -177,7 +179,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("arRotation");
+		this.#applyUpdate("arRotation");
 	}
 
 	public get arScale(): vec3 {
@@ -199,7 +201,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("arScale");
+		this.#applyUpdate("arScale");
 	}
 
 	public get arTranslation(): vec3 {
@@ -217,7 +219,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("arTranslation");
+		this.#applyUpdate("arTranslation");
 	}
 
 	public get accumulationFrames(): number {
@@ -235,7 +237,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("accumulationFrames");
+		this.#applyUpdate("accumulationFrames");
 	}
 
 	public get accumulationFramesMobile(): number {
@@ -253,7 +255,45 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("accumulationFramesMobile");
+		this.#applyUpdate("accumulationFramesMobile");
+	}
+
+	public get ambientOcclusionWhileMoving(): boolean {
+		return this.#renderingEngine.ambientOcclusionWhileMoving;
+	}
+
+	public set ambientOcclusionWhileMoving(value: boolean) {
+		const scope = "ambientOcclusionWhileMoving";
+		this.#inputValidator.validateAndError(
+			`ViewportApi.${scope}`,
+			value,
+			"boolean",
+		);
+		this.#renderingEngine.ambientOcclusionWhileMoving = value;
+		this.#logger.debug(
+			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
+		);
+		this.#applyUpdate("ambientOcclusionWhileMoving");
+	}
+
+	public get accumulationMode(): "display" | "hdr" {
+		return this.#renderingEngine.accumulationMode;
+	}
+
+	public set accumulationMode(value: "display" | "hdr") {
+		const scope = "accumulationMode";
+		this.#inputValidator.validateAndError(
+			`ViewportApi.${scope}`,
+			value,
+			"enum",
+			true,
+			["display", "hdr"],
+		);
+		this.#renderingEngine.accumulationMode = value;
+		this.#logger.debug(
+			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
+		);
+		this.#applyUpdate("accumulationMode");
 	}
 
 	public get automaticColorAdjustment(): boolean {
@@ -271,7 +311,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("automaticColorAdjustment");
+		this.#applyUpdate("automaticColorAdjustment");
 	}
 
 	public get automaticResizing(): boolean {
@@ -289,7 +329,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("automaticResizing");
+		this.#applyUpdate("automaticResizing");
 	}
 
 	public get beautyRenderBlendingDuration(): number {
@@ -307,7 +347,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("beautyRenderBlendingDuration");
+		this.#applyUpdate("beautyRenderBlendingDuration");
 	}
 
 	public get beautyRenderDelay(): number {
@@ -325,7 +365,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("beautyRenderDelay");
+		this.#applyUpdate("beautyRenderDelay");
 	}
 
 	public get camera(): ICameraApi | null {
@@ -356,7 +396,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("clearAlpha");
+		this.#applyUpdate("clearAlpha");
 	}
 
 	public get clearColor(): Color {
@@ -374,7 +414,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("clearColor");
+		this.#applyUpdate("clearColor");
 	}
 
 	public get contactShadowBlur(): number {
@@ -392,7 +432,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("contactShadowBlur");
+		this.#applyUpdate("contactShadowBlur");
 	}
 
 	public get contactShadowDarkness(): number {
@@ -410,7 +450,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("contactShadowDarkness");
+		this.#applyUpdate("contactShadowDarkness");
 	}
 
 	public get contactShadowHeight(): number {
@@ -428,7 +468,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("contactShadowHeight");
+		this.#applyUpdate("contactShadowHeight");
 	}
 
 	public get contactShadowOpacity(): number {
@@ -446,7 +486,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("contactShadowOpacity");
+		this.#applyUpdate("contactShadowOpacity");
 	}
 
 	public get contactShadowVisibility(): boolean {
@@ -464,7 +504,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("contactShadowVisibility");
+		this.#applyUpdate("contactShadowVisibility");
 	}
 
 	public get defaultLineMaterial(): MaterialBasicLineData {
@@ -490,7 +530,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("defaultMaterialColor");
+		this.#applyUpdate("defaultMaterialColor");
 	}
 
 	public get defaultPointMaterial(): MaterialPointData {
@@ -512,7 +552,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("enableAR");
+		this.#applyUpdate("enableAR");
 	}
 
 	public get environmentMap(): string | string[] {
@@ -530,7 +570,25 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("environmentMap");
+		this.#applyUpdate("environmentMap");
+	}
+
+	public get environmentMapAnalyticDfg(): boolean {
+		return this.#renderingEngine.environmentMapAnalyticDfg;
+	}
+
+	public set environmentMapAnalyticDfg(value: boolean) {
+		const scope = "environmentMapAnalyticDfg";
+		this.#inputValidator.validateAndError(
+			`ViewportApi.${scope}`,
+			value,
+			"boolean",
+		);
+		this.#renderingEngine.environmentMapAnalyticDfg = value;
+		this.#logger.debug(
+			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
+		);
+		this.#applyUpdate("environmentMapAnalyticDfg");
 	}
 
 	public get environmentMapAsBackground(): boolean {
@@ -548,7 +606,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("environmentMapAsBackground");
+		this.#applyUpdate("environmentMapAsBackground");
 	}
 
 	public get environmentMapBlurriness(): number {
@@ -566,7 +624,27 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("environmentMapBlurriness");
+		this.#applyUpdate("environmentMapBlurriness");
+	}
+
+	public get environmentMapFiltering(): ENVIRONMENT_MAP_FILTERING {
+		return this.#renderingEngine.environmentMapFiltering;
+	}
+
+	public set environmentMapFiltering(value: ENVIRONMENT_MAP_FILTERING) {
+		const scope = "environmentMapFiltering";
+		this.#inputValidator.validateAndError(
+			`ViewportApi.${scope}`,
+			value,
+			"enum",
+			true,
+			Object.values(ENVIRONMENT_MAP_FILTERING),
+		);
+		this.#renderingEngine.environmentMapFiltering = value;
+		this.#logger.debug(
+			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
+		);
+		this.#applyUpdate("environmentMapFiltering");
 	}
 
 	public get environmentMapForUnlitMaterials(): boolean {
@@ -584,7 +662,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("environmentMapForUnlitMaterials");
+		this.#applyUpdate("environmentMapForUnlitMaterials");
 	}
 
 	public get environmentMapIntensity(): number {
@@ -602,7 +680,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("environmentMapIntensity");
+		this.#applyUpdate("environmentMapIntensity");
 	}
 
 	public get environmentMapOrientation(): ENVIRONMENT_MAP_ORIENTATION {
@@ -625,7 +703,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("environmentMapOrientation");
+		this.#applyUpdate("environmentMapOrientation");
 	}
 
 	public get environmentMapPbrMode(): ENVIRONMENT_MAP_PBR_MODE {
@@ -648,7 +726,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("environmentMapPbrMode");
+		this.#applyUpdate("environmentMapPbrMode");
 	}
 
 	public get environmentMapResolution(): string {
@@ -666,7 +744,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("environmentMapResolution");
+		this.#applyUpdate("environmentMapResolution");
 	}
 
 	public get environmentMapRotation(): quat {
@@ -684,7 +762,61 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("environmentMapRotation");
+		this.#applyUpdate("environmentMapRotation");
+	}
+
+	public get environmentMapSquaredRoughnessBend(): boolean {
+		return this.#renderingEngine.environmentMapSquaredRoughnessBend;
+	}
+
+	public set environmentMapSquaredRoughnessBend(value: boolean) {
+		const scope = "environmentMapSquaredRoughnessBend";
+		this.#inputValidator.validateAndError(
+			`ViewportApi.${scope}`,
+			value,
+			"boolean",
+		);
+		this.#renderingEngine.environmentMapSquaredRoughnessBend = value;
+		this.#logger.debug(
+			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
+		);
+		this.#applyUpdate("environmentMapSquaredRoughnessBend");
+	}
+
+	public get gemEnvironmentMapIntensity(): number {
+		return this.#renderingEngine.gemEnvironmentMapIntensity;
+	}
+
+	public set gemEnvironmentMapIntensity(value: number) {
+		const scope = "gemEnvironmentMapIntensity";
+		this.#inputValidator.validateAndError(
+			`ViewportApi.${scope}`,
+			value,
+			"positive",
+		);
+		this.#renderingEngine.gemEnvironmentMapIntensity = value;
+		this.#logger.debug(
+			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
+		);
+		this.#applyUpdate("gemEnvironmentMapIntensity");
+	}
+
+	public get gemClampColor(): boolean {
+		return this.#renderingEngine.gemClampColor;
+	}
+
+	public set gemClampColor(value: boolean) {
+		const scope = "gemClampColor";
+		this.#inputValidator.validateAndError(
+			`ViewportApi.${scope}`,
+			value,
+			"boolean",
+		);
+		this.#renderingEngine.gemClampColor = value;
+		this.#logger.debug(
+			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
+		);
+		this.#applyUpdate("gemClampColor");
 	}
 
 	public get gemNormalMapResolution(): number {
@@ -708,7 +840,127 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("gemNormalMapResolution");
+		this.#applyUpdate("gemNormalMapResolution");
+	}
+
+	public get gemExitRefraction(): "legacy" | "physical" {
+		return this.#renderingEngine.gemExitRefraction;
+	}
+
+	public set gemExitRefraction(value: "legacy" | "physical") {
+		const scope = "gemExitRefraction";
+		this.#inputValidator.validateAndError(
+			`ViewportApi.${scope}`,
+			value,
+			"enum",
+			true,
+			["legacy", "physical"],
+		);
+		this.#renderingEngine.gemExitRefraction = value;
+		this.#logger.debug(
+			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
+		);
+		this.#applyUpdate("gemExitRefraction");
+	}
+
+	public get gemEnvironmentMapLookup(): "metal" | "mirrored" {
+		return this.#renderingEngine.gemEnvironmentMapLookup;
+	}
+
+	public set gemEnvironmentMapLookup(value: "metal" | "mirrored") {
+		const scope = "gemEnvironmentMapLookup";
+		this.#inputValidator.validateAndError(
+			`ViewportApi.${scope}`,
+			value,
+			"enum",
+			true,
+			["metal", "mirrored"],
+		);
+		this.#renderingEngine.gemEnvironmentMapLookup = value;
+		this.#logger.debug(
+			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
+		);
+		this.#applyUpdate("gemEnvironmentMapLookup");
+	}
+
+	public get gemDispersionMode(): "path" | "exit" {
+		return this.#renderingEngine.gemDispersionMode;
+	}
+
+	public set gemDispersionMode(value: "path" | "exit") {
+		const scope = "gemDispersionMode";
+		this.#inputValidator.validateAndError(
+			`ViewportApi.${scope}`,
+			value,
+			"enum",
+			true,
+			["path", "exit"],
+		);
+		this.#renderingEngine.gemDispersionMode = value;
+		this.#logger.debug(
+			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
+		);
+		this.#applyUpdate("gemDispersionMode");
+	}
+
+	public get gemExitPointSearch(): "legacy" | "reference" | "exact" {
+		return this.#renderingEngine.gemExitPointSearch;
+	}
+
+	public set gemExitPointSearch(value: "legacy" | "reference" | "exact") {
+		const scope = "gemExitPointSearch";
+		this.#inputValidator.validateAndError(
+			`ViewportApi.${scope}`,
+			value,
+			"enum",
+			true,
+			["legacy", "reference", "exact"],
+		);
+		this.#renderingEngine.gemExitPointSearch = value;
+		this.#logger.debug(
+			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
+		);
+		this.#applyUpdate("gemExitPointSearch");
+	}
+
+	public get gemInternalLight(): "legacy" | "lossy" {
+		return this.#renderingEngine.gemInternalLight;
+	}
+
+	public set gemInternalLight(value: "legacy" | "lossy") {
+		const scope = "gemInternalLight";
+		this.#inputValidator.validateAndError(
+			`ViewportApi.${scope}`,
+			value,
+			"enum",
+			true,
+			["legacy", "lossy"],
+		);
+		this.#renderingEngine.gemInternalLight = value;
+		this.#logger.debug(
+			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
+		);
+		this.#applyUpdate("gemInternalLight");
+	}
+
+	public get gemLighting(): "all" | "firstSurface" | "environment" {
+		return this.#renderingEngine.gemLighting;
+	}
+
+	public set gemLighting(value: "all" | "firstSurface" | "environment") {
+		const scope = "gemLighting";
+		this.#inputValidator.validateAndError(
+			`ViewportApi.${scope}`,
+			value,
+			"enum",
+			true,
+			["all", "firstSurface", "environment"],
+		);
+		this.#renderingEngine.gemLighting = value;
+		this.#logger.debug(
+			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
+		);
+		this.#applyUpdate("gemLighting");
 	}
 
 	public get gemTracing(): "sphere" | "facets" {
@@ -728,7 +980,37 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("gemTracing");
+		this.#applyUpdate("gemTracing");
+	}
+
+	/**
+	 * @internal
+	 * Cut branches whose meshes are all drawn by batches or instance groups
+	 * from the render-list walk of three.js (SS-10606). On by default; off
+	 * walks every object, as before. For tests that compare both. Not part
+	 * of the public API and subject to change without notice.
+	 */
+	public get renderListCut(): boolean {
+		return this.#renderingEngine.renderListCut;
+	}
+
+	public set renderListCut(value: boolean) {
+		this.#renderingEngine.renderListCut = value;
+	}
+
+	/**
+	 * @internal
+	 * Draw static batches as ranges of neighbouring visible members (SS-10682).
+	 * On by default; off draws one sub-draw per member and sorts blended
+	 * batches per member, as before. For tests that compare both. Not part
+	 * of the public API and subject to change without notice.
+	 */
+	public get batchDrawRanges(): boolean {
+		return this.#renderingEngine.batchDrawRanges;
+	}
+
+	public set batchDrawRanges(value: boolean) {
+		this.#renderingEngine.batchDrawRanges = value;
 	}
 
 	/**
@@ -780,7 +1062,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("gridColor");
+		this.#applyUpdate("gridColor");
 	}
 
 	public get gridVisibility(): boolean {
@@ -798,7 +1080,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("gridVisibility");
+		this.#applyUpdate("gridVisibility");
 	}
 
 	public get groundPlaneColor(): Color {
@@ -816,7 +1098,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("groundPlaneColor");
+		this.#applyUpdate("groundPlaneColor");
 	}
 
 	public get groundPlaneShadowColor(): Color {
@@ -834,7 +1116,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("groundPlaneShadowColor");
+		this.#applyUpdate("groundPlaneShadowColor");
 	}
 
 	public get groundPlaneShadowVisibility(): boolean {
@@ -852,7 +1134,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("groundPlaneShadowVisibility");
+		this.#applyUpdate("groundPlaneShadowVisibility");
 	}
 
 	public get groundPlaneVisibility(): boolean {
@@ -870,7 +1152,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("groundPlaneVisibility");
+		this.#applyUpdate("groundPlaneVisibility");
 	}
 
 	public get id(): string {
@@ -907,7 +1189,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("lights");
+		this.#applyUpdate("lights");
 	}
 
 	public get loadDefaultCameras(): boolean {
@@ -925,7 +1207,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("loadDefaultCameras");
+		this.#applyUpdate("loadDefaultCameras");
 	}
 
 	public get materialOverrideType(): MATERIAL_TYPE | undefined {
@@ -945,7 +1227,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("materialOverrideType");
+		this.#applyUpdate("materialOverrideType");
 	}
 
 	public get maximumRenderingSize(): {
@@ -976,7 +1258,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("maximumRenderingSize");
+		this.#applyUpdate("maximumRenderingSize");
 	}
 
 	public get outputEncoding(): TEXTURE_ENCODING {
@@ -996,7 +1278,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("outputEncoding");
+		this.#applyUpdate("outputEncoding");
 	}
 
 	public get physicalGemDispersion(): boolean {
@@ -1014,7 +1296,25 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("physicalGemDispersion");
+		this.#applyUpdate("physicalGemDispersion");
+	}
+
+	public get physicalGemFresnel(): boolean {
+		return this.#renderingEngine.physicalGemFresnel;
+	}
+
+	public set physicalGemFresnel(value: boolean) {
+		const scope = "physicalGemFresnel";
+		this.#inputValidator.validateAndError(
+			`ViewportApi.${scope}`,
+			value,
+			"boolean",
+		);
+		this.#renderingEngine.physicalGemFresnel = value;
+		this.#logger.debug(
+			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
+		);
+		this.#applyUpdate("physicalGemFresnel");
 	}
 
 	public get physicallyCorrectLights(): boolean {
@@ -1032,7 +1332,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("physicallyCorrectLights");
+		this.#applyUpdate("physicallyCorrectLights");
 	}
 
 	public get pointSize(): number {
@@ -1050,7 +1350,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("pointSize");
+		this.#applyUpdate("pointSize");
 	}
 
 	public get postProcessing(): IPostProcessingApi {
@@ -1087,7 +1387,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("postRenderingCallback");
+		this.#applyUpdate("postRenderingCallback");
 	}
 
 	public get preRenderingCallback():
@@ -1110,7 +1410,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("preRenderingCallback");
+		this.#applyUpdate("preRenderingCallback");
 	}
 
 	public get sessionSettingsId(): string | undefined {
@@ -1136,7 +1436,11 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("shadows");
+		this.#applyUpdate("shadows");
+	}
+
+	public get sceneState(): ISceneState {
+		return this.#renderingEngine.sceneState;
 	}
 
 	public get show(): boolean {
@@ -1154,7 +1458,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("show");
+		this.#applyUpdate("show");
 	}
 
 	public get showStatistics(): boolean {
@@ -1172,7 +1476,27 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("showStatistics");
+		this.#applyUpdate("showStatistics");
+	}
+
+	public get shadowFilter(): "smooth" | "hard" {
+		return this.#renderingEngine.shadowFilter;
+	}
+
+	public set shadowFilter(value: "smooth" | "hard") {
+		const scope = "shadowFilter";
+		this.#inputValidator.validateAndError(
+			`ViewportApi.${scope}`,
+			value,
+			"enum",
+			true,
+			["smooth", "hard"],
+		);
+		this.#renderingEngine.shadowFilter = value;
+		this.#logger.debug(
+			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
+		);
+		this.#applyUpdate("shadowFilter");
 	}
 
 	public get softShadows(): boolean {
@@ -1190,7 +1514,25 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("softShadows");
+		this.#applyUpdate("softShadows");
+	}
+
+	public get softShadowsWhileMoving(): boolean {
+		return this.#renderingEngine.softShadowsWhileMoving;
+	}
+
+	public set softShadowsWhileMoving(value: boolean) {
+		const scope = "softShadowsWhileMoving";
+		this.#inputValidator.validateAndError(
+			`ViewportApi.${scope}`,
+			value,
+			"boolean",
+		);
+		this.#renderingEngine.softShadowsWhileMoving = value;
+		this.#logger.debug(
+			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
+		);
+		this.#applyUpdate("softShadowsWhileMoving");
 	}
 
 	public get textureEncoding(): TEXTURE_ENCODING {
@@ -1210,7 +1552,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("textureEncoding");
+		this.#applyUpdate("textureEncoding");
 	}
 
 	public get threeJsCoreObjects(): {
@@ -1242,7 +1584,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("toneMapping");
+		this.#applyUpdate("toneMapping");
 	}
 
 	public get toneMappingExposure(): number {
@@ -1260,7 +1602,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("toneMappingExposure");
+		this.#applyUpdate("toneMappingExposure");
 	}
 
 	public get type(): RENDERER_TYPE {
@@ -1280,7 +1622,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("type");
+		this.#applyUpdate("type");
 	}
 
 	public get visualizeAttributes():
@@ -1386,7 +1728,7 @@ export class ViewportApi implements IViewportApi {
 			"string",
 		);
 		const check = this.#renderingEngine.cameraEngine.assignCamera(id);
-		this.update("assignCamera");
+		this.#applyUpdate("assignCamera");
 		return check;
 	}
 
@@ -1398,7 +1740,7 @@ export class ViewportApi implements IViewportApi {
 			"string",
 		);
 		const check = this.#renderingEngine.lightEngine.assignLightScene(id);
-		this.update("assignLightScene");
+		this.#applyUpdate("assignLightScene");
 		return check;
 	}
 
@@ -1434,13 +1776,13 @@ export class ViewportApi implements IViewportApi {
 				"node",
 			);
 
-		this.update("convertToGlTF.start");
+		this.#applyUpdate("convertToGlTF.start");
 		const result = await this.#gltfConverter.convert(
 			node,
 			convertForAr,
 			this.id,
 		);
-		this.update("convertToGlTF.end");
+		this.#applyUpdate("convertToGlTF.end");
 		return new Blob([result], {type: "application/octet-stream"});
 	}
 
@@ -1485,7 +1827,7 @@ export class ViewportApi implements IViewportApi {
 		});
 
 		// create the gltf
-		this.update("createArSessionLink.start");
+		this.#applyUpdate("createArSessionLink.start");
 		const blob = await this.#gltfConverter.convert(
 			targetNode,
 			true,
@@ -1497,7 +1839,7 @@ export class ViewportApi implements IViewportApi {
 			if (targetNode.transformations[i].id === "ar_scaling")
 				targetNode.transformations.splice(i, 1);
 
-		this.update("createArSessionLink.end");
+		this.#applyUpdate("createArSessionLink.end");
 
 		const response = await this.#stateEngine.sessionEngines[
 			sessionEngineId!
@@ -1591,7 +1933,7 @@ export class ViewportApi implements IViewportApi {
 		const lightScene = this.#renderingEngine.lightEngine.createLightScene(
 			properties || {},
 		);
-		this.update("createLightScene");
+		this.#applyUpdate("createLightScene");
 		return this.#lightScenes[lightScene.id];
 	}
 
@@ -1607,7 +1949,7 @@ export class ViewportApi implements IViewportApi {
 			CAMERA_TYPE.ORTHOGRAPHIC,
 			id,
 		);
-		this.update("createOrthographicCamera");
+		this.#applyUpdate("createOrthographicCamera");
 		return <IOrthographicCameraApi>this.#cameras[camera.id];
 	}
 
@@ -1623,7 +1965,7 @@ export class ViewportApi implements IViewportApi {
 			CAMERA_TYPE.PERSPECTIVE,
 			id,
 		);
-		this.update("createPerspectiveCamera");
+		this.#applyUpdate("createPerspectiveCamera");
 		return <IPerspectiveCameraApi>this.#cameras[camera.id];
 	}
 
@@ -1647,7 +1989,7 @@ export class ViewportApi implements IViewportApi {
 			"string",
 		);
 		this.#renderingEngine.displayErrorMessage(message);
-		this.update("displayErrorMessage");
+		this.#applyUpdate("displayErrorMessage");
 	}
 
 	public getEnvironmentMapImageUrl(): string {
@@ -1668,7 +2010,7 @@ export class ViewportApi implements IViewportApi {
 			"number",
 			false,
 		);
-		this.update("getScreenshot");
+		this.#applyUpdate("getScreenshot");
 		return this.#renderingEngine.getScreenshot(type, quality);
 	}
 
@@ -1689,7 +2031,7 @@ export class ViewportApi implements IViewportApi {
 			"number",
 			false,
 		);
-		this.update("getSettledScreenshot");
+		this.#applyUpdate("getSettledScreenshot");
 		return await this.#renderingEngine.getSettledScreenshot(type, quality);
 	}
 
@@ -1743,7 +2085,7 @@ export class ViewportApi implements IViewportApi {
 			"boolean",
 			false,
 		);
-		this.update("getScreenshotAdvanced");
+		this.#applyUpdate("getScreenshotAdvanced");
 		return (this.#renderingEngine.getScreenshotAdvanced as any)(
 			type,
 			quality,
@@ -1808,7 +2150,7 @@ export class ViewportApi implements IViewportApi {
 			"string",
 		);
 		const check = this.#renderingEngine.cameraEngine.removeCamera(id);
-		this.update("removeCamera");
+		this.#applyUpdate("removeCamera");
 		return check;
 	}
 
@@ -1843,7 +2185,7 @@ export class ViewportApi implements IViewportApi {
 			"string",
 		);
 		const check = this.#renderingEngine.lightEngine.removeLightScene(id);
-		this.update("removeLightScene");
+		this.#applyUpdate("removeLightScene");
 		return check;
 	}
 
@@ -1861,7 +2203,7 @@ export class ViewportApi implements IViewportApi {
 		for (const c in this.cameras)
 			this.#renderingEngine.cameraEngine.removeCamera(c);
 		this.#renderingEngine.cameraEngine.createDefaultCameras();
-		this.update("resetToDefaultCameras");
+		this.#applyUpdate("resetToDefaultCameras");
 	}
 
 	public resize(width: number, height: number): void {
@@ -1877,7 +2219,7 @@ export class ViewportApi implements IViewportApi {
 			"number",
 		);
 		this.#renderingEngine.resize(width, height);
-		this.update("resize");
+		this.#applyUpdate("resize");
 	}
 
 	public restrictEventListeners(allowedListeners: {
@@ -1899,6 +2241,16 @@ export class ViewportApi implements IViewportApi {
 		this.#renderingEngine.update(id || "ViewportApi");
 	}
 
+	/**
+	 * The update that a setter or method of this viewport runs to apply its
+	 * own change. Unlike {@link update}, it does not mark everything as
+	 * changed in the scene state (channel `unknown`) when no scene update
+	 * ran: a setting records its own channel.
+	 */
+	#applyUpdate(id: string): void {
+		this.#renderingEngine.update(id, false);
+	}
+
 	public updateDefaultLineMaterial(value: MaterialBasicLineData) {
 		const scope = "updateDefaultLineMaterial";
 		this.#inputValidator.validateAndError(
@@ -1910,7 +2262,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("updateDefaultLineMaterial");
+		this.#applyUpdate("updateDefaultLineMaterial");
 	}
 
 	public updateDefaultMaterial(value: MaterialStandardData) {
@@ -1924,7 +2276,7 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("updateDefaultMaterial");
+		this.#applyUpdate("updateDefaultMaterial");
 	}
 
 	public updateDefaultPointMaterial(value: MaterialPointData) {
@@ -1938,17 +2290,37 @@ export class ViewportApi implements IViewportApi {
 		this.#logger.debug(
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
-		this.update("updateDefaultPointMaterial");
+		this.#applyUpdate("updateDefaultPointMaterial");
 	}
 
 	public updateEnvironmentGeometry(): void {
 		this.#renderingEngine.updateEnvironmentGeometry();
 	}
 
-	public updateGeometryData(geometryData: IGeometryData): void {
+	public updateGeometryData(
+		geometryData: IGeometryData,
+		node?: ITreeNode,
+	): void {
+		// The nodes that hold the data record a material change, without a
+		// new version: the material is swapped here, not converted again.
+		(geometryData as GeometryData).noteParentsChange?.("material");
+		this.#renderingEngine.sceneTreeManager.recordChannel("material");
+		const geometry = geometryData as GeometryData;
 		this.#renderingEngine.geometryLoader.updateGeometryMaterial(
-			geometryData as GeometryData,
+			geometry,
+			node,
 		);
+		if (node) return;
+		// Without a node every occurrence was reset to the effects that apply
+		// to all of them: show the per-node effects again.
+		const effectNodes = new Set<ITreeNode>();
+		for (const entry of geometry.effectMaterials)
+			if (entry.node) effectNodes.add(entry.node);
+		for (const effectNode of effectNodes)
+			this.#renderingEngine.geometryLoader.updateGeometryMaterial(
+				geometry,
+				effectNode,
+			);
 	}
 
 	public updateNode(node: ITreeNode): void {
@@ -1964,6 +2336,20 @@ export class ViewportApi implements IViewportApi {
 			node,
 			node.convertedObject[this.id] as THREE.Object3D,
 		);
+	}
+
+	public updateNodes(nodes: ITreeNode[]): void {
+		const scope = "updateNodes";
+		// Validate every entry before anything is updated.
+		for (const node of nodes)
+			if (!(node instanceof TreeNode))
+				throw new ShapeDiverViewerValidationError(
+					`${scope}: Input could not be validated. ${node} is not of type node.`,
+					node,
+					"nodes",
+				);
+
+		this.#renderingEngine.sceneTreeManager.updateNodes(nodes);
 	}
 
 	public updateNodeTransformation(node: ITreeNode): void {
@@ -2019,7 +2405,7 @@ export class ViewportApi implements IViewportApi {
 		});
 
 		// create the gltf
-		this.update("viewInAR.start");
+		this.#applyUpdate("viewInAR.start");
 		const blob = await this.#gltfConverter.convert(
 			targetNode,
 			true,
@@ -2031,7 +2417,7 @@ export class ViewportApi implements IViewportApi {
 			if (targetNode.transformations[i].id === "ar_scaling")
 				targetNode.transformations.splice(i, 1);
 
-		this.update("viewInAR.end");
+		this.#applyUpdate("viewInAR.end");
 
 		const response = await this.#stateEngine.sessionEngines[
 			sessionEngineId!

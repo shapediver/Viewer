@@ -15,6 +15,7 @@ import {
 } from "@shapediver/viewer.shared.node-tree";
 import {btoaCustom, Converter} from "@shapediver/viewer.shared.services";
 import {
+	type Color,
 	ENVIRONMENT_MAP_PBR_MODE,
 	type IMapData,
 	type IMaterialAbstractData,
@@ -28,7 +29,14 @@ import {
 import {mat4, quat} from "gl-matrix";
 import * as THREE from "three";
 import {type ILoader} from "../interfaces/ILoader";
+import {type IScreenSSRUniforms} from "../managers/postprocessing/ssr/SSREffect";
 import {
+	type GemDispersionMode,
+	type GemEnvironmentMapLookup,
+	type GemExitPointSearch,
+	type GemExitRefraction,
+	type GemInternalLight,
+	type GemLighting,
 	GemMaterial,
 	type GemMaterialParameters,
 } from "../materials/GemMaterial";
@@ -109,6 +117,35 @@ type SidePair = {
 
 // #endregion Type aliases (6)
 
+/**
+ * Whether a standard material needs three.js `MeshPhysicalMaterial`, or
+ * draws the same picture with the cheaper `MeshStandardMaterial`.
+ *
+ * Physical only when a physical feature changes the picture. three.js
+ * compiles clearcoat, sheen and transmission (and their maps, thickness and
+ * attenuation) only above 0. At ior 1.5 with a white specular colour and
+ * intensity 1 the physical specular equals the standard one (F0 0.04, F90 1).
+ */
+export const needsPhysicalMaterial = (data: {
+	clearcoat: number;
+	sheen: number;
+	transmission: number;
+	ior: number;
+	specularIntensity: number;
+	specularColor: Color;
+	specularIntensityMap?: IMapData;
+	specularColorMap?: IMapData;
+}): boolean =>
+	data.clearcoat > 0 ||
+	data.sheen > 0 ||
+	data.transmission > 0 ||
+	data.ior !== 1.5 ||
+	data.specularIntensity !== 1 ||
+	data.specularIntensityMap !== undefined ||
+	data.specularColorMap !== undefined ||
+	Converter.instance.toThreeJsColorInput(data.specularColor).toLowerCase() !==
+		"#ffffff";
+
 // #region Classes (1)
 
 export class MaterialLoader implements ILoader {
@@ -131,11 +168,22 @@ export class MaterialLoader implements ILoader {
 	private _envMap: THREE.CubeTexture | THREE.Texture | null = null;
 	private _envMapIntensity: number = 1;
 	private _envMapType: ENVIRONMENT_MAP_TYPE = ENVIRONMENT_MAP_TYPE.NULL;
+	private _environmentMapAnalyticDfg: boolean = false;
 	private _environmentMapPbrMode: ENVIRONMENT_MAP_PBR_MODE =
 		ENVIRONMENT_MAP_PBR_MODE.LEGACY;
+	private _environmentMapSquaredRoughnessBend: boolean = false;
+	private _environmentMapIrradianceMirror: boolean = true;
 	private _environmentMapRotationEuler: THREE.Euler = new THREE.Euler();
 	private _height: number = 1020;
 	private _physicalGemDispersion: boolean = false;
+	private _physicalGemFresnel: boolean = false;
+	private _gemExitRefraction: GemExitRefraction = "legacy";
+	private _gemEnvironmentMapLookup: GemEnvironmentMapLookup = "metal";
+	private _gemExitPointSearch: GemExitPointSearch = "legacy";
+	private _gemDispersionMode: GemDispersionMode = "path";
+	private _gemInternalLight: GemInternalLight = "legacy";
+	private _gemLighting: GemLighting = "all";
+	private _gemEnvironmentMapIntensity: number = 1;
 	private _lightSizeUV: number = 0.025;
 	private _materialOverrideType: MATERIAL_TYPE | undefined = undefined;
 	private _materialCache: {
@@ -151,6 +199,8 @@ export class MaterialLoader implements ILoader {
 	// two passes. Looked up by the source and by either derived material.
 	private readonly _sidePairs = new Map<THREE.Material, SidePair>();
 	private readonly _sidePairOf = new WeakMap<THREE.Material, SidePair>();
+	// cache keys of default materials dropped for the other class (SS-10395)
+	private readonly _classSwitchedKeys = new Set<string>();
 	// no occlusion (alpha 1) until the shading pass provides the AO texture;
 	// three binds a black texture for null, which would occlude everything
 	private readonly _screenAONone = (() => {
@@ -170,6 +220,28 @@ export class MaterialLoader implements ILoader {
 	};
 	private readonly _screenAOHooked = new WeakSet<THREE.Material>();
 	private _screenAOEnabled = false;
+	// the AO darkens the environment reflections directly instead of
+	// through three's specular occlusion (see setScreenSpaceAmbientOcclusion)
+	private _screenAOUniformSpecular = false;
+	// per instance, set by the screen space reflection passes
+	private readonly _screenSSRUniforms: IScreenSSRUniforms = {
+		sdvSSRColorMap: {value: null},
+		sdvSSRDepthMap: {value: null},
+		sdvSSRViewToPrevClip: {value: new THREE.Matrix4()},
+		sdvSSRViewToPrevView: {value: new THREE.Matrix4()},
+		sdvSSRPrevCamera: {value: new THREE.Vector3(0.1, 1000, 0)},
+		sdvSSRParams: {value: new THREE.Vector4()},
+		sdvSSRSteps: {value: 16},
+		sdvSSRValid: {value: 0},
+		sdvSSRNoise: {value: 0},
+	};
+	private _screenSSREnabled = false;
+	// SSR compositing "specular" (see setScreenSpaceReflections)
+	private _screenSSRSpecular = false;
+	// SSR property refineHits false (see setScreenSpaceReflections)
+	private _screenSSRNoRefine = false;
+	// SSR property tracer "screen" (see setScreenSpaceReflections)
+	private _screenSSRScreenTracer = false;
 	private _shaderProgramCache: Map<string, ThreeJsMaterialTypes> = new Map();
 	private _compiledShaderSignatures: Set<string> = new Set();
 	private _maxMapCount: number = 0;
@@ -177,8 +249,17 @@ export class MaterialLoader implements ILoader {
 	private _textureEncoding: THREE.ColorSpace = THREE.SRGBColorSpace;
 	private _threeJsTextureCache: {[key: string]: ThreeJsTextureCacheObject} =
 		{};
+	/**
+	 * Keys of {@link _threeJsTextureCache} added or with a changed `usage`
+	 * since the last scene update, which initializes or frees only those.
+	 */
+	private _dirtyTextureKeys = new Set<string>();
 
 	// #endregion Properties (16)
+
+	/** The shadow lookup (SS-10683, SS-10690) the cached materials were set up for. */
+	private _softShadowsApplied = true;
+	private _hardShadowsApplied = false;
 
 	// #region Constructors (1)
 
@@ -258,6 +339,25 @@ export class MaterialLoader implements ILoader {
 		[key: string]: ThreeJsTextureCacheObject;
 	}) {
 		this._threeJsTextureCache = value;
+		for (const key in value) this._dirtyTextureKeys.add(key);
+	}
+
+	/**
+	 * Marks an entry of {@link threeJsTextureCache} whose `usage` changed,
+	 * for the next scene update.
+	 */
+	public markTextureDirty(key: string): void {
+		this._dirtyTextureKeys.add(key);
+	}
+
+	/**
+	 * The keys of {@link threeJsTextureCache} added or with a changed
+	 * `usage` since the last call (see {@link markTextureDirty}).
+	 */
+	public takeDirtyTextureKeys(): string[] {
+		const keys = [...this._dirtyTextureKeys];
+		this._dirtyTextureKeys.clear();
+		return keys;
 	}
 
 	// #endregion Public Getters And Setters (12)
@@ -341,6 +441,7 @@ export class MaterialLoader implements ILoader {
 	}
 
 	public assignDefaultLineMaterial() {
+		const batches: THREE.Material[] = [];
 		for (const cacheKey in this._materialCache) {
 			if (
 				this._materialCache[cacheKey].material instanceof
@@ -356,10 +457,25 @@ export class MaterialLoader implements ILoader {
 					undefined,
 				);
 				this.maxMapCount = Math.max(this.maxMapCount, mapCount);
+				// copy replaces userData and the color. A line batch keeps its
+				// flag, its shader reference and a white color: the tint is
+				// the instance color (SS-10561).
+				const batch = material.userData.materialBatch === true;
+				const shader = material.userData.shader;
 				material.copy(new THREE.LineBasicMaterial(properties));
 				material.needsUpdate = true;
+				if (batch) {
+					material.userData.materialBatch = true;
+					if (shader) material.userData.shader = shader;
+					material.color.setRGB(1, 1, 1);
+					batches.push(material);
+				}
 			}
 		}
+		for (const material of batches)
+			this._renderingEngine.materialBatchManager.syncBatchColors(
+				material,
+			);
 	}
 
 	private assignPhysicalGemDispersionToMaterial(
@@ -367,6 +483,19 @@ export class MaterialLoader implements ILoader {
 	): void {
 		if (material instanceof GemMaterial) {
 			material.physicalDispersion = this._physicalGemDispersion;
+		}
+	}
+
+	private assignGemLightSettingsToMaterial(material: THREE.Material): void {
+		if (material instanceof GemMaterial) {
+			material.physicalFresnel = this._physicalGemFresnel;
+			material.exitRefraction = this._gemExitRefraction;
+			material.environmentMapLookup = this._gemEnvironmentMapLookup;
+			material.exitPointSearch = this._gemExitPointSearch;
+			material.dispersionMode = this._gemDispersionMode;
+			material.internalLight = this._gemInternalLight;
+			material.lighting = this._gemLighting;
+			material.gemEnvMapIntensity = this._gemEnvironmentMapIntensity;
 		}
 	}
 
@@ -389,17 +518,64 @@ export class MaterialLoader implements ILoader {
 			delete materialWithDefines.defines["SDV_LEGACY_DFG_APPROX"];
 		}
 
+		// the analytic DFG term alone, independent of the PBR mode
+		if (this._environmentMapAnalyticDfg) {
+			materialWithDefines.defines["SDV_ANALYTIC_DFG"] = "";
+		} else {
+			delete materialWithDefines.defines["SDV_ANALYTIC_DFG"];
+		}
+
+		// the roughness² bend of the reflection vector alone, independent of the PBR mode
+		if (this._environmentMapSquaredRoughnessBend) {
+			materialWithDefines.defines["SDV_SQUARED_ROUGHNESS_BEND"] = "";
+		} else {
+			delete materialWithDefines.defines["SDV_SQUARED_ROUGHNESS_BEND"];
+		}
+
+		this.assignIrradianceMirrorToMaterial(material);
+
 		material.needsUpdate = true;
 	};
+
+	/**
+	 * The irradiance of .hdr maps is looked up mirrored in x, except with the
+	 * three.js orientation. Recompiles the material only if the define changes.
+	 */
+	private assignIrradianceMirrorToMaterial(material: THREE.Material): void {
+		if (!(material instanceof THREE.MeshStandardMaterial)) return;
+
+		const materialWithDefines = material as THREE.MeshStandardMaterial & {
+			defines: {[key: string]: string};
+		};
+		materialWithDefines.defines = materialWithDefines.defines || {};
+		const defined =
+			"SDV_IRRADIANCE_NO_MIRROR" in materialWithDefines.defines;
+		if (defined === !this._environmentMapIrradianceMirror) return;
+
+		if (this._environmentMapIrradianceMirror) {
+			delete materialWithDefines.defines["SDV_IRRADIANCE_NO_MIRROR"];
+		} else {
+			materialWithDefines.defines["SDV_IRRADIANCE_NO_MIRROR"] = "";
+		}
+		material.needsUpdate = true;
+	}
 
 	/**
 	 * Turns the screen space ambient occlusion in the material shading on
 	 * or off for all cached materials. Gems, transparent materials and
 	 * unlit materials are never affected.
 	 */
-	public setScreenSpaceAmbientOcclusion(enabled: boolean) {
-		if (enabled === this._screenAOEnabled) return;
+	public setScreenSpaceAmbientOcclusion(
+		enabled: boolean,
+		uniformSpecular = false,
+	) {
+		if (
+			enabled === this._screenAOEnabled &&
+			uniformSpecular === this._screenAOUniformSpecular
+		)
+			return;
 		this._screenAOEnabled = enabled;
+		this._screenAOUniformSpecular = uniformSpecular;
 		if (!enabled)
 			this._screenAOUniforms.sdvScreenAOMap.value = this._screenAONone;
 		for (const cacheKey in this._materialCache) {
@@ -413,7 +589,407 @@ export class MaterialLoader implements ILoader {
 		return this._screenAOUniforms;
 	}
 
+	/**
+	 * Turns the screen space reflections in the material shading on or off
+	 * for all cached materials. Only opaque metal / roughness materials
+	 * receive them; gems, transparent and unlit materials never do, nor do
+	 * materials whose data sets `receiveScreenSpaceReflections` to false.
+	 *
+	 * @param specular compositing "specular": the reflection replaces the
+	 * whole indirect specular light, clamped to 1, weighted like the
+	 * reference renderer (no reflections on surfaces that face the camera,
+	 * a fade towards the screen edges). Otherwise ("radiance") it replaces
+	 * the environment radiance before the BRDF.
+	 * @param refineHits true: a hit is refined to where the reflected ray
+	 * meets the surface. false: the color is taken at the first ray march
+	 * step behind the surface, which in narrow gaps lies less often on the
+	 * nearby walls (SS-10692). Only the "view" tracer uses it.
+	 * @param screenTracer tracer "screen": the reflected ray is marched in
+	 * even steps on the screen instead of even steps in space (SS-10730).
+	 */
+	public setScreenSpaceReflections(
+		enabled: boolean,
+		specular = false,
+		refineHits = true,
+		screenTracer = false,
+	) {
+		const useSpecular = enabled && specular;
+		const noRefine = enabled && !refineHits;
+		const useScreenTracer = enabled && screenTracer;
+		if (
+			enabled === this._screenSSREnabled &&
+			useSpecular === this._screenSSRSpecular &&
+			noRefine === this._screenSSRNoRefine &&
+			useScreenTracer === this._screenSSRScreenTracer
+		)
+			return;
+		this._screenSSREnabled = enabled;
+		this._screenSSRSpecular = useSpecular;
+		this._screenSSRNoRefine = noRefine;
+		this._screenSSRScreenTracer = useScreenTracer;
+		if (!enabled) this._screenSSRUniforms.sdvSSRValid.value = 0;
+		for (const cacheKey in this._materialCache) {
+			this.assignScreenSSRToMaterial(
+				this._materialCache[cacheKey].material,
+			);
+		}
+	}
+
+	public get screenSSRUniforms(): IScreenSSRUniforms {
+		return this._screenSSRUniforms;
+	}
+
+	/**
+	 * Records on the material whether its data excludes it from the screen
+	 * space reflections. Without material data the material follows the
+	 * viewport's default material.
+	 */
+	private markScreenSSRExclusion(
+		material: THREE.Material,
+		materialData: IMaterialAbstractData | null,
+	): void {
+		const data = materialData ?? this._defaultMaterialData;
+		if (
+			data instanceof MaterialStandardData &&
+			data.receiveScreenSpaceReflections === false
+		) {
+			material.userData.noScreenSSR = true;
+		} else {
+			delete material.userData.noScreenSSR;
+		}
+	}
+
+	private assignScreenSSRToMaterial(material: THREE.Material): void {
+		const eligible =
+			this._screenSSREnabled &&
+			material instanceof THREE.MeshStandardMaterial &&
+			!(material instanceof GemMaterial) &&
+			!(material instanceof SpecularGlossinessMaterial) &&
+			!material.transparent &&
+			material.userData.noScreenSSR !== true;
+		const materialWithDefines = material as THREE.Material & {
+			defines?: {[key: string]: string};
+		};
+		const specular = eligible && this._screenSSRSpecular;
+		const present =
+			materialWithDefines.defines !== undefined &&
+			"SDV_SCREEN_SSR" in materialWithDefines.defines;
+		const specularPresent =
+			materialWithDefines.defines !== undefined &&
+			"SDV_SCREEN_SSR_SPECULAR" in materialWithDefines.defines;
+		const noRefine = eligible && this._screenSSRNoRefine;
+		const noRefinePresent =
+			materialWithDefines.defines !== undefined &&
+			"SDV_SCREEN_SSR_NO_REFINE" in materialWithDefines.defines;
+		const screenTracer = eligible && this._screenSSRScreenTracer;
+		const screenTracerPresent =
+			materialWithDefines.defines !== undefined &&
+			"SDV_SCREEN_SSR_TRACER_SCREEN" in materialWithDefines.defines;
+		if (
+			eligible === present &&
+			specular === specularPresent &&
+			noRefine === noRefinePresent &&
+			screenTracer === screenTracerPresent
+		)
+			return;
+		materialWithDefines.defines ??= {};
+		if (eligible) {
+			materialWithDefines.defines["SDV_SCREEN_SSR"] = "";
+		} else {
+			delete materialWithDefines.defines["SDV_SCREEN_SSR"];
+		}
+		if (specular) {
+			materialWithDefines.defines["SDV_SCREEN_SSR_SPECULAR"] = "";
+		} else {
+			delete materialWithDefines.defines["SDV_SCREEN_SSR_SPECULAR"];
+		}
+		if (noRefine) {
+			materialWithDefines.defines["SDV_SCREEN_SSR_NO_REFINE"] = "";
+		} else {
+			delete materialWithDefines.defines["SDV_SCREEN_SSR_NO_REFINE"];
+		}
+		if (screenTracer) {
+			materialWithDefines.defines["SDV_SCREEN_SSR_TRACER_SCREEN"] = "";
+		} else {
+			delete materialWithDefines.defines["SDV_SCREEN_SSR_TRACER_SCREEN"];
+		}
+		material.needsUpdate = true;
+	}
+
+	/**
+	 * Replaces the environment reflection by the reflection of the previous
+	 * frame where the reflected ray hits the depth of that frame. Everything
+	 * is guarded by SDV_SCREEN_SSR.
+	 */
+	private patchScreenSpaceReflections(
+		shader: THREE.WebGLProgramParametersWithUniforms,
+	): void {
+		if (shader.fragmentShader.includes("sdvSSRColorMap")) return;
+		for (const [name, uniform] of Object.entries(this._screenSSRUniforms))
+			shader.uniforms[name] ??= uniform;
+		shader.fragmentShader = shader.fragmentShader
+			.replace(
+				"#include <common>",
+				`#include <common>
+#ifdef SDV_SCREEN_SSR
+uniform sampler2D sdvSSRColorMap;
+uniform sampler2D sdvSSRDepthMap;
+uniform mat4 sdvSSRViewToPrevClip;
+uniform mat4 sdvSSRViewToPrevView;
+uniform vec3 sdvSSRPrevCamera;
+uniform vec4 sdvSSRParams;
+uniform float sdvSSRSteps;
+uniform float sdvSSRValid;
+uniform float sdvSSRNoise;
+
+// distance along the view axis of the previous frame, -1 for the background
+float sdvSSRSceneDistance( const in vec2 uv ) {
+	float depth = textureLod( sdvSSRDepthMap, uv, 0.0 ).r;
+	if ( depth >= 1.0 ) return -1.0;
+	float near = sdvSSRPrevCamera.x;
+	float far = sdvSSRPrevCamera.y;
+	if ( sdvSSRPrevCamera.z > 0.5 ) return near + depth * ( far - near );
+	return ( near * far ) / ( far - depth * ( far - near ) );
+}
+
+// how far the point lies behind the depth of the previous frame, and where
+vec3 sdvSSRProbe( const in vec3 position ) {
+	vec4 clip = sdvSSRViewToPrevClip * vec4( position, 1.0 );
+	if ( clip.w <= 0.0 ) return vec3( -1.0, -1.0, -1e10 );
+	vec2 uv = clip.xy / clip.w * 0.5 + 0.5;
+	if ( uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 ) return vec3( uv, -1e10 );
+	float sceneDistance = sdvSSRSceneDistance( uv );
+	if ( sceneDistance < 0.0 ) return vec3( uv, -1e9 );
+	float rayDistance = - ( sdvSSRViewToPrevView * vec4( position, 1.0 ) ).z;
+	return vec3( uv, rayDistance - sceneDistance );
+}
+
+// how far above the surface a ray starts, so that it does not hit it
+#ifdef SDV_SCREEN_SSR_TRACER_SCREEN
+// the tolerance is wide here, so the start follows the length of the ray;
+// a larger offset loses the reflections of nearby geometry
+#define SDV_SSR_ORIGIN_OFFSET ( 0.0005 * sdvSSRParams.z )
+#else
+#define SDV_SSR_ORIGIN_OFFSET ( 0.1 * sdvSSRParams.w )
+#endif
+
+// rgb: the color of the previous frame at the hit, a: the weight of the hit
+#ifdef SDV_SCREEN_SSR_TRACER_SCREEN
+// tracer "screen" (SS-10730): the ray of length sdvSSRParams.z, cut at the
+// near plane and at the screen border, is sampled in even steps on the
+// screen. A sample is a hit when the ray lies behind the depth of the
+// previous frame by less than sdvSSRParams.w; the hit is then placed between
+// the last sample in front of the surface and this one.
+vec4 sdvSSRTrace( const in vec3 origin, const in vec3 direction ) {
+	float rayLength = sdvSSRParams.z;
+	float tolerance = sdvSSRParams.w;
+	vec3 start = ( sdvSSRViewToPrevView * vec4( origin, 1.0 ) ).xyz;
+	vec3 along = ( sdvSSRViewToPrevView * vec4( direction, 0.0 ) ).xyz;
+	float near = sdvSSRPrevCamera.x;
+	// distances along the view axis of the previous frame
+	float z0 = - start.z;
+	if ( z0 <= near ) return vec4( 0.0 );
+	float z1 = z0 - along.z * rayLength;
+	if ( z1 < near ) {
+		rayLength *= 0.999 * ( z0 - near ) / ( z0 - z1 );
+		z1 = z0 - along.z * rayLength;
+	}
+	vec4 clip0 = sdvSSRViewToPrevClip * vec4( origin, 1.0 );
+	vec4 clip1 = sdvSSRViewToPrevClip * vec4( origin + direction * rayLength, 1.0 );
+	if ( clip0.w <= 0.0 || clip1.w <= 0.0 ) return vec4( 0.0 );
+	// 1 / w changes linearly on the screen, so does the distance times 1 / w
+	float k0 = 1.0 / clip0.w;
+	float k1 = 1.0 / clip1.w;
+	vec2 uv0 = clip0.xy * k0 * 0.5 + 0.5;
+	vec2 uvStep = clip1.xy * k1 * 0.5 + 0.5 - uv0;
+	// the share of the ray that lies on the screen
+	float last = 1.0;
+	if ( uvStep.x > 0.0 ) last = min( last, ( 1.0 - uv0.x ) / uvStep.x );
+	else if ( uvStep.x < 0.0 ) last = min( last, - uv0.x / uvStep.x );
+	if ( uvStep.y > 0.0 ) last = min( last, ( 1.0 - uv0.y ) / uvStep.y );
+	else if ( uvStep.y < 0.0 ) last = min( last, - uv0.y / uvStep.y );
+	if ( last <= 0.0 ) return vec4( 0.0 );
+	// interleaved gradient noise, shifted every frame
+	float jitter = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) + sdvSSRNoise );
+	bool previousInFront = false;
+	float previousS = 0.0;
+	float previousBehind = 0.0;
+	for ( int i = 0; i < 64; i ++ ) {
+		if ( float( i ) >= sdvSSRSteps ) break;
+		float s = ( float( i ) + jitter ) / sdvSSRSteps * last;
+		vec2 uv = uv0 + uvStep * s;
+		float sceneDistance = sdvSSRSceneDistance( uv );
+		if ( sceneDistance < 0.0 ) {
+			previousInFront = false;
+			continue;
+		}
+		float behind = mix( z0 * k0, z1 * k1, s ) / mix( k0, k1, s ) - sceneDistance;
+		if ( behind > 0.0 && behind < tolerance ) {
+			if ( previousInFront ) uv = uv0 + uvStep * mix( previousS, s, previousBehind / ( previousBehind - behind ) );
+			vec2 edge = smoothstep( vec2( 0.0 ), vec2( 0.05 ), uv ) * smoothstep( vec2( 0.0 ), vec2( 0.05 ), 1.0 - uv );
+			return vec4( textureLod( sdvSSRColorMap, uv, 0.0 ).rgb, edge.x * edge.y );
+		}
+		previousInFront = behind <= 0.0;
+		previousS = s;
+		previousBehind = behind;
+	}
+	return vec4( 0.0 );
+}
+#else
+vec4 sdvSSRTrace( const in vec3 origin, const in vec3 direction ) {
+	float stepLength = sdvSSRParams.z / sdvSSRSteps;
+	float thickness = sdvSSRParams.w;
+	// interleaved gradient noise, shifted every frame
+	float jitter = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) + sdvSSRNoise );
+	float previousT = 0.0;
+	for ( int i = 0; i < 64; i ++ ) {
+		if ( float( i ) >= sdvSSRSteps ) break;
+		float t = ( float( i ) + jitter ) * stepLength;
+		vec3 probe = sdvSSRProbe( origin + direction * t );
+		if ( probe.z < -1e9 ) break;
+		if ( probe.z > 0.0 && probe.z < thickness ) {
+			float b = t;
+#ifndef SDV_SCREEN_SSR_NO_REFINE
+			// refine between the last step in front and this step
+			float a = previousT;
+			for ( int j = 0; j < 5; j ++ ) {
+				float m = 0.5 * ( a + b );
+				vec3 mid = sdvSSRProbe( origin + direction * m );
+				if ( mid.z > 0.0 && mid.z < thickness ) {
+					b = m;
+					probe = mid;
+				} else {
+					a = m;
+				}
+			}
+#endif
+			// SDV_SCREEN_SSR_NO_REFINE (SSR property refineHits false): the
+			// color at this step, a little behind the surface (SS-10692)
+			vec2 uv = probe.xy;
+			vec2 edge = smoothstep( vec2( 0.0 ), vec2( 0.05 ), uv ) * smoothstep( vec2( 0.0 ), vec2( 0.05 ), 1.0 - uv );
+			float weight = edge.x * edge.y * ( 1.0 - smoothstep( 0.75, 1.0, b / sdvSSRParams.z ) );
+			return vec4( textureLod( sdvSSRColorMap, uv, 0.0 ).rgb, weight );
+		}
+		previousT = t;
+	}
+	return vec4( 0.0 );
+}
+#endif
+
+#ifdef SDV_SCREEN_SSR_SPECULAR
+// compositing "specular": the reflection of this pixel, applied to the
+// indirect specular light after all lights
+vec3 sdvSSRSpecularColor = vec3( 0.0 );
+vec3 sdvSSRSpecularBRDF = vec3( 0.0 );
+float sdvSSRSpecularWeight = 0.0;
+#endif
+#endif`,
+			)
+			.replace(
+				"#include <lights_fragment_maps>",
+				`#include <lights_fragment_maps>
+#if defined( SDV_SCREEN_SSR ) && defined( STANDARD ) && defined( RE_IndirectSpecular )
+#ifdef SDV_SCREEN_SSR_SPECULAR
+// compositing "specular" (SS-10654), weighted like the reference renderer:
+// the base roughness decides, every hit counts fully, surfaces that face the
+// camera get no reflection, and the reflections fade towards the screen edges
+if ( sdvSSRValid > 0.5 && metalnessFactor > 0.5 && roughnessFactor < sdvSSRParams.y ) {
+	vec2 sdvSSRScreen = gl_FragCoord.xy / vec2( textureSize( sdvSSRColorMap, 0 ) );
+	float sdvSSRBorder = max( 0.0, min( min( 1.0 - sdvSSRScreen.x, 1.0 - sdvSSRScreen.y ), min( sdvSSRScreen.x, sdvSSRScreen.y ) ) );
+	float sdvSSRWeight = sdvSSRParams.x * ( 1.0 - clamp( 0.3 * material.roughness, 0.0, 1.0 ) )
+		* clamp( 3.8 - 4.0 * dot( geometryViewDir, normal ), 0.0, 1.0 )
+		* pow( clamp( sdvSSRBorder * sdvSSRBorder / 0.101, 0.0, 1.0 ), 0.3 );
+	vec3 sdvSSRBRDF = EnvironmentBRDF( geometryNormal, geometryViewDir, material.specularColorBlended, material.specularF90, material.roughness );
+	if ( length( sdvSSRBRDF ) * sdvSSRWeight > 0.01 ) {
+		vec3 sdvSSRDirection = normalize( reflect( - geometryViewDir, geometryNormal ) );
+		// start a little above the surface, so the ray does not hit it
+		vec3 sdvSSROrigin = geometryPosition + geometryNormal * SDV_SSR_ORIGIN_OFFSET;
+		vec4 sdvSSRHit = sdvSSRTrace( sdvSSROrigin, sdvSSRDirection );
+		sdvSSRSpecularColor = sdvSSRHit.rgb;
+		sdvSSRSpecularBRDF = sdvSSRBRDF;
+		sdvSSRSpecularWeight = clamp( sdvSSRWeight, 0.0, 1.0 ) * step( 0.0001, sdvSSRHit.a );
+	}
+}
+#else
+if ( sdvSSRValid > 0.5 && metalnessFactor > 0.5 && material.roughness < sdvSSRParams.y ) {
+	vec3 sdvSSRDirection = normalize( reflect( - geometryViewDir, geometryNormal ) );
+	// start a little above the surface, so the ray does not hit it
+	vec3 sdvSSROrigin = geometryPosition + geometryNormal * SDV_SSR_ORIGIN_OFFSET;
+	vec4 sdvSSRHit = sdvSSRTrace( sdvSSROrigin, sdvSSRDirection );
+	float sdvSSRWeight = clamp( sdvSSRHit.a * sdvSSRParams.x, 0.0, 1.0 ) * ( 1.0 - smoothstep( 0.5 * sdvSSRParams.y, sdvSSRParams.y, material.roughness ) );
+	radiance = mix( radiance, sdvSSRHit.rgb, sdvSSRWeight );
+}
+#endif
+#endif`,
+			)
+			.replace(
+				"#include <lights_fragment_end>",
+				`#include <lights_fragment_end>
+#if defined( SDV_SCREEN_SSR ) && defined( SDV_SCREEN_SSR_SPECULAR ) && defined( STANDARD ) && defined( RE_IndirectSpecular )
+// compositing "specular": the reflection replaces the whole indirect
+// specular light (with its multiple scattering), clamped to 1
+reflectedLight.indirectSpecular = mix( reflectedLight.indirectSpecular, saturate( sdvSSRSpecularBRDF * sdvSSRSpecularColor ), sdvSSRSpecularWeight );
+#endif`,
+			);
+	}
+
+	/**
+	 * Puts the PCSS kernel into the program of the material (SDV_SOFT_SHADOWS)
+	 * only while softShadows is on and the shadow filter is "smooth"
+	 * (SS-10683), and the one-read lookup (SDV_HARD_SHADOWS) while the shadow
+	 * filter is "hard" (SS-10690). The defines are part of the program key,
+	 * so every state has its own programs.
+	 */
+	private assignSoftShadowsToMaterial(
+		material: THREE.Material,
+		bump = false,
+	): void {
+		const materialWithDefines = material as THREE.Material & {
+			defines?: {[key: string]: string};
+		};
+		const enabled = this._renderingEngine.pcssShadows;
+		const hard = this._renderingEngine.shadowFilter === "hard";
+		const present =
+			materialWithDefines.defines !== undefined &&
+			"SDV_SOFT_SHADOWS" in materialWithDefines.defines;
+		const hardPresent =
+			materialWithDefines.defines !== undefined &&
+			"SDV_HARD_SHADOWS" in materialWithDefines.defines;
+		if (enabled === present && hard === hardPresent) return;
+		materialWithDefines.defines ??= {};
+		if (enabled) materialWithDefines.defines["SDV_SOFT_SHADOWS"] = "";
+		else delete materialWithDefines.defines["SDV_SOFT_SHADOWS"];
+		if (hard) materialWithDefines.defines["SDV_HARD_SHADOWS"] = "";
+		else delete materialWithDefines.defines["SDV_HARD_SHADOWS"];
+		// a material that was not compiled yet needs no new version
+		if (bump) material.needsUpdate = true;
+	}
+
+	/**
+	 * Applies the softShadows setting to every cached material.
+	 *
+	 * @returns whether a program has to be rebuilt
+	 */
+	public applySoftShadows(): boolean {
+		const soft = this._renderingEngine.pcssShadows;
+		const hard = this._renderingEngine.shadowFilter === "hard";
+		if (
+			this._softShadowsApplied === soft &&
+			this._hardShadowsApplied === hard
+		)
+			return false;
+		this._softShadowsApplied = soft;
+		this._hardShadowsApplied = hard;
+		for (const cacheKey in this._materialCache)
+			this.assignSoftShadowsToMaterial(
+				this._materialCache[cacheKey].material,
+				true,
+			);
+		return true;
+	}
+
 	private assignScreenAOToMaterial(material: THREE.Material): void {
+		this.assignScreenSSRToMaterial(material);
 		const eligible =
 			this._screenAOEnabled &&
 			(material instanceof THREE.MeshStandardMaterial ||
@@ -424,15 +1000,27 @@ export class MaterialLoader implements ILoader {
 		const materialWithDefines = material as THREE.Material & {
 			defines?: {[key: string]: string};
 		};
+		const uniformSpecular = eligible && this._screenAOUniformSpecular;
 		const present =
 			materialWithDefines.defines !== undefined &&
 			"SDV_SCREEN_AO" in materialWithDefines.defines;
-		if (eligible === present) return;
+		const uniformSpecularPresent =
+			materialWithDefines.defines !== undefined &&
+			"SDV_SCREEN_AO_UNIFORM_SPECULAR" in materialWithDefines.defines;
+		if (eligible === present && uniformSpecular === uniformSpecularPresent)
+			return;
+		materialWithDefines.defines ??= {};
 		if (eligible) {
-			materialWithDefines.defines ??= {};
 			materialWithDefines.defines["SDV_SCREEN_AO"] = "";
 		} else {
-			delete materialWithDefines.defines!["SDV_SCREEN_AO"];
+			delete materialWithDefines.defines["SDV_SCREEN_AO"];
+		}
+		if (uniformSpecular) {
+			materialWithDefines.defines["SDV_SCREEN_AO_UNIFORM_SPECULAR"] = "";
+		} else {
+			delete materialWithDefines.defines[
+				"SDV_SCREEN_AO_UNIFORM_SPECULAR"
+			];
 		}
 		material.needsUpdate = true;
 	}
@@ -445,6 +1033,8 @@ export class MaterialLoader implements ILoader {
 	private patchScreenSpaceAmbientOcclusion(
 		shader: THREE.WebGLProgramParametersWithUniforms,
 	): void {
+		// the reflections are patched by the same hooks
+		this.patchScreenSpaceReflections(shader);
 		// a tracked clone can reach this through the loader hook of its source
 		// and through its own hook
 		if (shader.fragmentShader.includes("sdvScreenAOMap")) return;
@@ -489,8 +1079,12 @@ uniform vec3 sdvScreenAOColor;
 		sheenSpecularIndirect *= sdvAO;
 	#endif
 	#if defined( USE_ENVMAP ) && defined( STANDARD )
-		float sdvDotNV = saturate( dot( geometryNormal, geometryViewDir ) );
-		reflectedLight.indirectSpecular *= computeSpecularOcclusion( sdvDotNV, sdvAO, material.roughness );
+		#ifdef SDV_SCREEN_AO_UNIFORM_SPECULAR
+			reflectedLight.indirectSpecular *= sdvAO;
+		#else
+			float sdvDotNV = saturate( dot( geometryNormal, geometryViewDir ) );
+			reflectedLight.indirectSpecular *= computeSpecularOcclusion( sdvDotNV, sdvAO, material.roughness );
+		#endif
 	#endif
 }
 #endif`,
@@ -499,9 +1093,27 @@ uniform vec3 sdvScreenAOColor;
 
 	public assignDefaultMaterial() {
 		const batches: ThreeJsMaterialTypes[] = [];
+		// copy cannot change the class: entries whose standard or physical
+		// class no longer fits the default data are rebuilt instead. GPU
+		// instance materials are not reloaded by a scene update; they keep
+		// their class and are copied in place.
+		const physical = this.usesPhysicalClass(null);
+		const rebuild: string[] = [];
 		for (const cacheKey in this._materialCache) {
 			if (this._materialCache[cacheKey].materialData === null) {
 				const material = this._materialCache[cacheKey].material;
+				// A highlight material of a GPU instance group is its own
+				// effect material, not the default one.
+				if (material.userData.highlightOverride === true) continue;
+				if (
+					this.isStandardOrPhysical(material) &&
+					material instanceof THREE.MeshPhysicalMaterial !==
+						physical &&
+					!cacheKey.startsWith("gpu-instance/")
+				) {
+					rebuild.push(cacheKey);
+					continue;
+				}
 				// copy replaces userData and the shading properties. A batch
 				// keeps a white color so the per-instance tint is the color,
 				// and it keeps the shadow hook copy does not carry over.
@@ -530,17 +1142,25 @@ uniform vec3 sdvScreenAOColor;
 					);
 				} else if (material instanceof SpecularGlossinessMaterial) {
 					material.copy(new SpecularGlossinessMaterial(properties));
-				} else {
+				} else if (material instanceof THREE.MeshPhysicalMaterial) {
 					material.copy(new THREE.MeshPhysicalMaterial(properties));
+				} else {
+					material.copy(new THREE.MeshStandardMaterial(properties));
 				}
 				this.assignEnvironmentMapPbrModeToMaterial(
 					material,
 					this._environmentMapPbrMode,
 				);
+				// copy replaced userData, which held the exclusion flag
+				this.markScreenSSRExclusion(material, null);
 				this.assignScreenAOToMaterial(material);
+				this.assignSoftShadowsToMaterial(material);
 				material.needsUpdate = true;
 				material.userData.SDid = SDid;
 				material.userData.SDversion = SDversion;
+				// the material cache, isDropped and the AO normal pass find the material by it
+				if (typeof trackedKey === "string")
+					material.userData.cacheKey = trackedKey;
 				// copy takes the side of the default material. A derived back
 				// or front material keeps its own side and is drawn only if
 				// the default material shows that side.
@@ -553,15 +1173,11 @@ uniform vec3 sdvScreenAOColor;
 						defaultSide ===
 							(isBack ? THREE.BackSide : THREE.FrontSide);
 					material.side = isBack ? THREE.BackSide : THREE.FrontSide;
-					if (typeof trackedKey === "string")
-						material.userData.cacheKey = trackedKey;
 					continue;
 				}
 				if (!batch) continue;
 				material.onBeforeCompile = compile;
 				material.userData.materialBatch = true;
-				if (typeof trackedKey === "string")
-					material.userData.cacheKey = trackedKey;
 				if (shader) material.userData.shader = shader;
 				if (
 					"color" in material &&
@@ -575,6 +1191,24 @@ uniform vec3 sdvScreenAOColor;
 			this._renderingEngine.materialBatchManager.syncBatchColors(
 				material,
 			);
+		if (rebuild.length === 0) return;
+		for (const cacheKey of rebuild) {
+			// a derived back or front material may already be gone with
+			// its source
+			const entry = this._materialCache[cacheKey];
+			if (!entry) continue;
+			this._classSwitchedKeys.add(cacheKey);
+			const pair = this._sidePairs.get(entry.material);
+			if (pair) {
+				this._classSwitchedKeys.add(pair.backKey);
+				this._classSwitchedKeys.add(pair.frontKey);
+			}
+			this.removeSidePair(entry.material);
+			entry.material.dispose();
+			delete this._materialCache[cacheKey];
+		}
+		// the next update converts those meshes again with the new class
+		this._sceneTree.root.updateVersion();
 	}
 
 	public assignDefaultPointMaterial() {
@@ -725,6 +1359,41 @@ uniform vec3 sdvScreenAOColor;
 		}
 	}
 
+	public assignEnvironmentMapAnalyticDfg(value: boolean) {
+		this._environmentMapAnalyticDfg = value;
+		for (const cacheKey in this._materialCache) {
+			this.assignEnvironmentMapPbrModeToMaterial(
+				this._materialCache[cacheKey].material,
+				this._environmentMapPbrMode,
+			);
+		}
+	}
+
+	/**
+	 * Whether the irradiance of .hdr maps is looked up mirrored in x (the
+	 * legacy orientation). False while the three.js orientation is applied.
+	 */
+	public assignEnvironmentMapIrradianceMirror(value: boolean) {
+		if (this._environmentMapIrradianceMirror === value) return;
+		this._environmentMapIrradianceMirror = value;
+		for (const cacheKey in this._materialCache) {
+			this.assignEnvironmentMapPbrModeToMaterial(
+				this._materialCache[cacheKey].material,
+				this._environmentMapPbrMode,
+			);
+		}
+	}
+
+	public assignEnvironmentMapSquaredRoughnessBend(value: boolean) {
+		this._environmentMapSquaredRoughnessBend = value;
+		for (const cacheKey in this._materialCache) {
+			this.assignEnvironmentMapPbrModeToMaterial(
+				this._materialCache[cacheKey].material,
+				this._environmentMapPbrMode,
+			);
+		}
+	}
+
 	public assignEnvironmentMapPbrMode(value: ENVIRONMENT_MAP_PBR_MODE) {
 		this._environmentMapPbrMode = value;
 		for (const cacheKey in this._materialCache) {
@@ -764,6 +1433,90 @@ uniform vec3 sdvScreenAOColor;
 				<unknown>entry.materialData.sphericalNormalMap === oldTexture
 			)
 				(<unknown>entry.materialData.sphericalNormalMap) = newTexture;
+		}
+	}
+
+	/** Remove the cached gem materials that show the given normal map. */
+	public removeGemMaterialsWithMap(texture: THREE.Texture) {
+		for (const cacheKey in this._materialCache) {
+			const material = this._materialCache[cacheKey].material;
+			if (
+				material instanceof GemMaterial &&
+				material.sphericalNormalMap === texture
+			)
+				this.removeFromMaterialCache(cacheKey);
+		}
+	}
+
+	public assignPhysicalGemFresnel(value: boolean) {
+		this._physicalGemFresnel = value;
+		for (const cacheKey in this._materialCache) {
+			this.assignGemLightSettingsToMaterial(
+				this._materialCache[cacheKey].material,
+			);
+		}
+	}
+
+	public assignGemExitRefraction(value: GemExitRefraction) {
+		this._gemExitRefraction = value;
+		for (const cacheKey in this._materialCache) {
+			this.assignGemLightSettingsToMaterial(
+				this._materialCache[cacheKey].material,
+			);
+		}
+	}
+
+	public assignGemEnvironmentMapLookup(value: GemEnvironmentMapLookup) {
+		this._gemEnvironmentMapLookup = value;
+		for (const cacheKey in this._materialCache) {
+			this.assignGemLightSettingsToMaterial(
+				this._materialCache[cacheKey].material,
+			);
+		}
+	}
+
+	public assignGemDispersionMode(value: GemDispersionMode) {
+		this._gemDispersionMode = value;
+		for (const cacheKey in this._materialCache) {
+			this.assignGemLightSettingsToMaterial(
+				this._materialCache[cacheKey].material,
+			);
+		}
+	}
+
+	public assignGemExitPointSearch(value: GemExitPointSearch) {
+		this._gemExitPointSearch = value;
+		for (const cacheKey in this._materialCache) {
+			this.assignGemLightSettingsToMaterial(
+				this._materialCache[cacheKey].material,
+			);
+		}
+	}
+
+	public assignGemInternalLight(value: GemInternalLight) {
+		this._gemInternalLight = value;
+		for (const cacheKey in this._materialCache) {
+			this.assignGemLightSettingsToMaterial(
+				this._materialCache[cacheKey].material,
+			);
+		}
+	}
+
+	public assignGemLighting(value: GemLighting) {
+		this._gemLighting = value;
+		for (const cacheKey in this._materialCache) {
+			this.assignGemLightSettingsToMaterial(
+				this._materialCache[cacheKey].material,
+			);
+		}
+	}
+
+	public assignGemEnvironmentMapIntensity(value: number) {
+		this._gemEnvironmentMapIntensity = value;
+		for (const cacheKey in this._materialCache) {
+			this.assignGemLightSettingsToMaterial(
+				this._materialCache[cacheKey].material,
+			);
 		}
 	}
 
@@ -832,12 +1585,12 @@ uniform vec3 sdvScreenAOColor;
 					.material as
 					| THREE.MeshPhysicalMaterial
 					| THREE.MeshStandardMaterial;
+				// Gems take the rotation also with their own map, so that a stone
+				// sees the environment in the same direction as the metal next to it.
 				if (
 					this._materialCache[cacheKey].materialData &&
 					(this._materialCache[cacheKey].materialData instanceof
 						MaterialStandardData ||
-						this._materialCache[cacheKey].materialData instanceof
-							MaterialGemData ||
 						this._materialCache[cacheKey].materialData instanceof
 							MaterialSpecularGlossinessData ||
 						this._materialCache[cacheKey].materialData instanceof
@@ -845,7 +1598,6 @@ uniform vec3 sdvScreenAOColor;
 					(
 						this._materialCache[cacheKey].materialData as
 							| MaterialStandardData
-							| MaterialGemData
 							| MaterialSpecularGlossinessData
 							| MaterialUnlitData
 					).envMap !== undefined
@@ -1230,7 +1982,8 @@ uniform vec3 sdvScreenAOColor;
 						) {
 							material = new THREE.MeshPhongMaterial(properties);
 						} else {
-							material = new THREE.MeshPhysicalMaterial(
+							material = this.createStandardOrPhysical(
+								materialData,
 								properties,
 							);
 						}
@@ -1247,14 +2000,15 @@ uniform vec3 sdvScreenAOColor;
 					} else if (materialData instanceof MaterialPhongData) {
 						material = new THREE.MeshPhongMaterial(properties);
 					} else {
-						material = new THREE.MeshPhysicalMaterial(properties);
+						material = this.createStandardOrPhysical(
+							materialData,
+							properties,
+						);
 					}
 				}
 				this.attachCompileHook(material);
-				if (
-					material instanceof SpecularGlossinessMaterial ||
-					material instanceof THREE.MeshPhysicalMaterial
-				) {
+				// standard, physical, gem and specular-glossiness
+				if (material instanceof THREE.MeshStandardMaterial) {
 					material.defines ??= {};
 					material.defines[
 						"ENVMAP_TYPE_" + this._envMapType.toUpperCase()
@@ -1282,7 +2036,10 @@ uniform vec3 sdvScreenAOColor;
 			this._environmentMapPbrMode,
 		);
 		this.assignPhysicalGemDispersionToMaterial(material);
+		this.assignGemLightSettingsToMaterial(material);
+		this.markScreenSSRExclusion(material, materialData);
 		this.assignScreenAOToMaterial(material);
+		this.assignSoftShadowsToMaterial(material);
 
 		if (
 			materialData instanceof MaterialStandardData ||
@@ -1327,6 +2084,54 @@ uniform vec3 sdvScreenAOColor;
 		}
 
 		return material;
+	}
+
+	/**
+	 * Whether a mesh material that would be physical before SS-10395 stays
+	 * physical: standard data (or the default data for `null`) only when a
+	 * physical feature is set. Other data under the "standard" override and
+	 * everything under the "gem" override keep the physical class.
+	 */
+	private usesPhysicalClass(
+		materialData: IMaterialAbstractData | null,
+	): boolean {
+		const data = materialData ?? this._defaultMaterialData;
+		if (!(data instanceof MaterialStandardData)) return true;
+		if (this._materialOverrideType === MATERIAL_TYPE.GEM) return true;
+		return needsPhysicalMaterial(data);
+	}
+
+	private createStandardOrPhysical(
+		materialData: IMaterialAbstractData | null,
+		properties: ThreeJsMaterialParameterTypes,
+	): THREE.MeshStandardMaterial {
+		return this.usesPhysicalClass(materialData)
+			? new THREE.MeshPhysicalMaterial(properties)
+			: new THREE.MeshStandardMaterial(properties);
+	}
+
+	/**
+	 * Whether the material was dropped because the default material changed
+	 * between standard and physical, and not loaded again yet. A mesh that
+	 * still shows it, or a copy of it such as a pulse effect, has to load
+	 * its material again.
+	 */
+	public isDropped(material: THREE.Material): boolean {
+		const key = material.userData.cacheKey;
+		return (
+			typeof key === "string" &&
+			this._classSwitchedKeys.has(key) &&
+			this._materialCache[key] === undefined
+		);
+	}
+
+	/** A plain standard or physical material, not a gem or specular-glossiness. */
+	private isStandardOrPhysical(material: THREE.Material): boolean {
+		return (
+			material instanceof THREE.MeshStandardMaterial &&
+			!(material instanceof SpecularGlossinessMaterial) &&
+			!(material instanceof GemMaterial)
+		);
 	}
 
 	public emptyMaterialCache() {
@@ -2100,6 +2905,16 @@ uniform vec3 sdvScreenAOColor;
 					);
 			}
 
+			if (materialData.attenuationColor !== undefined) {
+				gemProperties.attenuationColor =
+					this._renderingEngine.createThreeJsColor(
+						materialData.attenuationColor,
+					);
+			}
+
+			gemProperties.attenuationDistance =
+				materialData.attenuationDistance;
+
 			gemProperties.center = new THREE.Vector3(
 				materialData.center[0],
 				materialData.center[1],
@@ -2137,11 +2952,51 @@ uniform vec3 sdvScreenAOColor;
 
 		/**
 		 *
-		 * the final exit, the MeshPhysicalMaterial
+		 * the final exit, the MeshStandardMaterial or MeshPhysicalMaterial
 		 *
 		 */
 
 		if (!(materialData instanceof MaterialStandardData))
+			return {properties: standardProperties, mapCount};
+
+		if (materialData.displacementMap !== undefined) {
+			standardProperties.displacementMap = this.createTexture(
+				materialData.displacementMap,
+			);
+			mapCount++;
+		}
+
+		standardProperties.displacementScale = materialData.displacementScale;
+
+		standardProperties.displacementBias = materialData.displacementBias;
+
+		standardProperties.metalness = materialData.metalness;
+		standardProperties.roughness = materialData.roughness;
+
+		if (materialData.metalnessRoughnessMap !== undefined) {
+			standardProperties.metalnessMap = this.createTexture(
+				materialData.metalnessRoughnessMap,
+			);
+			standardProperties.roughnessMap = standardProperties.metalnessMap;
+			mapCount++;
+		} else {
+			if (materialData.metalnessMap !== undefined) {
+				standardProperties.metalnessMap = this.createTexture(
+					materialData.metalnessMap,
+				);
+				mapCount++;
+			}
+			if (materialData.roughnessMap !== undefined) {
+				standardProperties.roughnessMap = this.createTexture(
+					materialData.roughnessMap,
+				);
+				mapCount++;
+			}
+		}
+
+		// drawn with MeshStandardMaterial: no physical keys, and no textures
+		// for features three.js would not use
+		if (!needsPhysicalMaterial(materialData))
 			return {properties: standardProperties, mapCount};
 
 		const meshPhysicalProperties: THREE.MeshPhysicalMaterialParameters =
@@ -2172,18 +3027,6 @@ uniform vec3 sdvScreenAOColor;
 			);
 			mapCount++;
 		}
-
-		if (materialData.displacementMap !== undefined) {
-			meshPhysicalProperties.displacementMap = this.createTexture(
-				materialData.displacementMap,
-			);
-			mapCount++;
-		}
-
-		meshPhysicalProperties.displacementScale =
-			materialData.displacementScale;
-
-		meshPhysicalProperties.displacementBias = materialData.displacementBias;
 
 		meshPhysicalProperties.ior = materialData.ior;
 
@@ -2254,30 +3097,6 @@ uniform vec3 sdvScreenAOColor;
 			mapCount++;
 		}
 
-		meshPhysicalProperties.metalness = materialData.metalness;
-		meshPhysicalProperties.roughness = materialData.roughness;
-
-		if (materialData.metalnessRoughnessMap !== undefined) {
-			meshPhysicalProperties.metalnessMap = this.createTexture(
-				materialData.metalnessRoughnessMap,
-			);
-			meshPhysicalProperties.roughnessMap =
-				meshPhysicalProperties.metalnessMap;
-			mapCount++;
-		} else {
-			if (materialData.metalnessMap !== undefined) {
-				meshPhysicalProperties.metalnessMap = this.createTexture(
-					materialData.metalnessMap,
-				);
-				mapCount++;
-			}
-			if (materialData.roughnessMap !== undefined) {
-				meshPhysicalProperties.roughnessMap = this.createTexture(
-					materialData.roughnessMap,
-				);
-				mapCount++;
-			}
-		}
 		return {properties: meshPhysicalProperties, mapCount};
 	}
 
@@ -2290,10 +3109,11 @@ uniform vec3 sdvScreenAOColor;
 	private getShaderSignature(
 		type: GEOMETRY_MATERIAL_TYPE,
 		materialData: IMaterialAbstractData | null,
-		materialSettings?: MaterialSettings,
+		materialSettings: MaterialSettings | undefined,
+		materialClass: string,
 	): string {
 		// Use a simple string concatenation for better performance than JSON.stringify
-		return `${type}_${materialData?.constructor.name || "default"}_${this._materialOverrideType || "none"}_${materialSettings?.useVertexColors ? "vc" : ""}_${materialSettings?.useFlatShading ? "fs" : ""}_${materialSettings?.useMorphTargets ? "mt" : ""}_${this._envMapType}`;
+		return `${type}_${materialData?.constructor.name || "default"}_${materialClass}_${this._materialOverrideType || "none"}_${materialSettings?.useVertexColors ? "vc" : ""}_${materialSettings?.useFlatShading ? "fs" : ""}_${materialSettings?.useMorphTargets ? "mt" : ""}_${this._envMapType}`;
 	}
 
 	/**
@@ -2334,11 +3154,15 @@ uniform vec3 sdvScreenAOColor;
 	 * Create a material object with the provided material data.
 	 *
 	 * @param material the material data
+	 * @param gemShapeKey for gem material data: the stone shape (normal map,
+	 * center, radius) the data was just prepared for. Stones of different
+	 * shapes that share one gem material data each get their own material.
 	 * @returns the material object
 	 */
 	public load(
 		incomingData: IMaterialAbstractData | GeometryData,
 		materialSettings?: MaterialSettings,
+		gemShapeKey?: string,
 	): THREE.Material {
 		let materialData: IMaterialAbstractData | null = null;
 		if (!(incomingData instanceof GeometryData))
@@ -2359,11 +3183,13 @@ uniform vec3 sdvScreenAOColor;
 			type = GEOMETRY_MATERIAL_TYPE.MESH;
 		}
 
-		const cacheKey = this.createDataKeyFromMaterial(
+		let cacheKey = this.createDataKeyFromMaterial(
 			incomingData,
 			type,
 			materialSettings,
 		);
+		if (gemShapeKey !== undefined)
+			cacheKey += "_" + btoaCustom(gemShapeKey);
 
 		// Check material cache first
 		if (this._materialCache[cacheKey]) {
@@ -2383,6 +3209,7 @@ uniform vec3 sdvScreenAOColor;
 			type,
 			materialData,
 			materialSettings,
+			material.type,
 		);
 		material.userData.cacheKey = cacheKey;
 		material.userData.shaderSignature = shaderSignature;
@@ -2399,6 +3226,46 @@ uniform vec3 sdvScreenAOColor;
 		};
 
 		return material;
+	}
+
+	/**
+	 * Loads the environment maps that materials define themselves again, for
+	 * example after a change of the environment map filtering. The loader
+	 * caches each map per filtering.
+	 */
+	public reloadOwnedEnvironmentMaps(): void {
+		const filtering = this._renderingEngine.environmentMapFiltering;
+		for (const key in this._materialCache) {
+			const entry = this._materialCache[key];
+			const materialData = entry.materialData;
+			if (
+				!(
+					materialData instanceof MaterialStandardData ||
+					materialData instanceof MaterialGemData ||
+					materialData instanceof MaterialSpecularGlossinessData ||
+					materialData instanceof MaterialUnlitData ||
+					materialData instanceof MaterialLambertData ||
+					materialData instanceof MaterialPhongData
+				) ||
+				materialData.envMap === undefined
+			)
+				continue;
+			this._renderingEngine.environmentMapLoader
+				.loadEnvMap(materialData.envMap)
+				.map.then((envMap) => {
+					// a later change of the filtering loads its own maps
+					if (
+						this._renderingEngine.environmentMapFiltering !==
+						filtering
+					)
+						return;
+					this.applyOwnedEnvMap(entry.material, envMap);
+					// the map may arrive after the viewport stopped rendering
+					this._renderingEngine.renderingManager.render();
+				})
+				// a map that fails to load keeps the previous one
+				.catch(() => undefined);
+		}
 	}
 
 	private applyOwnedEnvMap(
@@ -2469,6 +3336,8 @@ uniform vec3 sdvScreenAOColor;
 			materialSettings,
 		};
 		material.userData.cacheKey = cacheKey;
+		// Material.copy resets the defines of a clone (GPU instancing)
+		this.assignIrradianceMirrorToMaterial(material);
 		// Material.clone does not copy the loader's onBeforeCompile, so a clone
 		// has no screen AO patch. Chain it once. three shares programs by the
 		// hook's source text, so the program key stays the original hook's
@@ -2488,6 +3357,7 @@ uniform vec3 sdvScreenAOColor;
 			material.needsUpdate = true;
 		}
 		this.assignScreenAOToMaterial(material);
+		this.assignSoftShadowsToMaterial(material);
 		if (
 			(material instanceof THREE.MeshPhysicalMaterial ||
 				material instanceof THREE.MeshStandardMaterial) &&
@@ -2512,6 +3382,11 @@ uniform vec3 sdvScreenAOColor;
 	}
 
 	public updateSoftShadow(lightSizeUV: number, blending: number) {
+		// Only this method writes these uniforms, so every compiled material
+		// already holds the stored values, and a material compiled later reads
+		// them in its compile hook. Nothing to do when they did not change.
+		if (lightSizeUV === this._lightSizeUV && blending === this._blending)
+			return;
 		this._lightSizeUV = lightSizeUV;
 		this._blending = blending;
 		for (const cacheKey in this._materialCache) {
@@ -2596,6 +3471,7 @@ uniform vec3 sdvScreenAOColor;
 		// the cache is cleared in updateSceneTree
 		if (this._threeJsTextureCache[key]) {
 			this._threeJsTextureCache[key].usage++;
+			this._dirtyTextureKeys.add(key);
 			return this._threeJsTextureCache[key].texture;
 		}
 
@@ -2679,6 +3555,7 @@ uniform vec3 sdvScreenAOColor;
 			usage: 1,
 			initialized: false,
 		};
+		this._dirtyTextureKeys.add(key);
 		return this._threeJsTextureCache[key].texture;
 	}
 
@@ -2754,8 +3631,9 @@ export const adaptShaders = () => {
 			ENVIRONMENT_MAP_PBR_MODE.LEGACY,
 		)
 	) {
+		// SDV_SQUARED_ROUGHNESS_BEND: the roughness² bend of the legacy mode (three.js r162 and older) on its own
 		const legacyEnvironmentMapPbrMix = `
-			#ifdef ${ENVIRONMENT_MAP_PBR_MODE.LEGACY}
+			#if defined( ${ENVIRONMENT_MAP_PBR_MODE.LEGACY} ) || defined( SDV_SQUARED_ROUGHNESS_BEND )
 				float sdvEnvironmentMapPbrMix = roughness * roughness;
 			#else
 				float sdvEnvironmentMapPbrMix = roughness * roughness * roughness * roughness;
@@ -2783,7 +3661,7 @@ export const adaptShaders = () => {
 	) {
 		// Restore the DFGApprox function that was removed in r181
 		const dfgApproxFunction = `
-			#ifdef SDV_LEGACY_DFG_APPROX
+			#if defined( SDV_LEGACY_DFG_APPROX ) || defined( SDV_ANALYTIC_DFG )
 			vec2 DFGApprox( const in vec3 normal, const in vec3 viewDir, const in float roughness ) {
 				float dotNV = saturate( dot( normal, viewDir ) );
 				const vec4 c0 = vec4( - 1, - 0.0275, - 0.572, 0.022 );
@@ -2807,7 +3685,7 @@ export const adaptShaders = () => {
 		THREE.ShaderChunk.lights_physical_pars_fragment =
 			THREE.ShaderChunk.lights_physical_pars_fragment.replace(
 				"\tvec2 fab = texture2D( dfgLUT, vec2( roughness, dotNV ) ).rg;\n\treturn specularColor * fab.x + specularF90 * fab.y;",
-				`\t#ifdef SDV_LEGACY_DFG_APPROX
+				`\t#if defined( SDV_LEGACY_DFG_APPROX ) || defined( SDV_ANALYTIC_DFG )
 				vec2 fab = DFGApprox( normal, viewDir, roughness );
 			#else
 				vec2 fab = texture2D( dfgLUT, vec2( roughness, dotNV ) ).rg;
@@ -2820,7 +3698,7 @@ export const adaptShaders = () => {
 			THREE.ShaderChunk.lights_physical_pars_fragment.replace(
 				"\tfloat dotNV = saturate( dot( normal, viewDir ) );\n\tvec2 fab = texture2D( dfgLUT, vec2( roughness, dotNV ) ).rg;\n\t#ifdef USE_IRIDESCENCE",
 				`\tfloat dotNV = saturate( dot( normal, viewDir ) );
-			#ifdef SDV_LEGACY_DFG_APPROX
+			#if defined( SDV_LEGACY_DFG_APPROX ) || defined( SDV_ANALYTIC_DFG )
 				vec2 fab = DFGApprox( normal, viewDir, roughness );
 			#else
 				vec2 fab = texture2D( dfgLUT, vec2( roughness, dotNV ) ).rg;
@@ -2898,20 +3776,18 @@ export const adaptShaders = () => {
 	#endif
 }`;
 
-		THREE.ShaderChunk.lights_physical_pars_fragment =
-			replaceShaderFunction(
-				THREE.ShaderChunk.lights_physical_pars_fragment,
-				"void RE_IndirectSpecular_Physical",
-				legacyIndirectSpecular,
-			);
+		THREE.ShaderChunk.lights_physical_pars_fragment = replaceShaderFunction(
+			THREE.ShaderChunk.lights_physical_pars_fragment,
+			"void RE_IndirectSpecular_Physical",
+			legacyIndirectSpecular,
+		);
 
 		// In legacy mode, use the r162 IBLSheenBRDF formula (piecewise curve-fit
 		// with PI normalization). r184 changed to a different curve-fit without it.
-		THREE.ShaderChunk.lights_physical_pars_fragment =
-			replaceShaderFunction(
-				THREE.ShaderChunk.lights_physical_pars_fragment,
-				"float IBLSheenBRDF",
-				`float IBLSheenBRDF( const in vec3 normal, const in vec3 viewDir, const in float roughness ) {
+		THREE.ShaderChunk.lights_physical_pars_fragment = replaceShaderFunction(
+			THREE.ShaderChunk.lights_physical_pars_fragment,
+			"float IBLSheenBRDF",
+			`float IBLSheenBRDF( const in vec3 normal, const in vec3 viewDir, const in float roughness ) {
 	float dotNV = saturate( dot( normal, viewDir ) );
 	#ifdef SDV_LEGACY_DFG_APPROX
 		float r2 = roughness * roughness;
@@ -2928,7 +3804,7 @@ export const adaptShaders = () => {
 		return saturate( DG );
 	#endif
 }`,
-			);
+		);
 
 		// In legacy mode, skip sheen energy compensation in RE_Direct_Physical
 		// that was added in r181. r162 had no sheen energy comp for direct lights.
@@ -2961,16 +3837,18 @@ export const adaptShaders = () => {
 	// here we replace in the background cube fragment shader the y component of the reflection vector with the negative y component in the case of a LDR environment map
 	// older and newer three.js versions set up the background rotation matrix differently, so we patch both shader variants
 	THREE.ShaderChunk.backgroundCube_frag =
-		THREE.ShaderChunk.backgroundCube_frag.replace(
-			"vec4 texColor = textureCube( envMap, backgroundRotation * vec3( flipEnvMap * vWorldDirection.x, vWorldDirection.yz ) );",
-			"vec4 texColor = textureCube( envMap, inverse(backgroundRotation) * vec3( flipEnvMap * vWorldDirection.x, -vWorldDirection.y, vWorldDirection.z ) );",
-		).replace(
-			"vec4 texColor = textureCube( envMap, backgroundRotation * vWorldDirection );",
-			`
+		THREE.ShaderChunk.backgroundCube_frag
+			.replace(
+				"vec4 texColor = textureCube( envMap, backgroundRotation * vec3( flipEnvMap * vWorldDirection.x, vWorldDirection.yz ) );",
+				"vec4 texColor = textureCube( envMap, inverse(backgroundRotation) * vec3( flipEnvMap * vWorldDirection.x, -vWorldDirection.y, vWorldDirection.z ) );",
+			)
+			.replace(
+				"vec4 texColor = textureCube( envMap, backgroundRotation * vWorldDirection );",
+				`
 			vec3 rotatedBackgroundDir = backgroundRotation * vec3( -vWorldDirection.x, -vWorldDirection.y, vWorldDirection.z );
 			vec4 texColor = textureCube( envMap, vec3( -rotatedBackgroundDir.x, rotatedBackgroundDir.y, rotatedBackgroundDir.z ) );
 			`,
-		);
+			);
 	THREE.ShaderLib.backgroundCube.fragmentShader =
 		THREE.ShaderChunk.backgroundCube_frag;
 
@@ -2985,7 +3863,11 @@ export const adaptShaders = () => {
                 vec4 envMapColor = textureCubeUV( envMap, vec3(rotatedReflectVec.xy, -rotatedReflectVec.z), 1.0 );
             #else
                 vec3 rotatedReflectVec = vec3(envMapRotation * worldNormal);
-                vec4 envMapColor = textureCubeUV( envMap, vec3(-rotatedReflectVec.x, rotatedReflectVec.y, rotatedReflectVec.z), 1.0 );
+                #ifdef SDV_IRRADIANCE_NO_MIRROR
+                    vec4 envMapColor = textureCubeUV( envMap, rotatedReflectVec, 1.0 );
+                #else
+                    vec4 envMapColor = textureCubeUV( envMap, vec3(-rotatedReflectVec.x, rotatedReflectVec.y, rotatedReflectVec.z), 1.0 );
+                #endif
             #endif
             `,
 		);
@@ -3007,8 +3889,8 @@ export const adaptShaders = () => {
 		);
 
 	// here we replace in the envmap_fragment the z component of the reflection vector with the negative z component in the case of a LDR environment map
-	THREE.ShaderChunk.envmap_fragment =
-		THREE.ShaderChunk.envmap_fragment.replace(
+	THREE.ShaderChunk.envmap_fragment = THREE.ShaderChunk.envmap_fragment
+		.replace(
 			"vec4 envColor = textureCube( envMap, envMapRotation * vec3( flipEnvMap * reflectVec.x, reflectVec.yz ) );",
 			`
         #ifdef ENVMAP_TYPE_LDR
@@ -3017,7 +3899,8 @@ export const adaptShaders = () => {
             vec4 envColor = textureCube( envMap, envMapRotation * vec3(flipEnvMap * reflectVec.x, reflectVec.zy ) );
         #endif
         `,
-		).replace(
+		)
+		.replace(
 			"vec4 envColor = textureCube( envMap, envMapRotation * reflectVec );",
 			`
         #ifdef ENVMAP_TYPE_LDR

@@ -8,8 +8,10 @@ import {
 	SESSION_SETTINGS_MODE,
 	SettingsEngine,
 	StateEngine,
+	SystemInfo,
 } from "@shapediver/viewer.shared.services";
 import {
+	ENVIRONMENT_MAP_FILTERING,
 	ENVIRONMENT_MAP_ORIENTATION,
 	ENVIRONMENT_MAP_PBR_MODE,
 	type IViewportEvent,
@@ -22,13 +24,52 @@ import {
 import {RenderingEngine} from "..";
 import {PostProcessingManager} from "./PostProcessingManager";
 
+type IRenderingSize = {width: number; height: number};
+
+/**
+ * The largest drawing buffer of a viewport that no settings changed, in physical pixels.
+ * Settings 7.2 store these values for models from before 7.2.
+ */
+export const DEFAULT_MAXIMUM_RENDERING_SIZE: {
+	readonly desktop: Readonly<IRenderingSize>;
+	readonly mobile: Readonly<IRenderingSize>;
+} = {
+	desktop: {width: 1920, height: 1080},
+	mobile: {width: 1280, height: 720},
+};
+
+// TODO: drop the type once the @shapediver/viewer.settings pin includes settings 7.2
+type IRenderingSizeSettings = {
+	maximumRenderingSize?: unknown;
+	maximumRenderingSizeMobile?: unknown;
+};
+
+/** Returns a copy of the size, or undefined if it is not a size of at least 1x1 pixels. */
+const toRenderingSize = (value: unknown): IRenderingSize | undefined => {
+	const size = value as Partial<IRenderingSize> | null | undefined;
+	if (
+		typeof size !== "object" ||
+		size === null ||
+		typeof size.width !== "number" ||
+		typeof size.height !== "number" ||
+		!(size.width >= 1) ||
+		!(size.height >= 1) ||
+		!Number.isFinite(size.width) ||
+		!Number.isFinite(size.height)
+	)
+		return undefined;
+	return {width: Math.floor(size.width), height: Math.floor(size.height)};
+};
+
 export class SettingsManager implements IManager {
 	private readonly _converter = Converter.instance;
+	private readonly _systemInfo = SystemInfo.instance;
 	private readonly _eventEngine = EventEngine.instance;
 	private readonly _stateEngine = StateEngine.instance;
 	private readonly _renderingEngine: RenderingEngine;
 
 	private _sessionSettingsId?: string;
+	private _otherDeviceMaximumRenderingSize?: IRenderingSize;
 	private _sessionSettingsMode: SESSION_SETTINGS_MODE;
 	private _settingsEngine?: SettingsEngine;
 
@@ -92,9 +133,53 @@ export class SettingsManager implements IManager {
 			// a missing or invalid value is the old look
 			const material = settingsEngine.material as {
 				physicalGemDispersion?: unknown;
+				physicalGemFresnel?: unknown;
+				gemExitRefraction?: unknown;
+				gemEnvironmentMapLookup?: unknown;
+				gemExitPointSearch?: unknown;
+				gemDispersionMode?: unknown;
+				gemInternalLight?: unknown;
+				gemLighting?: unknown;
+				gemEnvironmentMapIntensity?: unknown;
+				gemClampColor?: unknown;
 				gemTracing?: unknown;
 				gemNormalMapResolution?: unknown;
 			};
+			const fresnel =
+				typeof material.physicalGemFresnel === "boolean"
+					? material.physicalGemFresnel
+					: false;
+			const exitRefraction =
+				material.gemExitRefraction === "physical"
+					? "physical"
+					: "legacy";
+			const environmentMapLookup =
+				material.gemEnvironmentMapLookup === "mirrored"
+					? "mirrored"
+					: "metal";
+			const exitPointSearch =
+				material.gemExitPointSearch === "reference" ||
+				material.gemExitPointSearch === "exact"
+					? material.gemExitPointSearch
+					: "legacy";
+			const dispersionMode =
+				material.gemDispersionMode === "exit" ? "exit" : "path";
+			const internalLight =
+				material.gemInternalLight === "lossy" ? "lossy" : "legacy";
+			const gemLighting =
+				material.gemLighting === "firstSurface" ||
+				material.gemLighting === "environment"
+					? material.gemLighting
+					: "all";
+			const gemIntensity =
+				typeof material.gemEnvironmentMapIntensity === "number" &&
+				material.gemEnvironmentMapIntensity >= 0
+					? material.gemEnvironmentMapIntensity
+					: 1;
+			const clampColor =
+				typeof material.gemClampColor === "boolean"
+					? material.gemClampColor
+					: true;
 			const dispersion =
 				typeof material.physicalGemDispersion === "boolean"
 					? material.physicalGemDispersion
@@ -113,6 +198,30 @@ export class SettingsManager implements IManager {
 			// the dispersion setter updates the materials, so only call it on a change
 			if (this._renderingEngine.physicalGemDispersion !== dispersion)
 				this._renderingEngine.physicalGemDispersion = dispersion;
+			if (this._renderingEngine.physicalGemFresnel !== fresnel)
+				this._renderingEngine.physicalGemFresnel = fresnel;
+			if (this._renderingEngine.gemExitRefraction !== exitRefraction)
+				this._renderingEngine.gemExitRefraction = exitRefraction;
+			if (
+				this._renderingEngine.gemEnvironmentMapLookup !==
+				environmentMapLookup
+			)
+				this._renderingEngine.gemEnvironmentMapLookup =
+					environmentMapLookup;
+			if (this._renderingEngine.gemExitPointSearch !== exitPointSearch)
+				this._renderingEngine.gemExitPointSearch = exitPointSearch;
+			if (this._renderingEngine.gemDispersionMode !== dispersionMode)
+				this._renderingEngine.gemDispersionMode = dispersionMode;
+			if (this._renderingEngine.gemInternalLight !== internalLight)
+				this._renderingEngine.gemInternalLight = internalLight;
+			if (this._renderingEngine.gemLighting !== gemLighting)
+				this._renderingEngine.gemLighting = gemLighting;
+			if (
+				this._renderingEngine.gemEnvironmentMapIntensity !==
+				gemIntensity
+			)
+				this._renderingEngine.gemEnvironmentMapIntensity = gemIntensity;
+			this._renderingEngine.gemClampColor = clampColor;
 			this._renderingEngine.gemTracing = tracing;
 			this._renderingEngine.gemNormalMapResolution = resolution;
 		}
@@ -196,6 +305,47 @@ export class SettingsManager implements IManager {
 										this._renderingEngine.environmentMapPbrMode =
 											pbrMode;
 								}
+								{
+									// only a boolean is accepted, a missing value is the old look
+									const mapAnalyticDfg = (
+										settingsEngine.environment as {
+											mapAnalyticDfg?: unknown;
+										}
+									).mapAnalyticDfg;
+									const analyticDfg =
+										typeof mapAnalyticDfg === "boolean"
+											? mapAnalyticDfg
+											: false;
+									// the setter recompiles the materials, so only call it on a change
+									if (
+										this._renderingEngine
+											.environmentMapAnalyticDfg !==
+										analyticDfg
+									)
+										this._renderingEngine.environmentMapAnalyticDfg =
+											analyticDfg;
+								}
+								{
+									// only a boolean is accepted, a missing value is the old look
+									const mapSquaredRoughnessBend = (
+										settingsEngine.environment as {
+											mapSquaredRoughnessBend?: unknown;
+										}
+									).mapSquaredRoughnessBend;
+									const squaredRoughnessBend =
+										typeof mapSquaredRoughnessBend ===
+										"boolean"
+											? mapSquaredRoughnessBend
+											: false;
+									// the setter recompiles the materials, so only call it on a change
+									if (
+										this._renderingEngine
+											.environmentMapSquaredRoughnessBend !==
+										squaredRoughnessBend
+									)
+										this._renderingEngine.environmentMapSquaredRoughnessBend =
+											squaredRoughnessBend;
+								}
 								this.applySyncSettings(
 									sections,
 									settingsEngine,
@@ -214,6 +364,24 @@ export class SettingsManager implements IManager {
 							}
 						})
 						.catch((e) => reject(e));
+
+					// the filtering applies when the map below is loaded, so assign it without a reload
+					// TODO: drop the cast once the @shapediver/viewer.settings pin includes settings 7.2
+					// a missing value is the old look
+					{
+						const mapFiltering = (
+							settingsEngine!.environment as {
+								mapFiltering?: string;
+							}
+						).mapFiltering;
+						this._renderingEngine.assignEnvironmentMapFiltering(
+							Object.values(ENVIRONMENT_MAP_FILTERING).includes(
+								mapFiltering as ENVIRONMENT_MAP_FILTERING,
+							)
+								? (mapFiltering as ENVIRONMENT_MAP_FILTERING)
+								: ENVIRONMENT_MAP_FILTERING.GGX,
+						);
+					}
 
 					// set it like this to not trigger the loading
 					this._renderingEngine.environmentMap =
@@ -284,6 +452,15 @@ export class SettingsManager implements IManager {
 		(
 			settingsEngine.environment as {mapOrientation?: string}
 		).mapOrientation = this._renderingEngine.environmentMapOrientation;
+		(
+			settingsEngine.environment as {mapAnalyticDfg?: boolean}
+		).mapAnalyticDfg = this._renderingEngine.environmentMapAnalyticDfg;
+		(settingsEngine.environment as {mapFiltering?: string}).mapFiltering =
+			this._renderingEngine.environmentMapFiltering;
+		(
+			settingsEngine.environment as {mapSquaredRoughnessBend?: boolean}
+		).mapSquaredRoughnessBend =
+			this._renderingEngine.environmentMapSquaredRoughnessBend;
 
 		settingsEngine.environmentGeometry.gridVisibility =
 			this._renderingEngine.gridVisibility;
@@ -335,11 +512,33 @@ export class SettingsManager implements IManager {
 			this._renderingEngine.materialOverrideType;
 		const materialGem = settingsEngine.material as {
 			physicalGemDispersion?: boolean;
+			physicalGemFresnel?: boolean;
+			gemExitRefraction?: string;
+			gemEnvironmentMapLookup?: string;
+			gemExitPointSearch?: string;
+			gemDispersionMode?: string;
+			gemInternalLight?: string;
+			gemLighting?: string;
+			gemEnvironmentMapIntensity?: number;
+			gemClampColor?: boolean;
 			gemTracing?: string;
 			gemNormalMapResolution?: number;
 		};
 		materialGem.physicalGemDispersion =
 			this._renderingEngine.physicalGemDispersion;
+		materialGem.physicalGemFresnel =
+			this._renderingEngine.physicalGemFresnel;
+		materialGem.gemExitRefraction = this._renderingEngine.gemExitRefraction;
+		materialGem.gemEnvironmentMapLookup =
+			this._renderingEngine.gemEnvironmentMapLookup;
+		materialGem.gemExitPointSearch =
+			this._renderingEngine.gemExitPointSearch;
+		materialGem.gemDispersionMode = this._renderingEngine.gemDispersionMode;
+		materialGem.gemInternalLight = this._renderingEngine.gemInternalLight;
+		materialGem.gemLighting = this._renderingEngine.gemLighting;
+		materialGem.gemEnvironmentMapIntensity =
+			this._renderingEngine.gemEnvironmentMapIntensity;
+		materialGem.gemClampColor = this._renderingEngine.gemClampColor;
 		materialGem.gemTracing = this._renderingEngine.gemTracing;
 		materialGem.gemNormalMapResolution =
 			this._renderingEngine.gemNormalMapResolution;
@@ -368,11 +567,40 @@ export class SettingsManager implements IManager {
 		const renderingAccumulation = settingsEngine.rendering as {
 			accumulationFrames?: number;
 			accumulationFramesMobile?: number;
+			accumulationMode?: "display" | "hdr";
+			ambientOcclusionWhileMoving?: boolean;
+			softShadowsWhileMoving?: boolean;
+			shadowFilter?: "smooth" | "hard";
 		};
+		renderingAccumulation.ambientOcclusionWhileMoving =
+			this._renderingEngine.ambientOcclusionWhileMoving;
+		renderingAccumulation.softShadowsWhileMoving =
+			this._renderingEngine.softShadowsWhileMoving;
+		renderingAccumulation.shadowFilter = this._renderingEngine.shadowFilter;
 		renderingAccumulation.accumulationFrames =
 			this._renderingEngine.accumulationFrames;
 		renderingAccumulation.accumulationFramesMobile =
 			this._renderingEngine.accumulationFramesMobile;
+		renderingAccumulation.accumulationMode =
+			this._renderingEngine.accumulationMode;
+
+		// The engine holds the cap of this device only. The cap of the other
+		// device kind is the one last applied, else the engine default. Not the
+		// value in the target settings: getViewportSettings saves into new
+		// default settings, which carry the new-look size.
+		const renderingSize =
+			settingsEngine.rendering as IRenderingSizeSettings;
+		const current = this._renderingEngine.maximumRenderingSizeToSave;
+		const isMobile = this._systemInfo.isMobile === true;
+		const other = toRenderingSize(this._otherDeviceMaximumRenderingSize);
+		const desktop = isMobile ? other : toRenderingSize(current);
+		const mobile = isMobile ? toRenderingSize(current) : other;
+		renderingSize.maximumRenderingSize = desktop ?? {
+			...DEFAULT_MAXIMUM_RENDERING_SIZE.desktop,
+		};
+		renderingSize.maximumRenderingSizeMobile = mobile ?? {
+			...DEFAULT_MAXIMUM_RENDERING_SIZE.mobile,
+		};
 	}
 
 	private applySyncSettings(
@@ -460,7 +688,19 @@ export class SettingsManager implements IManager {
 			const rendering = settingsEngine.rendering as {
 				accumulationFrames?: unknown;
 				accumulationFramesMobile?: unknown;
+				accumulationMode?: unknown;
+				ambientOcclusionWhileMoving?: unknown;
+				softShadowsWhileMoving?: unknown;
+				shadowFilter?: unknown;
 			};
+			// a missing or invalid value is the old look (drawn while moving)
+			this._renderingEngine.ambientOcclusionWhileMoving =
+				rendering.ambientOcclusionWhileMoving !== false;
+			this._renderingEngine.softShadowsWhileMoving =
+				rendering.softShadowsWhileMoving !== false;
+			// a missing or invalid value is the old look (smoothed)
+			this._renderingEngine.shadowFilter =
+				rendering.shadowFilter === "hard" ? "hard" : "smooth";
 			this._renderingEngine.accumulationFrames =
 				typeof rendering.accumulationFrames === "number"
 					? rendering.accumulationFrames
@@ -469,6 +709,31 @@ export class SettingsManager implements IManager {
 				typeof rendering.accumulationFramesMobile === "number"
 					? rendering.accumulationFramesMobile
 					: 0;
+			// a missing or invalid value is the old look (on the canvas)
+			this._renderingEngine.accumulationMode =
+				rendering.accumulationMode === "hdr" ? "hdr" : "display";
+
+			// Settings without a maximum rendering size (saved before 7.2 and not
+			// converted) leave the value of the engine alone.
+			const renderingSize =
+				settingsEngine.rendering as IRenderingSizeSettings;
+			const isMobile = this._systemInfo.isMobile === true;
+			const maximumRenderingSize = toRenderingSize(
+				isMobile
+					? renderingSize.maximumRenderingSizeMobile
+					: renderingSize.maximumRenderingSize,
+			);
+			// kept for saving: the engine only holds the value of this device
+			const otherDevice = toRenderingSize(
+				isMobile
+					? renderingSize.maximumRenderingSize
+					: renderingSize.maximumRenderingSizeMobile,
+			);
+			if (otherDevice)
+				this._otherDeviceMaximumRenderingSize = otherDevice;
+			if (maximumRenderingSize)
+				this._renderingEngine.maximumRenderingSize =
+					maximumRenderingSize;
 		}
 
 		if (sections.general) {
@@ -498,7 +763,11 @@ export class SettingsManager implements IManager {
 		this._stateEngine.viewportEngines[
 			this._renderingEngine.id
 		]?.settingsAssigned.resolve(true);
+		// The settings recorded their own channels in the scene state.
 		if (updateViewport)
-			this._renderingEngine.update("RenderingEngine.applySyncSettings");
+			this._renderingEngine.update(
+				"RenderingEngine.applySyncSettings",
+				false,
+			);
 	}
 }

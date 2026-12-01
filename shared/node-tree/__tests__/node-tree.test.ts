@@ -1,4 +1,18 @@
-import {ITransformation, ITreeNode, ITreeNodeData, Tree, TreeNode} from "../";
+import {SceneNodeChangeKind} from "@shapediver/viewer.shared.types";
+import {mat4} from "gl-matrix";
+import {
+	AbstractTreeNodeData,
+	changedChildrenSince,
+	currentSerial,
+	CustomData,
+	ITransformation,
+	ITreeNode,
+	ITreeNodeData,
+	markTreeRead,
+	nextSerial,
+	Tree,
+	TreeNode,
+} from "../";
 
 describe("scene graph engine - test", () => {
 	let tree: Tree;
@@ -404,5 +418,382 @@ describe("scene graph node - test", () => {
 
 		for (const node of nodes)
 			expect(changes.get(node)).toBe(node === children[0] ? 1 : 0);
+	});
+
+	test("versions differ across nodes", async () => {
+		const versions = new Set<string>();
+		const nodes = Array.from({length: 50}, (_, i) => new TreeNode());
+		nodes.forEach((node) => versions.add(node.version));
+		nodes.forEach((node) => node.updateVersion());
+		nodes.forEach((node) => versions.add(node.version));
+		const clone = nodes[0].clone();
+		versions.add(clone.version);
+		expect(versions.size).toBe(101);
+		for (const version of versions) expect(version).toMatch(/^v\d+$/);
+		// ids stay uuids and do not change with the version
+		const id = nodes[0].id;
+		nodes[0].updateVersion();
+		expect(nodes[0].id).toBe(id);
+		expect(clone.originalId).toBe(nodes[0].originalId);
+	});
+});
+
+describe("change clock and change kinds (SS-10565)", () => {
+	/** A data item whose changes are light changes. */
+	class LightLikeData extends AbstractTreeNodeData {
+		public get changeKind(): SceneNodeChangeKind {
+			return "light";
+		}
+	}
+
+	/** The kinds that have a clock value later than `serial`. */
+	const kindsAfter = (node: ITreeNode, serial: number) => {
+		const serials = (node as TreeNode).changeSerials;
+		return (Object.keys(serials) as SceneNodeChangeKind[]).filter(
+			(kind) => serials[kind] > serial,
+		);
+	};
+
+	/** A parent with one child, both read by a viewport. */
+	const readTree = () => {
+		const parent = new TreeNode("parent");
+		const child = new TreeNode("child", parent);
+		markTreeRead();
+		return {parent, child, before: currentSerial()};
+	};
+
+	test("versions are values of the clock", async () => {
+		const node = new TreeNode();
+		const now = currentSerial();
+		expect(currentSerial()).toBe(now);
+		node.updateVersion(false, false);
+		expect(node.version).toBe("v" + (now + 1));
+		expect(node.serial).toBe(now + 1);
+		expect(nextSerial()).toBe(now + 2);
+		node.version = "custom";
+		expect(node.serial).toBe(0);
+	});
+
+	test("visible records visibility only when the value changes", async () => {
+		const {child, before} = readTree();
+		child.visible = true;
+		expect(kindsAfter(child, before)).toEqual([]);
+		child.visible = false;
+		expect(kindsAfter(child, before)).toEqual(["visibility"]);
+		const hidden = currentSerial();
+		child.visible = false;
+		expect(kindsAfter(child, hidden)).toEqual([]);
+	});
+
+	test("the transformation setters record transformation", async () => {
+		const {child} = readTree();
+		const transformation = {id: "t", matrix: mat4.create()};
+		let serial = currentSerial();
+		child.addTransformation(transformation);
+		expect(kindsAfter(child, serial)).toEqual(["transformation"]);
+		serial = currentSerial();
+		child.removeTransformation(transformation);
+		expect(kindsAfter(child, serial)).toEqual(["transformation"]);
+		serial = currentSerial();
+		child.removeTransformation(transformation);
+		expect(kindsAfter(child, serial)).toEqual([]);
+		child.transformations = [transformation];
+		expect(kindsAfter(child, serial)).toEqual(["transformation"]);
+	});
+
+	test("addChild and removeChild record structure on the parent", async () => {
+		const {parent, child, before} = readTree();
+		const other = new TreeNode("other");
+		parent.addChild(other);
+		expect(kindsAfter(parent, before)).toEqual(["structure"]);
+		expect(kindsAfter(child, before)).toEqual([]);
+		const serial = currentSerial();
+		parent.removeChild(child);
+		expect(kindsAfter(parent, serial)).toEqual(["structure"]);
+		expect(kindsAfter(child, before)).toEqual([]);
+	});
+
+	test("data added, removed or versioned records the item's kind", async () => {
+		const {child} = readTree();
+		const geometry = new CustomData({});
+		const light = new LightLikeData();
+		let serial = currentSerial();
+		child.addData(geometry);
+		expect(kindsAfter(child, serial)).toEqual(["geometry"]);
+		serial = currentSerial();
+		child.addData(light);
+		// only the kind of the item that was added or removed
+		expect(kindsAfter(child, serial)).toEqual(["light"]);
+		serial = currentSerial();
+		light.updateVersion();
+		expect(kindsAfter(child, serial)).toEqual(["light"]);
+		serial = currentSerial();
+		child.removeData(geometry);
+		expect(kindsAfter(child, serial)).toEqual(["geometry"]);
+		serial = currentSerial();
+		child.addData(new CustomData({}));
+		expect(kindsAfter(child, serial)).toEqual(["geometry"]);
+		serial = currentSerial();
+		child.removeData(light);
+		expect(kindsAfter(child, serial)).toEqual(["light"]);
+		serial = currentSerial();
+		child.data.pop();
+		expect(kindsAfter(child, serial)).toEqual(["geometry"]);
+	});
+
+	test("any number of items added or removed at once records their kind", async () => {
+		const {child} = readTree();
+		const items = Array.from({length: 128}, () => new CustomData({}));
+		let serial = currentSerial();
+		child.addData(items);
+		expect(kindsAfter(child, serial)).toEqual(["geometry"]);
+		serial = currentSerial();
+		child.removeData(items);
+		expect(kindsAfter(child, serial)).toEqual(["geometry"]);
+	});
+
+	test("a change without a version records its kind on the data's nodes", async () => {
+		const {parent, child} = readTree();
+		const geometry = new CustomData({});
+		child.addData(geometry);
+		const version = child.version;
+		const parentVersion = parent.version;
+		const serial = currentSerial();
+		geometry.noteParentsChange("material");
+		expect(kindsAfter(child, serial)).toEqual(["material"]);
+		expect(child.version).toBe(version);
+		expect(parent.version).toBe(parentVersion);
+	});
+
+	test("updateVersion records no kind", async () => {
+		const {parent, child, before} = readTree();
+		const version = child.version;
+		child.updateVersion();
+		expect(child.version).not.toBe(version);
+		expect(child.serial).toBeGreaterThan(before);
+		expect(kindsAfter(child, 0)).toEqual([]);
+		expect(kindsAfter(parent, 0)).toEqual([]);
+	});
+
+	test("a node created after the last read records nothing", async () => {
+		markTreeRead();
+		const node = new TreeNode("new");
+		const child = new TreeNode("child", node);
+		node.visible = false;
+		node.addTransformation({id: "t", matrix: mat4.create()});
+		node.addData(new CustomData({}));
+		node.removeChild(child);
+		expect(kindsAfter(node, 0)).toEqual([]);
+		// read from now on
+		markTreeRead();
+		node.visible = true;
+		expect(kindsAfter(node, 0)).toEqual(["visibility"]);
+	});
+
+	test("structureVersion changes on add and remove", async () => {
+		const {parent} = readTree();
+		const first = parent.structureVersion;
+		const other = new TreeNode("other");
+		parent.addChild(other);
+		const second = parent.structureVersion;
+		expect(second).not.toBe(first);
+		parent.removeChild(other);
+		expect(parent.structureVersion).not.toBe(second);
+	});
+});
+
+describe("log of changed children (SS-10564)", () => {
+	/** A parent with `count` children, and a grandchild below the first. */
+	const family = (count: number) => {
+		const parent = new TreeNode("parent");
+		const children: TreeNode[] = [];
+		for (let i = 0; i < count; i++)
+			children.push(new TreeNode("c" + i, parent));
+		const grandchild = new TreeNode("g", children[0]);
+		// A viewport read the tree.
+		markTreeRead();
+		return {parent, children, grandchild};
+	};
+	const names = (
+		entries: {child: ITreeNode; removed: boolean}[] | undefined,
+	) => entries?.map((e) => (e.removed ? "-" : "") + e.child.name);
+
+	test("updateVersion logs the node in its parent and each ancestor in its own", async () => {
+		const {parent, children, grandchild} = family(3);
+		const before = currentSerial();
+		grandchild.updateVersion();
+		expect(names(changedChildrenSince(children[0], before))).toEqual(["g"]);
+		expect(names(changedChildrenSince(parent, before))).toEqual(["c0"]);
+		expect(changedChildrenSince(children[1], before)).toEqual([]);
+	});
+
+	test("the entries carry clock values; only later ones are returned", async () => {
+		const {parent, children} = family(3);
+		children[1].updateVersion();
+		const between = currentSerial();
+		children[2].updateVersion();
+		const entry = parent.changedChildren[parent.changedChildren.length - 1];
+		expect(entry.serial).toBe(children[2].serial);
+		expect(names(changedChildrenSince(parent, between))).toEqual(["c2"]);
+		expect(changedChildrenSince(parent, currentSerial())).toEqual([]);
+	});
+
+	test("the same child again updates the last entry; a reader sees each child once", async () => {
+		const {parent, children} = family(3);
+		const before = currentSerial();
+		const length = parent.changedChildren.length;
+		children[1].updateVersion();
+		children[1].updateVersion();
+		expect(parent.changedChildren.length).toBe(length + 1);
+		children[2].updateVersion();
+		children[1].updateVersion();
+		expect(names(changedChildrenSince(parent, before))).toEqual([
+			"c2",
+			"c1",
+		]);
+	});
+
+	test("updateVersion(false, false) logs the node, children = true logs each descendant", async () => {
+		const {parent, children, grandchild} = family(2);
+		const before = currentSerial();
+		children[1].updateVersion(false, false);
+		expect(names(changedChildrenSince(parent, before))).toEqual(["c1"]);
+		const between = currentSerial();
+		children[0].updateVersion(false, true);
+		expect(names(changedChildrenSince(children[0], between))).toEqual([
+			grandchild.name,
+		]);
+		expect(names(changedChildrenSince(parent, between))).toEqual(["c0"]);
+	});
+
+	test("addChild and removeChild log the child", async () => {
+		const {parent} = family(2);
+		const before = currentSerial();
+		const added = new TreeNode("added");
+		parent.addChild(added);
+		expect(names(changedChildrenSince(parent, before))).toEqual(["added"]);
+		parent.removeChild(added);
+		expect(names(changedChildrenSince(parent, before))).toEqual(["-added"]);
+	});
+
+	test("a move to another parent logs a removal and an addition", async () => {
+		const other = new TreeNode("other");
+		const {parent, children} = family(2);
+		const before = currentSerial();
+		other.addChild(children[1]);
+		expect(names(changedChildrenSince(parent, before))).toEqual(["-c1"]);
+		expect(names(changedChildrenSince(other, before))).toEqual(["c1"]);
+	});
+
+	test("an overflow clears the log; a reader from before looks at all children", async () => {
+		const {parent, children} = family(3);
+		const before = currentSerial();
+		// More distinct entries than children + 1.
+		for (let i = 0; i < 3; i++)
+			for (const child of children) child.updateVersion();
+		expect(parent.changedChildren.length).toBeLessThanOrEqual(
+			children.length + 1,
+		);
+		expect(parent.changedChildrenReset).toBeGreaterThan(before);
+		expect(changedChildrenSince(parent, before)).toBeUndefined();
+		// A reader from after the reset reads the entries since.
+		const since = changedChildrenSince(parent, parent.changedChildrenReset);
+		expect(since).toBeDefined();
+		expect(since!.length).toBeGreaterThan(0);
+	});
+
+	test("a clone starts with its own log", async () => {
+		const {parent, children} = family(2);
+		children[1].updateVersion();
+		const clone = parent.clone() as TreeNode;
+		expect(
+			clone.changedChildren.every((e) => e.child.parent === clone),
+		).toBe(true);
+	});
+
+	test("a child added or removed is logged in every ancestor, without updateVersion", async () => {
+		const {parent, children, grandchild} = family(2);
+		const before = currentSerial();
+		const added = new TreeNode("added");
+		grandchild.addChild(added);
+		expect(names(changedChildrenSince(grandchild, before))).toEqual([
+			"added",
+		]);
+		expect(names(changedChildrenSince(children[0], before))).toEqual(["g"]);
+		expect(names(changedChildrenSince(parent, before))).toEqual(["c0"]);
+	});
+
+	test("entries every reader had the chance to apply are dropped at the next entry", async () => {
+		const {parent, children} = family(3);
+		const removed = children[2];
+		parent.removeChild(removed);
+		// A viewport visits the parent: it applied the removal.
+		markTreeRead();
+		const applied = currentSerial();
+		children[1].updateVersion();
+		expect(parent.changedChildren.map((e) => e.child)).toEqual([
+			children[1],
+		]);
+		// A reader that applied the removal reads on; one that did not
+		// looks at all children.
+		expect(names(changedChildrenSince(parent, applied))).toEqual(["c1"]);
+		expect(changedChildrenSince(parent, applied - 2)).toBeUndefined();
+	});
+
+	test("a node nobody has read logs nothing", async () => {
+		markTreeRead();
+		const parent = new TreeNode("unread");
+		const child = new TreeNode("child", parent);
+		child.updateVersion();
+		expect(parent.changedChildren).toEqual([]);
+	});
+
+	test("visible without updateVersion logs nothing", async () => {
+		const {parent, children} = family(2);
+		const before = currentSerial();
+		children[1].visible = false;
+		expect(changedChildrenSince(parent, before)).toEqual([]);
+	});
+
+	test("replaceChild puts the new child at the index of the old one in one structure change", async () => {
+		const {parent, children} = family(3);
+		const next = new TreeNode("next");
+		const before = currentSerial();
+		const version = parent.version;
+		const structure = parent.structureVersion;
+		expect(parent.replaceChild(children[1], next)).toBe(true);
+		expect(parent.children.map((c) => c.name)).toEqual([
+			"c0",
+			"next",
+			"c2",
+		]);
+		expect(next.parent).toBe(parent);
+		expect(children[1].parent).toBeUndefined();
+		// One structure change, no version.
+		expect(parent.version).toBe(version);
+		expect(parent.structureVersion).toBeGreaterThan(structure);
+		expect(currentSerial()).toBe(before + 1);
+		expect(parent.changeSerials.structure).toBe(before + 1);
+		expect(names(changedChildrenSince(parent, before))).toEqual([
+			"-c1",
+			"next",
+		]);
+	});
+
+	test("replaceChild takes the new child out of its former parent and returns false for no-ops", async () => {
+		const {parent, children} = family(2);
+		const other = new TreeNode("other");
+		const moved = new TreeNode("moved", other);
+		expect(parent.replaceChild(children[0], moved)).toBe(true);
+		expect(other.children).toEqual([]);
+		expect(parent.children.map((c) => c.name)).toEqual(["moved", "c1"]);
+		expect(parent.replaceChild(children[0], new TreeNode("x"))).toBe(false);
+		expect(parent.replaceChild(moved, children[1])).toBe(false);
+		expect(parent.replaceChild(moved, moved)).toBe(false);
+	});
+
+	test("a node of another implementation has no log", async () => {
+		const foreign = {children: []} as unknown as ITreeNode;
+		expect(changedChildrenSince(foreign, 0)).toBeUndefined();
 	});
 });

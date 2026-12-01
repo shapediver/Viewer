@@ -269,12 +269,28 @@ export class SettingsManager {
 			const rendering = settings.rendering as {
 				accumulationFrames?: number;
 				accumulationFramesMobile?: number;
+				accumulationMode?: "display" | "hdr";
+				ambientOcclusionWhileMoving?: boolean;
+				softShadowsWhileMoving?: boolean;
+				shadowFilter?: "smooth" | "hard";
+				maximumRenderingSize?: {width: number; height: number};
+				maximumRenderingSizeMobile?: {width: number; height: number};
 			};
 			const currentRendering =
 				currentSettings.rendering as typeof rendering;
 			currentRendering.accumulationFrames = rendering.accumulationFrames;
 			currentRendering.accumulationFramesMobile =
 				rendering.accumulationFramesMobile;
+			currentRendering.accumulationMode = rendering.accumulationMode;
+			currentRendering.ambientOcclusionWhileMoving =
+				rendering.ambientOcclusionWhileMoving;
+			currentRendering.softShadowsWhileMoving =
+				rendering.softShadowsWhileMoving;
+			currentRendering.shadowFilter = rendering.shadowFilter;
+			currentRendering.maximumRenderingSize =
+				rendering.maximumRenderingSize;
+			currentRendering.maximumRenderingSizeMobile =
+				rendering.maximumRenderingSizeMobile;
 		}
 
 		if (sections.viewport.general) {
@@ -287,12 +303,32 @@ export class SettingsManager {
 			// TODO: drop the casts once the @shapediver/viewer.settings pin includes settings 7.2
 			const material = settings.material as {
 				physicalGemDispersion?: boolean;
+				physicalGemFresnel?: boolean;
+				gemExitRefraction?: string;
+				gemEnvironmentMapLookup?: string;
+				gemExitPointSearch?: string;
+				gemDispersionMode?: string;
+				gemInternalLight?: string;
+				gemLighting?: string;
+				gemEnvironmentMapIntensity?: number;
+				gemClampColor?: boolean;
 				gemTracing?: string;
 				gemNormalMapResolution?: number;
 			};
 			const currentMaterial = currentSettings.material as typeof material;
 			currentMaterial.physicalGemDispersion =
 				material.physicalGemDispersion;
+			currentMaterial.physicalGemFresnel = material.physicalGemFresnel;
+			currentMaterial.gemExitRefraction = material.gemExitRefraction;
+			currentMaterial.gemEnvironmentMapLookup =
+				material.gemEnvironmentMapLookup;
+			currentMaterial.gemExitPointSearch = material.gemExitPointSearch;
+			currentMaterial.gemDispersionMode = material.gemDispersionMode;
+			currentMaterial.gemInternalLight = material.gemInternalLight;
+			currentMaterial.gemLighting = material.gemLighting;
+			currentMaterial.gemEnvironmentMapIntensity =
+				material.gemEnvironmentMapIntensity;
+			currentMaterial.gemClampColor = material.gemClampColor;
 			currentMaterial.gemTracing = material.gemTracing;
 			currentMaterial.gemNormalMapResolution =
 				material.gemNormalMapResolution;
@@ -325,6 +361,23 @@ export class SettingsManager {
 			).mapOrientation = (
 				settings.environment as {mapOrientation?: string}
 			).mapOrientation;
+			(
+				currentSettings.environment as {mapAnalyticDfg?: boolean}
+			).mapAnalyticDfg = (
+				settings.environment as {mapAnalyticDfg?: boolean}
+			).mapAnalyticDfg;
+			(
+				currentSettings.environment as {mapFiltering?: string}
+			).mapFiltering = (
+				settings.environment as {mapFiltering?: string}
+			).mapFiltering;
+			(
+				currentSettings.environment as {
+					mapSquaredRoughnessBend?: boolean;
+				}
+			).mapSquaredRoughnessBend = (
+				settings.environment as {mapSquaredRoughnessBend?: boolean}
+			).mapSquaredRoughnessBend;
 		}
 	}
 

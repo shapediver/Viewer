@@ -60,6 +60,11 @@ export class Grid implements IEnvironmentGeometry {
 		(<THREE.LineBasicMaterial>this._grid.material).needsUpdate = true;
 	}
 
+	/** The object that holds the grid. */
+	public get object(): SDObject {
+		return this._gridObject;
+	}
+
 	public get visible(): boolean {
 		return this._grid.visible;
 	}

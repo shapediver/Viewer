@@ -12,11 +12,80 @@ import {
 } from "@shapediver/viewer.shared.services";
 import * as THREE from "three";
 
-import {type ITaskEvent, TASK_TYPE} from "@shapediver/viewer.shared.types";
+import {
+	ENVIRONMENT_MAP_FILTERING,
+	type ITaskEvent,
+	TASK_TYPE,
+} from "@shapediver/viewer.shared.types";
 import {RenderingEngine} from "..";
 import {type ILoader} from "../interfaces/ILoader";
 import {assignEnvironmentMapForThreeJsData} from "../managers/sceneTree/ThreeJsDataUtils";
-import {RGBELoader} from "../three/loaders/RGBELoader";
+import {type IDecodedRgbe} from "../three/loaders/decodeRgbeBuffer";
+import {getRgbeDecoder} from "../three/loaders/RGBEWorkerDecoder";
+import {GaussianPMREMGenerator} from "./GaussianPMREMGenerator";
+import {ViewerPMREMGenerator} from "./ViewerPMREMGenerator";
+
+/**
+ * The cube face size an .hdr map is prepared for before its file is decoded:
+ * a quarter of the width of the built-in maps (1k), and the guess for any
+ * file that is not in {@link HDR_FILE_WIDTHS}.
+ */
+const EXPECTED_HDR_CUBE_SIZE = 256;
+
+/**
+ * The widths of the built-in .hdr files that are not 1k maps (read from the
+ * `-Y <h> +X <w>` header line on 30 Nov 2026), by folder and name. The
+ * prefilter links its program for a quarter of the width while the file
+ * downloads. A map that is missing here is prepared for
+ * {@link EXPECTED_HDR_CUBE_SIZE}, which costs one more program link when the
+ * guess is wrong.
+ */
+const HDR_FILE_WIDTHS: {[url: string]: number} = {
+	"custom/default_studio": 1500,
+	"custom/furniture_studio": 1500,
+	"custom/gem_studio": 1500,
+	"custom/hospital": 1500,
+	"custom/jewelry_studio": 1500,
+	"khronos/cannon_exterior": 4096,
+	"khronos/colorful_studio": 4096,
+	"khronos/neutral": 4096,
+	"khronos/wide_street": 4096,
+};
+
+/**
+ * The cube face size to prepare for before the file of an .hdr map is decoded.
+ *
+ * @param url the url of the file
+ */
+const expectedHdrCubeSize = (url: string): number => {
+	const match = /\/v3\/envmaps\/((?:custom|khronos)\/[^/]+)\.hdr$/.exec(url);
+	const width = match ? HDR_FILE_WIDTHS[match[1]] : undefined;
+	return width ? width / 4 : EXPECTED_HDR_CUBE_SIZE;
+};
+
+/**
+ * The half-float texture of a decoded .hdr file, set up as three.js's
+ * RGBELoader and DataTextureLoader set it up.
+ */
+const createHdrTexture = (decoded: IDecodedRgbe): THREE.DataTexture => {
+	const texture = new THREE.DataTexture(
+		decoded.data,
+		decoded.width,
+		decoded.height,
+		THREE.RGBAFormat,
+		THREE.HalfFloatType,
+	);
+	texture.colorSpace = THREE.LinearSRGBColorSpace;
+	texture.wrapS = THREE.ClampToEdgeWrapping;
+	texture.wrapT = THREE.ClampToEdgeWrapping;
+	texture.magFilter = THREE.LinearFilter;
+	texture.minFilter = THREE.LinearFilter;
+	texture.anisotropy = 1;
+	texture.generateMipmaps = false;
+	texture.flipY = true;
+	texture.needsUpdate = true;
+	return texture;
+};
 
 export enum ENVIRONMENT_MAP_CUBE {
 	DEFAULT = "default",
@@ -146,6 +215,8 @@ export class EnvironmentMapLoader implements ILoader {
 			type: ENVIRONMENT_MAP_TYPE;
 			isBuiltIn?: boolean;
 			resolved?: boolean;
+			/** SS-10504: prefilters the map again into its own target. */
+			refill?: () => Promise<void>;
 		};
 	} = {};
 	private readonly _eventEngine: EventEngine = EventEngine.instance;
@@ -153,10 +224,13 @@ export class EnvironmentMapLoader implements ILoader {
 	private readonly _stateEngine: StateEngine = StateEngine.instance;
 	private readonly _uuidGenerator: UuidGenerator = UuidGenerator.instance;
 
+	private _disposed: boolean = false;
 	private _envMap: THREE.CubeTexture | THREE.Texture | null = null;
+	private _gaussianPmremGenerator?: GaussianPMREMGenerator;
 	private _isBuiltInEnvironmentMap: boolean = false;
 	private _isHDRMap: boolean = false;
-	private _pmremGenerator!: THREE.PMREMGenerator;
+	private _loadCount: number = 0;
+	private _pmremGenerator!: ViewerPMREMGenerator;
 	private _textureEncoding: THREE.ColorSpace = THREE.SRGBColorSpace;
 	private _type: ENVIRONMENT_MAP_TYPE = ENVIRONMENT_MAP_TYPE.NULL;
 
@@ -267,18 +341,56 @@ export class EnvironmentMapLoader implements ILoader {
 			type: ENVIRONMENT_MAP_TYPE.NONE,
 		};
 
-		this._pmremGenerator = new THREE.PMREMGenerator(
+		// its programs are linked by prepare, in the variant the prefilter draws with
+		this._pmremGenerator = new ViewerPMREMGenerator(
 			this._renderingEngine.renderer,
 		);
-		this._pmremGenerator.compileEquirectangularShader();
+	}
+
+	/** Dispose the PMREM generators and their programs. Called when the viewport closes. */
+	public dispose(): void {
+		this._disposed = true;
+		this._pmremGenerator?.dispose();
+		this._gaussianPmremGenerator?.dispose();
+		this._gaussianPmremGenerator = undefined;
+	}
+
+	/**
+	 * SS-10504: after a loss of the WebGL context, prefilter every loaded
+	 * `.hdr` map again into the target the materials already use. Six-image
+	 * maps keep their images and are prefiltered again by three.js itself.
+	 * Maps that are still loading prefilter on the restored context anyway.
+	 */
+	public async restorePrefilteredMaps(): Promise<void> {
+		if (this._disposed) return;
+		const refills: Promise<void>[] = [];
+		for (const name in this._environmentMaps) {
+			const refill = this._environmentMaps[name].refill;
+			if (refill) refills.push(refill());
+		}
+		const results = await Promise.allSettled(refills);
+		const failed = results.find(
+			(result): result is PromiseRejectedResult =>
+				result.status === "rejected",
+		);
+		if (failed) throw failed.reason;
 	}
 
 	public async load(name: string | string[]): Promise<boolean> {
+		if (this._disposed) return false;
 		const eventId = this._uuidGenerator.create();
+		const loadId = ++this._loadCount;
 		try {
 			const res = this.loadEnvMap(name, eventId);
-			await this.assignEnvironmentMap(res.name, res.type, eventId);
+			await this.assignEnvironmentMap(
+				res.name,
+				res.type,
+				eventId,
+				loadId,
+			);
 		} catch (e) {
+			// the viewport closed while the map was loading: nothing to report
+			if (this._disposed) return false;
 			if (e instanceof ShapeDiverViewerEnvironmentMapError) {
 				throw e;
 			} else {
@@ -337,6 +449,17 @@ export class EnvironmentMapLoader implements ILoader {
 			name_internal = name.toLowerCase().replace(/ /g, "_");
 			name_caching =
 				name_internal + this._renderingEngine.environmentMapResolution;
+			// HDR maps are prefiltered on load, so each filtering is cached on its own
+			const isHDR =
+				this._environmentMapNamesHDR.indexOf(name_internal) >= 0 ||
+				((name.startsWith("https://") || name.startsWith("http://")) &&
+					name.endsWith(".hdr"));
+			if (
+				isHDR &&
+				this._renderingEngine.environmentMapFiltering ===
+					ENVIRONMENT_MAP_FILTERING.GAUSSIAN
+			)
+				name_caching += "_" + ENVIRONMENT_MAP_FILTERING.GAUSSIAN;
 		} else {
 			if (name.length !== 6) {
 				this.notify(eventId, true);
@@ -475,14 +598,27 @@ export class EnvironmentMapLoader implements ILoader {
 		name: string,
 		type: ENVIRONMENT_MAP_TYPE,
 		eventId: string,
+		loadId: number,
 	) {
 		if (name in this._environmentMaps === false) return;
 		const isBuiltIn = this._environmentMaps[name].isBuiltIn === true;
 		const map = await this._environmentMaps[name].map;
+		// the viewport closed while the map was loading: its task was cancelled
+		if (this._disposed) return;
+		// a newer load was started while this one was loading, for example by a change
+		// of the filtering right after the map: the newer one is assigned, not this one
+		if (loadId !== this._loadCount) {
+			// end the task, but only the newer load signals that the map is ready
+			this.notify(eventId, false, false);
+			return;
+		}
 		// set after the map resolved, so that type and flag always match the assigned map
 		this._type = type;
 		this._isBuiltInEnvironmentMap = isBuiltIn;
 		// set the environment map in the material loader
+		this._renderingEngine.materialLoader.assignEnvironmentMapIrradianceMirror(
+			!this._renderingEngine.threeJsOrientationApplied,
+		);
 		this._renderingEngine.materialLoader.assignEnvironmentMap(map, type);
 		// the background rotation has to be updated even if there are no materials
 		this._renderingEngine.materialLoader.assignEnvironmentMapRotation(
@@ -496,6 +632,7 @@ export class EnvironmentMapLoader implements ILoader {
 			this._renderingEngine.effectiveEnvironmentMapRotation,
 		);
 		this._envMap = map;
+		this._renderingEngine.sceneTreeManager.recordChannel("environment");
 		this.notify(eventId);
 		// Trigger a render to ensure the newly assigned environment map is drawn.
 		// The beauty render countdown may have already expired by the time the map
@@ -521,6 +658,23 @@ export class EnvironmentMapLoader implements ILoader {
 		}
 	}
 
+	/**
+	 * The PMREM generator for the given filtering. The Gaussian one is only
+	 * created when it is first used.
+	 */
+	private getPmremGenerator(
+		filtering: ENVIRONMENT_MAP_FILTERING,
+	): ViewerPMREMGenerator {
+		// after close, the disposed generator rejects every prepare
+		if (filtering !== ENVIRONMENT_MAP_FILTERING.GAUSSIAN || this._disposed)
+			return this._pmremGenerator;
+		if (!this._gaussianPmremGenerator)
+			this._gaussianPmremGenerator = new GaussianPMREMGenerator(
+				this._renderingEngine.renderer,
+			);
+		return this._gaussianPmremGenerator;
+	}
+
 	private loadEnvironmentMap(
 		name: string,
 		url: string | string[],
@@ -530,6 +684,8 @@ export class EnvironmentMapLoader implements ILoader {
 		map: Promise<THREE.CubeTexture | THREE.Texture | null>;
 		type: ENVIRONMENT_MAP_TYPE;
 	} {
+		// read now: the cache entry is named after the filtering at the time of the call
+		const filtering = this._renderingEngine.environmentMapFiltering;
 		this._environmentMaps[name] = {
 			name,
 			type: !Array.isArray(url)
@@ -542,34 +698,59 @@ export class EnvironmentMapLoader implements ILoader {
 				async (resolve, reject) => {
 					try {
 						if (!Array.isArray(url)) {
+							const pmremGenerator =
+								this.getPmremGenerator(filtering);
+							// the programs link while the file downloads and decodes
+							pmremGenerator
+								.prepare(expectedHdrCubeSize(url), "equirect")
+								.catch(() => {});
 							const response: HttpResponse<ArrayBuffer> =
 								(await this._httpClient.get(
 									url,
 									undefined,
 									true,
 								)) as HttpResponse<ArrayBuffer>;
-							const arrayBufferView = new Uint8Array(
+							// in a worker where possible; the cached response stays intact
+							const decoded = await getRgbeDecoder().decode(
 								response.data,
 							);
-							const blob = new Blob([arrayBufferView], {
-								type: response.headers["content-type"],
-							});
-							const blobUrl = URL.createObjectURL(blob);
-							new RGBELoader().load(
-								blobUrl,
-								(texture) => {
-									const map =
-										this._pmremGenerator.fromEquirectangular(
-											texture,
-										).texture;
-									this._pmremGenerator.dispose();
-									URL.revokeObjectURL(blobUrl);
-									this._environmentMaps[name].resolved = true;
-									resolve(map);
-								},
-								() => {},
-								(error) => reject(error),
+							// resolves at once if the size was guessed right
+							await pmremGenerator.prepare(
+								decoded.width / 4,
+								"equirect",
 							);
+							const texture = createHdrTexture(decoded);
+							const target =
+								pmremGenerator.fromEquirectangular(texture);
+							const map = target.texture;
+							texture.dispose();
+							pmremGenerator.releaseTargets();
+							// SS-10504: the prefiltered map is the content of
+							// a render target, which a context loss empties.
+							// The source is not kept: the HTTP client usually
+							// still caches the response, else it is fetched.
+							this._environmentMaps[name].refill = async () => {
+								const response: HttpResponse<ArrayBuffer> =
+									(await this._httpClient.get(
+										url,
+										undefined,
+										true,
+									)) as HttpResponse<ArrayBuffer>;
+								const decoded = await getRgbeDecoder().decode(
+									response.data,
+								);
+								// the viewport closed meanwhile
+								if (this._disposed) return;
+								const source = createHdrTexture(decoded);
+								try {
+									pmremGenerator.refill(source, target);
+								} finally {
+									source.dispose();
+									pmremGenerator.releaseTargets();
+								}
+							};
+							this._environmentMaps[name].resolved = true;
+							resolve(map);
 						} else {
 							const promises: Promise<
 								HttpResponse<ArrayBuffer>
@@ -602,8 +783,34 @@ export class EnvironmentMapLoader implements ILoader {
 									map.format = THREE.RGBAFormat;
 									map.mapping = THREE.CubeReflectionMapping;
 									urls.forEach((u) => URL.revokeObjectURL(u));
-									this._environmentMaps[name].resolved = true;
-									resolve(map);
+									// three.js prefilters six-image maps in the first frame
+									// that uses them; its programs are linked before that
+									this._pmremGenerator
+										.prepare(
+											(map.images[0] as {width: number})
+												.width,
+											"cubemap",
+										)
+										.then(
+											() => {
+												// prepare created the intermediate
+												// target object; three.js prefilters
+												// with its own generator
+												this._pmremGenerator.releaseTargets();
+												this._environmentMaps[
+													name
+												].resolved = true;
+												resolve(map);
+											},
+											(e) => {
+												this.notify(eventId, true);
+												// closed viewport: nothing to report
+												if (this._disposed) {
+													map.dispose();
+													resolve(null);
+												} else reject(e);
+											},
+										);
 								},
 								() => {},
 								(error) => reject(error),
@@ -611,7 +818,10 @@ export class EnvironmentMapLoader implements ILoader {
 						}
 					} catch (e) {
 						this.notify(eventId, true);
-						reject(e);
+						// the viewport closed meanwhile: nothing to report, and
+						// material maps (MaterialLoader) do not reject unhandled
+						if (this._disposed) resolve(null);
+						else reject(e);
 					}
 				},
 			),
@@ -619,7 +829,7 @@ export class EnvironmentMapLoader implements ILoader {
 		return this._environmentMaps[name];
 	}
 
-	private notify(eventId: string, failed = false) {
+	private notify(eventId: string, failed = false, mapAssigned = true) {
 		let event: ITaskEvent;
 		if (failed) {
 			event = {
@@ -636,7 +846,10 @@ export class EnvironmentMapLoader implements ILoader {
 				progress: 1,
 				status: "Loaded EnvironmentMap",
 			};
-			if (this._stateEngine.viewportEngines[this._renderingEngine.id]) {
+			if (
+				mapAssigned &&
+				this._stateEngine.viewportEngines[this._renderingEngine.id]
+			) {
 				this._stateEngine.viewportEngines[
 					this._renderingEngine.id
 				]!.environmentMapLoaded.resolve(true);

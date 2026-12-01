@@ -19,21 +19,48 @@ import {
 import {
 	BUSY_MODE_DISPLAY,
 	type ICameraEvent,
-	type IViewportEvent,
+	type IViewportSceneStateEvent,
+	type IViewportUpdatedEvent,
 	RENDERER_TYPE,
 	SPINNER_POSITIONING,
+	TONE_MAPPING,
 } from "@shapediver/viewer.shared.types";
+import {RenderPass} from "postprocessing";
 import * as Stats from "stats.js";
 import * as THREE from "three";
+import {GemMaterial} from "../materials/GemMaterial";
+import {renderInScope} from "../objects/SDObject";
 import {RenderingEngine} from "../RenderingEngine";
+import {inverseToneMapping} from "./postprocessing/effects/tone-mapping/inverseToneMapping";
+import {ToneMappingEffect} from "./postprocessing/effects/tone-mapping/ToneMappingEffect";
+import {SSAARenderPass} from "./postprocessing/SSAARenderPass";
+import {SSREffect} from "./postprocessing/ssr/SSREffect";
 import {StillFrameAccumulator} from "./postprocessing/StillFrameAccumulator";
 import {updateMorphWeights} from "./sceneTree/SceenTreeManagerUtils";
 import {SceneTreeManager} from "./SceneTreeManager";
+
+/** Objects waiting for a compile at which the set is first pruned. */
+const COMPILE_SET_PRUNE = 1024;
+
+/**
+ * SS-10504: how long the first frame after a restored WebGL context waits
+ * for the environment maps to be prefiltered again, in milliseconds.
+ */
+const CONTEXT_RESTORE_MAP_WAIT = 5000;
 
 /** The part of a three.js WebGLProgram that the compile gate reads. */
 interface IProgramStatus {
 	isReady(): boolean;
 }
+
+/**
+ * Where a frame draws the scene. three.js builds a program per material for
+ * each: onto the canvas with the renderer's output colour space and tone
+ * mapping (`canvas`), through the post-processing without tone mapping onto
+ * the canvas (`composerCanvas`, a scene pass that is the last pass) or into
+ * the composer's render target in linear colour (`composerTarget`).
+ */
+type SceneDraw = "canvas" | "composerCanvas" | "composerTarget";
 
 export class RenderingManager implements IManager {
 	// #region Properties (31)
@@ -52,7 +79,41 @@ export class RenderingManager implements IManager {
 	private _activeRendering: boolean = true;
 	private _cameraChanged: boolean = false;
 	private _compileSkippedFrame: boolean = false;
+	private _compileAll: boolean = false;
+	private _firstCompilePending: boolean = true;
+	private _compileObjects = new Set<THREE.Object3D>();
+	/** An object was requested since the last compile, kept or not. */
+	private _compileRequested: boolean = false;
+	/** The size of the set at which the objects that left the scene go. */
+	private _pruneAt: number = COMPILE_SET_PRUNE;
 	private _compilingPrograms: Set<IProgramStatus> | null = null;
+	/** The draw the whole scene was last compiled for. */
+	private _compiledFor: SceneDraw | null = null;
+	/** The depth materials of {@link compileShadowDepth}, one per side. */
+	private readonly _shadowDepthMaterials = new Map<
+		THREE.Side,
+		THREE.MeshDepthMaterial
+	>();
+	/** Bound while compiling for a draw into a render target. */
+	private readonly _compileRenderTarget = new THREE.WebGLRenderTarget(1, 1, {
+		depthBuffer: false,
+	});
+	/** Objects hidden at the last switch of the draw, not compiled for it. */
+	private _hiddenNotCompiled = new Set<THREE.Object3D>();
+	/** The grid and ground plane objects among them, shown without update. */
+	private _hiddenEnvironmentNotCompiled = new Set<THREE.Object3D>();
+	private _lightSignature: string | null = null;
+	/** The lights of the scene, see {@link trackLight}. */
+	private readonly _lights = new Set<THREE.Light>();
+	/** The canvas whose WebGL context events are handled (SS-10504). */
+	private _contextCanvas?: HTMLCanvasElement;
+	/**
+	 * SS-10504: nothing is drawn from the loss of the WebGL context until
+	 * the content three.js cannot restore by itself is drawn again.
+	 */
+	private _contextUnavailable: boolean = false;
+	/** Counts restores, so that a late end of an older one is ignored. */
+	private _contextRestoreCount: number = 0;
 	private _continuousRendering: boolean = false;
 	private _continuousShadowMapUpdate: boolean = false;
 	private _height: number = 0;
@@ -87,13 +148,41 @@ export class RenderingManager implements IManager {
 	private _softShadowRenderingDurationActive: number = 0;
 	private _softShadowRenderingTimeout: ReturnType<typeof setTimeout> | null =
 		null;
-	private _stats: any;
+	/**
+	 * SS-10392: nothing fades and the frame on screen is the settled one.
+	 * The countdown only sends BEAUTY_RENDERING_FINISHED when it ends.
+	 */
+	private _settledOnScreen = false;
+	/**
+	 * SS-10681: the Stats.js panels, created the first time the statistics are
+	 * shown. While they are hidden nothing is drawn into their canvases.
+	 */
+	private _stats?: {
+		stats: InstanceType<typeof Stats.default>[];
+		begin: () => void;
+		end: () => void;
+	};
+	private _statsDisplayed = false;
 	private _usingSwiftShader: boolean = false;
 	private _width: number = 0;
 	private _accumulator?: StillFrameAccumulator;
+	private _backgroundInHdr?: {key: string; color: THREE.Color};
+	// whether the current mean is averaged by the post-processing in HDR
+	private _accumulatedInHdr = false;
+	/** SS-10610: the frame drawn last was the first frame of a mean. */
+	private _previousFrameStartedMean = false;
 	/** lightSizeUV and blending of the last fade frame */
 	private _beautyShadowState?: [number, number];
 	private _updateShadowMapInNextRender: boolean = false;
+	/**
+	 * SS-10553: "moving" from CAMERA_START, "stopping" after CAMERA_END until
+	 * the beauty rendering starts. Both count as a moving camera.
+	 */
+	private _cameraMotion: "none" | "moving" | "stopping" = "none";
+	/** The camera whose CAMERA_START began the moving phase. */
+	private _movingCameraId?: string;
+	/** The soft-shadow blend of the interactive frames last applied. */
+	private _interactiveBlend?: number;
 
 	// #endregion Properties (31)
 
@@ -214,6 +303,21 @@ export class RenderingManager implements IManager {
 		};
 		const renderer = new THREE.WebGLRenderer(renderingProperties);
 		renderer.setPixelRatio(window.devicePixelRatio);
+		// Every render of this renderer (the main pass, the postprocessing
+		// passes, contact shadows, accumulation) runs in the render scope,
+		// so fully batched branches are cut from its walk (SS-10606).
+		// `compile` is not wrapped: it sees the real visibility.
+		const render = renderer.render;
+		const renderingEngine = this._renderingEngine;
+		renderer.render = function (
+			this: THREE.WebGLRenderer,
+			scene: THREE.Object3D,
+			camera: THREE.Camera,
+		) {
+			return renderInScope(renderingEngine.renderListCut, () =>
+				render.call(this, scene, camera),
+			);
+		};
 
 		const context = renderer.getContext();
 
@@ -256,8 +360,81 @@ export class RenderingManager implements IManager {
 		this._maxTextureUnits = renderer
 			.getContext()
 			.getParameter(renderer.getContext().MAX_TEXTURE_IMAGE_UNITS);
+		// three.js registered its own handlers in the constructor: they run
+		// first, so the renderer has its new GL state when ours run
+		canvas.addEventListener("webglcontextlost", this.onContextLost);
+		canvas.addEventListener("webglcontextrestored", this.onContextRestored);
+		this._contextCanvas = canvas;
 		return renderer;
 	}
+
+	/**
+	 * SS-10504: three.js prevents the default (so the browser may restore
+	 * the context) and skips its draws while the context is lost. The
+	 * viewer stops drawing until the context is back and its content redrawn.
+	 */
+	private readonly onContextLost = (): void => {
+		if (this._renderingEngine.closed) return;
+		this._contextUnavailable = true;
+		// a restore that is still running finishes without drawing
+		this._contextRestoreCount++;
+		this._logger.warn(
+			"RenderingManager: The WebGL context was lost. Rendering pauses until the browser restores it.",
+		);
+	};
+
+	/**
+	 * SS-10504: three.js uploads textures and geometry again and creates
+	 * render targets on their next use, but their content is gone. Draw
+	 * again what the viewer renders only once: the gem normal maps, the
+	 * prefiltered environment maps, the shadow map and the contact shadow.
+	 * Frames drawn on every render refill themselves.
+	 */
+	private readonly onContextRestored = (): void => {
+		if (this._renderingEngine.closed) return;
+		const restore = ++this._contextRestoreCount;
+		this._logger.info(
+			"RenderingManager: The WebGL context was restored. Restoring the scene.",
+		);
+		const failed = (part: string) => (e: unknown) =>
+			this._logger.warn(
+				`RenderingManager: Could not restore the ${part} after the WebGL context was restored: ${e instanceof Error ? e.message : String(e)}`,
+			);
+		try {
+			this._renderingEngine.geometryLoader.restoreGemNormalMaps();
+		} catch (e) {
+			failed("gem normal maps")(e);
+		}
+		// lost again meanwhile, or the viewport closed
+		const current = () =>
+			restore === this._contextRestoreCount &&
+			!this._renderingEngine.closed;
+		const maps = this._renderingEngine.environmentMapLoader
+			.restorePrefilteredMaps()
+			.catch(failed("environment maps"));
+		// A map whose file is no longer cached is downloaded again. Do not
+		// wait for a slow network longer than this; draw again when it is in.
+		let timedOut = false;
+		const limit = new Promise<void>((resolve) =>
+			setTimeout(() => {
+				timedOut = true;
+				resolve();
+			}, CONTEXT_RESTORE_MAP_WAIT),
+		);
+		maps.then(() => {
+			if (timedOut && current() && !this._contextUnavailable)
+				this.render();
+		});
+		Promise.race([maps, limit]).then(() => {
+			if (!current()) return;
+			this._contextUnavailable = false;
+			this.updateShadowMap();
+			this.render();
+			this._logger.info(
+				"RenderingManager: The scene was restored after the loss of the WebGL context.",
+			);
+		});
+	};
 
 	public evaluateTextureUnitCount(value: number) {
 		if (value > this._maxTextureUnits) {
@@ -272,11 +449,143 @@ export class RenderingManager implements IManager {
 			);
 			// Only the transition rebuilds programs. Later scene updates that
 			// are still over the limit must not dirty every cached material.
-			if (!alreadyDisabled)
+			if (!alreadyDisabled) {
 				this._renderingEngine.materialLoader.updateMaterials();
+				this.requestFullCompile();
+			}
 		} else {
+			if (this._renderingEngine.lightLoader.forceDisabledShadows)
+				this.requestFullCompile();
 			this._renderingEngine.lightLoader.forceDisabledShadows = false;
 		}
+	}
+
+	/**
+	 * Mark an object whose programs the next {@link compileShaders} must
+	 * prepare: a mesh the scene update created or gave a new material, a
+	 * batch or instanced mesh, a source mesh that left its batch.
+	 */
+	public requestCompile(object: THREE.Object3D): void {
+		this._compileRequested = true;
+		// The next compile takes the whole scene, so there is nothing to
+		// remember. A load adds thousands of objects this way.
+		if (this._compileAll || this._firstCompilePending) return;
+		// Interactions create effect meshes between scene updates. Drop what
+		// left the scene so a session without updates does not keep it. The
+		// walk is paid when the set has doubled since the last one, not on
+		// every call.
+		if (this._compileObjects.size >= this._pruneAt) {
+			const scene = this._renderingEngine.scene;
+			for (const candidate of this._compileObjects) {
+				let parent: THREE.Object3D | null = candidate;
+				while (parent && parent !== scene) parent = parent.parent;
+				if (parent !== scene) this._compileObjects.delete(candidate);
+			}
+			this._pruneAt = Math.max(
+				COMPILE_SET_PRUNE,
+				this._compileObjects.size * 2,
+			);
+		}
+		this._compileObjects.add(object);
+	}
+
+	/**
+	 * The next {@link compileShaders} prepares every object of the scene.
+	 * For a change of something all programs depend on.
+	 */
+	public requestFullCompile(): void {
+		this._compileAll = true;
+	}
+
+	/**
+	 * Counts a light the scene update converted (a light of the tree, or one
+	 * inside a three.js object) in the light signature while it is in the
+	 * scene.
+	 */
+	public trackLight(light: THREE.Light): void {
+		this._lights.add(light);
+	}
+
+	/**
+	 * The program key of every lit material depends on the number of lights
+	 * per type and on which of them cast shadows.
+	 */
+	private lightSignature(scene: THREE.Object3D): string {
+		// Per type: lights, and lights that cast shadows. Of the lights the
+		// scene update converted, those that are visible in the scene: the
+		// lights times the tree depth, not a walk over the scene (SS-10564).
+		const counts: Record<string, number> = {};
+		for (const light of this._lights) {
+			let visible = light.visible;
+			let parent = light.parent;
+			while (parent !== null && parent !== scene) {
+				visible &&= parent.visible;
+				parent = parent.parent;
+			}
+			if (parent !== scene) {
+				// Removed. A scene update that converts it again adds it.
+				this._lights.delete(light);
+				continue;
+			}
+			if (!visible || !scene.visible) continue;
+			const type = (light as THREE.Light & {type: string}).type;
+			counts[type] = (counts[type] ?? 0) + 1;
+			if (light.castShadow)
+				counts[type + "Shadow"] = (counts[type + "Shadow"] ?? 0) + 1;
+		}
+		return (
+			Object.keys(counts)
+				.sort()
+				.map((key) => key + ":" + counts[key])
+				.join("|") +
+			"|" +
+			this._renderingEngine.lightLoader.forceDisabledShadows
+		);
+	}
+
+	/**
+	 * The objects to compile: the visible ones of the scene when something
+	 * all programs depend on changed (the light set, shadows forced off or
+	 * on, a renderer type or instancing switch (`newRendererType`), the first
+	 * update), otherwise the ones the update touched.
+	 * Objects that are no longer in the scene, hidden objects, and source
+	 * meshes hidden behind a batch, are left out.
+	 */
+	private compileTargets(
+		scene: THREE.Object3D,
+		fullCompile: boolean,
+	): THREE.Object3D[] {
+		const objects = [...this._compileObjects];
+		const requested = this._compileRequested;
+		this._compileObjects.clear();
+		this._compileRequested = false;
+		this._pruneAt = COMPILE_SET_PRUNE;
+		const signature = this.lightSignature(scene);
+		const full =
+			fullCompile ||
+			this._compileAll ||
+			this._firstCompilePending ||
+			signature !== this._lightSignature;
+		// An update of a scene without objects, such as the one that creates
+		// the viewport, is not yet the first update that needs programs.
+		if (requested) this._firstCompilePending = false;
+		this._compileAll = false;
+		this._lightSignature = signature;
+		if (full) {
+			// Compile what the next frame draws, not the hidden objects
+			// `renderer.compile` would walk into as well.
+			this._compiledFor = this.sceneDraw();
+			return this.visibleCompileTargets(scene);
+		}
+		// Hidden objects the last switch of the draw left out, once an
+		// update shows them.
+		objects.push(...this.takeShown(this._hiddenNotCompiled, scene));
+		return objects.filter((object) => {
+			if (object.userData.batchedMesh) return false;
+			let parent: THREE.Object3D | null = object;
+			while (parent && parent !== scene) parent = parent.parent;
+			return parent === scene;
+		});
 	}
 
 	/**
@@ -288,10 +597,45 @@ export class RenderingManager implements IManager {
 	 * timer: that one throws when a material is disposed while it waits.
 	 * Without the extension the first draw compiles, as it always did.
 	 */
-	public compileShaders(scene: THREE.Object3D, camera: THREE.Camera): void {
+	public compileShaders(
+		scene: THREE.Scene,
+		camera: THREE.Camera,
+		fullCompile: boolean = false,
+	): void {
+		// Objects compiled for another draw than the next one would keep
+		// programs no frame uses: compile the whole scene for the new draw.
+		const targets = this.compileTargets(
+			scene,
+			fullCompile || this.drawChanged(),
+		);
+		this.startCompile(scene, camera, targets);
+	}
+
+	/**
+	 * Compiles the objects (null: the whole scene) for the next draw and
+	 * lets the animation loop wait for the new programs.
+	 */
+	private startCompile(
+		scene: THREE.Scene,
+		camera: THREE.Camera,
+		targets: THREE.Object3D[] | null,
+	): void {
 		const renderer = this._renderingEngine.renderer;
 		const before = new Set(this.livePrograms());
-		renderer.compile(scene, camera);
+		const draw = this.sceneDraw();
+		if (targets === null) {
+			this.compileForDraw(scene, camera, null, draw);
+			this.compileShadowDepth(scene, camera, scene);
+			this._compiledFor = draw;
+		} else if (targets.length > 0) {
+			// One call for all objects: every call collects the lights of
+			// the scene again. The group only lists the objects, they keep
+			// their parents.
+			const group = new THREE.Group();
+			group.children = targets;
+			this.compileForDraw(group, camera, scene, draw);
+			this.compileShadowDepth(group, camera, scene);
+		}
 		// The contact shadow draws its own passes in the same frame. Its
 		// depth programs vary only with what the scene programs vary with
 		// (batching, instancing, skinning, morphs, attributes), so it needs a
@@ -307,6 +651,451 @@ export class RenderingManager implements IManager {
 		for (const program of this.livePrograms())
 			if (!before.has(program)) pending.add(program);
 		this._compilingPrograms = pending.size > 0 ? pending : null;
+	}
+
+	/**
+	 * Builds the shadow depth programs of the objects (SS-10683).
+	 * `renderer.compile` only builds the programs of the object materials;
+	 * three.js links the depth programs on the main thread in the first
+	 * shadow-map draw. Here every shadow-casting object is compiled with the
+	 * depth material the shadow map would pick, in the same state as the
+	 * shadow-map pass (a render target, no tone mapping), so the programs
+	 * join the parallel compile and have the same keys as the ones the first
+	 * frame asks for. Materials the shadow map gives their own depth material
+	 * (a map, an alpha map, displacement, clipping) are left to the first
+	 * frame, and so are point lights (distance material).
+	 */
+	private compileShadowDepth(
+		root: THREE.Object3D,
+		camera: THREE.Camera,
+		scene: THREE.Scene,
+	): void {
+		const renderer = this._renderingEngine.renderer;
+		if (!renderer.shadowMap.enabled) return;
+		let casting = false;
+		scene.traverseVisible((object) => {
+			const light = object as THREE.Light;
+			if (
+				light.isLight &&
+				light.castShadow &&
+				!(light as THREE.PointLight).isPointLight
+			)
+				casting = true;
+		});
+		if (!casting) return;
+
+		// `renderer.compile` builds every material under the root. Objects
+		// that do not cast get no material while it runs, so only the depth
+		// programs are built.
+		const swapped: [THREE.Mesh, THREE.Material | THREE.Material[]][] = [];
+		const seen = new Set<string>();
+		let depthCount = 0;
+		root.traverse((object) => {
+			const mesh = object as THREE.Mesh;
+			if (
+				!(
+					mesh.isMesh ||
+					(object as THREE.Line).isLine ||
+					(object as THREE.Points).isPoints ||
+					(object as THREE.Sprite).isSprite
+				)
+			)
+				return;
+			const material = mesh.material;
+			let depth: THREE.Material | THREE.Material[] | null = null;
+			if (
+				object.castShadow &&
+				object.visible &&
+				!(object as THREE.Sprite).isSprite
+			) {
+				const list = Array.isArray(material)
+					? material
+							.map((item) => this.shadowDepthMaterial(item))
+							.filter(
+								(item): item is THREE.MeshDepthMaterial =>
+									!!item,
+							)
+					: this.shadowDepthMaterial(material);
+				if (list && !(Array.isArray(list) && list.length === 0))
+					depth = list;
+			}
+			// One object per program variant: the depth program depends on
+			// the kind of object, the sides and the geometry attributes.
+			if (depth) {
+				const key = this.shadowDepthKey(mesh, depth);
+				if (seen.has(key)) depth = null;
+				else seen.add(key);
+			}
+			swapped.push([mesh, material]);
+			(mesh as {material: unknown}).material = depth;
+			if (depth) depthCount++;
+		});
+		const restore = () => {
+			for (const [mesh, material] of swapped) mesh.material = material;
+		};
+		if (depthCount === 0) {
+			restore();
+			return;
+		}
+
+		const toneMapping = renderer.toneMapping;
+		const previous = renderer.getRenderTarget();
+		const face = renderer.getActiveCubeFace();
+		const level = renderer.getActiveMipmapLevel();
+		renderer.toneMapping = THREE.NoToneMapping;
+		renderer.setRenderTarget(this._compileRenderTarget);
+		try {
+			renderer.compile(root, camera, scene);
+		} finally {
+			renderer.toneMapping = toneMapping;
+			renderer.setRenderTarget(previous, face, level);
+			this._compileRenderTarget.dispose();
+			restore();
+		}
+	}
+
+	/**
+	 * What the program of the depth material depends on, besides the
+	 * material: the kind of object and the geometry attributes.
+	 */
+	private shadowDepthKey(
+		mesh: THREE.Mesh,
+		depth: THREE.Material | THREE.Material[],
+	): string {
+		const object = mesh as THREE.Mesh &
+			Partial<{
+				isBatchedMesh: boolean;
+				isInstancedMesh: boolean;
+				isSkinnedMesh: boolean;
+				isLine: boolean;
+				isPoints: boolean;
+				instanceColor: unknown;
+				_colorsTexture: unknown;
+				morphTargetInfluences: unknown[];
+			}>;
+		const geometry = mesh.geometry as THREE.BufferGeometry | undefined;
+		return [
+			(Array.isArray(depth) ? depth : [depth])
+				.map((item) => item.side)
+				.join(","),
+			object.isBatchedMesh ? "b" : "",
+			object.isInstancedMesh ? "i" : "",
+			object.isSkinnedMesh ? "s" : "",
+			object.isLine ? "l" : "",
+			object.isPoints ? "p" : "",
+			object.instanceColor ? "ic" : "",
+			object._colorsTexture ? "bc" : "",
+			object.morphTargetInfluences?.length ?? 0,
+			geometry ? Object.keys(geometry.attributes).sort().join(",") : "",
+			geometry
+				? Object.keys(geometry.morphAttributes).sort().join(",")
+				: "",
+		].join("|");
+	}
+
+	/**
+	 * The depth material the shadow map draws the material with, when that
+	 * is the plain one (null: the first frame builds the program, or the
+	 * material does not draw into the shadow map). Kept for the life of the
+	 * manager: disposing it would release the programs it holds.
+	 */
+	private shadowDepthMaterial(
+		material: THREE.Material,
+	): THREE.MeshDepthMaterial | null {
+		const candidate = material as THREE.Material &
+			Partial<{
+				map: THREE.Texture | null;
+				alphaMap: THREE.Texture | null;
+				displacementMap: THREE.Texture | null;
+			}>;
+		if (
+			!material.visible ||
+			candidate.map ||
+			candidate.alphaMap ||
+			candidate.displacementMap ||
+			material.alphaTest > 0 ||
+			material.alphaToCoverage ||
+			material.clipShadows ||
+			(material.clippingPlanes?.length ?? 0) > 0
+		)
+			return null;
+		// the side the shadow map picks (WebGLShadowMap)
+		const side =
+			material.shadowSide ??
+			(material.side === THREE.FrontSide
+				? THREE.BackSide
+				: material.side === THREE.BackSide
+					? THREE.FrontSide
+					: THREE.DoubleSide);
+		let depth = this._shadowDepthMaterials.get(side);
+		if (!depth) {
+			depth = new THREE.MeshDepthMaterial();
+			depth.side = side;
+			this._shadowDepthMaterials.set(side, depth);
+		}
+		return depth;
+	}
+
+	/**
+	 * `renderer.compile` for the draw the next frame makes. The program of a
+	 * material depends on where the scene is drawn: onto the canvas with the
+	 * output colour space and tone mapping of the renderer, or into the
+	 * render target of the post-processing in linear colour without tone
+	 * mapping. Compiling for the canvas while the post-processing draws
+	 * builds programs no frame uses, and the first frame links its own.
+	 */
+	private compileForDraw(
+		scene: THREE.Object3D,
+		camera: THREE.Camera,
+		targetScene: THREE.Scene | null,
+		draw: SceneDraw,
+	): void {
+		const renderer = this._renderingEngine.renderer;
+		if (draw === "canvas") {
+			renderer.compile(scene, camera, targetScene);
+			return;
+		}
+		// The same state as PostProcessingManager.render: no tone mapping,
+		// and for the scene pass a render target. Any render target gives
+		// the programs of the composer's input buffer. Binding that buffer
+		// itself would allocate its depth buffer before the composer
+		// attaches its depth texture, so a 1x1 target without depth is
+		// bound, and its GPU resources are released right after.
+		const toneMapping = renderer.toneMapping;
+		const previous = renderer.getRenderTarget();
+		const face = renderer.getActiveCubeFace();
+		const level = renderer.getActiveMipmapLevel();
+		renderer.toneMapping = THREE.NoToneMapping;
+		if (draw === "composerTarget")
+			renderer.setRenderTarget(this._compileRenderTarget);
+		try {
+			renderer.compile(scene, camera, targetScene);
+		} finally {
+			renderer.toneMapping = toneMapping;
+			if (draw === "composerTarget") {
+				renderer.setRenderTarget(previous, face, level);
+				this._compileRenderTarget.dispose();
+			}
+		}
+	}
+
+	/**
+	 * The post-processing was switched on or off, or its scene pass moved
+	 * between the canvas and a render target, since the whole scene was
+	 * last compiled.
+	 */
+	private drawChanged(): boolean {
+		return (
+			this._compiledFor !== null && this._compiledFor !== this.sceneDraw()
+		);
+	}
+
+	/**
+	 * After {@link drawChanged}, compiles what the next frame draws: the
+	 * visible objects, without the source meshes hidden behind a batch.
+	 * A hidden object is compiled by the scene update that shows it. The
+	 * grid and the ground plane are shown without one: the animation loop
+	 * compiles them when they are shown ({@link compileShownEnvironment}).
+	 */
+	private compileVisibleForDraw(scene: THREE.Scene): void {
+		this.startCompile(
+			scene,
+			this._hiddenCamera,
+			this.visibleCompileTargets(scene),
+		);
+		this._compiledFor = this.sceneDraw();
+	}
+
+	/**
+	 * The visible objects the next frame draws, without the source meshes
+	 * hidden behind a batch. The hidden ones are remembered and compiled when
+	 * they are shown.
+	 */
+	private visibleCompileTargets(scene: THREE.Object3D): THREE.Object3D[] {
+		const drawable = (object: THREE.Object3D) => {
+			const candidate = object as THREE.Mesh &
+				Partial<{
+					isLine: boolean;
+					isPoints: boolean;
+					isSprite: boolean;
+				}>;
+			return (
+				(candidate.isMesh ||
+					candidate.isLine ||
+					candidate.isPoints ||
+					candidate.isSprite) &&
+				!object.userData.batchedMesh
+			);
+		};
+		const objects = new Set<THREE.Object3D>();
+		scene.traverseVisible((object) => {
+			if (drawable(object)) objects.add(object);
+		});
+		this._hiddenNotCompiled.clear();
+		this._hiddenEnvironmentNotCompiled.clear();
+		scene.traverse((object) => {
+			if (drawable(object) && !objects.has(object))
+				this._hiddenNotCompiled.add(object);
+		});
+		this._renderingEngine.environmentGeometryManager.environmentGeometryObject?.traverse(
+			(object) => {
+				if (!this._hiddenNotCompiled.delete(object)) return;
+				this._hiddenEnvironmentNotCompiled.add(object);
+			},
+		);
+		return [...objects];
+	}
+
+	/**
+	 * Remembers the drawables of an environment helper that was created
+	 * hidden. They are compiled without blocking when the helper is shown,
+	 * as for the helpers that {@link visibleCompileTargets} found hidden.
+	 */
+	public addHiddenEnvironment(root: THREE.Object3D): void {
+		root.traverse((object) => {
+			const candidate = object as THREE.Mesh &
+				Partial<{isLine: boolean; isPoints: boolean}>;
+			if (candidate.isMesh || candidate.isLine || candidate.isPoints)
+				this._hiddenEnvironmentNotCompiled.add(object);
+		});
+	}
+
+	/**
+	 * Compiles the objects that {@link visibleCompileTargets} left out once
+	 * they are shown: the grid and ground plane, whose setters only change
+	 * the visibility, and scene objects an animation shows. Neither goes
+	 * through a scene update.
+	 */
+	private compileShownEnvironment(
+		scene: THREE.Scene,
+		includeScene: boolean,
+	): void {
+		const shown = [
+			...this.takeShown(this._hiddenEnvironmentNotCompiled, scene),
+			...(includeScene
+				? this.takeShown(this._hiddenNotCompiled, scene)
+				: []),
+		];
+		if (shown.length > 0)
+			this.startCompile(scene, this._hiddenCamera, shown);
+	}
+
+	/**
+	 * Removes the objects of the set that are shown, and returns them.
+	 * Objects that left the scene are removed as well.
+	 */
+	private takeShown(
+		objects: Set<THREE.Object3D>,
+		scene: THREE.Object3D,
+	): THREE.Object3D[] {
+		const shown: THREE.Object3D[] = [];
+		for (const object of objects) {
+			let visible = object.visible;
+			let parent = object.parent;
+			while (parent && parent !== scene) {
+				visible &&= parent.visible;
+				parent = parent.parent;
+			}
+			if (parent !== scene) objects.delete(object);
+			else if (visible) {
+				shown.push(object);
+				objects.delete(object);
+			}
+		}
+		return shown;
+	}
+
+	/** Whether the frame is drawn through the post-processing. */
+	private renderPostProcessing(): boolean {
+		const postProcessingManager =
+			this._renderingEngine.postProcessingManager;
+		return (
+			(postProcessingManager.effects.length > 0 ||
+				postProcessingManager.manualPostProcessing) &&
+			!(
+				postProcessingManager.enablePostProcessingOnMobile === false &&
+				this._systemInfo.isMobile === true
+			)
+		);
+	}
+
+	/**
+	 * accumulationMode "hdr": whether the background is stored as an HDR
+	 * colour and tone-mapped like the scene. The averaged frames then mix
+	 * object and background in HDR at the silhouette, as inside the object.
+	 * A clear colour lighter than about the tone-mapped 1.0 is capped, see
+	 * {@link backgroundInHdr}.
+	 * Otherwise the tone mapping leaves the background untouched, and a pixel
+	 * that holds both is tone-mapped as a whole or not at all, depending on
+	 * the depth of the last frame.
+	 */
+	private toneMapsBackground(): boolean {
+		const engine = this._renderingEngine;
+		return (
+			engine.accumulationMode === "hdr" &&
+			engine.postProcessingManager.hdrAccumulationAvailable &&
+			engine.toneMapping !== TONE_MAPPING.NONE &&
+			!engine.environmentMapAsBackground
+		);
+	}
+
+	/**
+	 * The clear colour for {@link toneMapsBackground}. The post-processing
+	 * reads the clear colour as sRGB and stores it in linear colour; the
+	 * returned colour is stored as the HDR value that the tone mapping turns
+	 * back into that linear colour, so the background looks as before.
+	 *
+	 * The HDR value is capped at 1.0 per channel (the reference viewer stores
+	 * its white background as 1.0 too). A light clear colour would otherwise be
+	 * stored far above 1 (white: about 15 with ACES) and the effects before the
+	 * tone mapping (bloom, vignette) would see it, e.g. bloom glowing around
+	 * silhouettes. Consequence: in "hdr" a clear colour lighter than about
+	 * #e2e2e2 (ACES) shows as at most the tone-mapped 1.0; darker colours are
+	 * exact.
+	 *
+	 * three.js multiplies the clear colour by the clear alpha
+	 * (premultiplied alpha), so the buffer holds `B * a`. For `0 < a < 1` the
+	 * inverse therefore targets `linear * a` and its result is divided by `a`.
+	 * With `a <= 0` the pixel is transparent and the colour stays as it is.
+	 */
+	private backgroundInHdr(color: THREE.Color): THREE.Color {
+		const engine = this._renderingEngine;
+		const alpha = engine.clearAlpha;
+		const key = `${color.r},${color.g},${color.b},${alpha},${engine.toneMapping},${engine.toneMappingExposure}`;
+		if (this._backgroundInHdr?.key !== key) {
+			const linear = color.clone().convertSRGBToLinear();
+			let rgb: [number, number, number] = [linear.r, linear.g, linear.b];
+			if (alpha > 0) {
+				const a = Math.min(alpha, 1);
+				rgb = inverseToneMapping(
+					[linear.r * a, linear.g * a, linear.b * a],
+					engine.toneMapping,
+					engine.toneMappingExposure,
+				).map((v) => Math.min(v / a, 1)) as [number, number, number];
+			}
+			this._backgroundInHdr = {
+				key,
+				color: new THREE.Color()
+					.setRGB(rgb[0], rgb[1], rgb[2], THREE.LinearSRGBColorSpace)
+					.convertLinearToSRGB(),
+			};
+		}
+		return this._backgroundInHdr.color;
+	}
+
+	/** How the next frame draws the scene, see {@link SceneDraw}. */
+	private sceneDraw(): SceneDraw {
+		if (!this.renderPostProcessing()) return "canvas";
+		const composer =
+			this._renderingEngine.postProcessingManager.effectComposer;
+		// Without a composer the post-processing draws nothing yet.
+		if (!composer) return "canvas";
+		// A scene pass that is the last pass draws onto the canvas.
+		const scenePass = composer.passes.find(
+			(pass) =>
+				pass instanceof RenderPass || pass instanceof SSAARenderPass,
+		);
+		return scenePass?.renderToScreen ? "composerCanvas" : "composerTarget";
 	}
 
 	public getScreenshot(
@@ -372,8 +1161,23 @@ export class RenderingManager implements IManager {
 
 	/** Releases the GPU resources of the frame accumulation. */
 	public dispose(): void {
+		for (const depth of this._shadowDepthMaterials.values())
+			depth.dispose();
+		this._shadowDepthMaterials.clear();
+		this._contextCanvas?.removeEventListener(
+			"webglcontextlost",
+			this.onContextLost,
+		);
+		this._contextCanvas?.removeEventListener(
+			"webglcontextrestored",
+			this.onContextRestored,
+		);
+		this._contextCanvas = undefined;
 		this._accumulator?.dispose();
 		this._accumulator = undefined;
+		this._stats?.stats.forEach((stats) => stats.dom.remove());
+		this._stats = undefined;
+		this._statsDisplayed = false;
 	}
 
 	public init(): void {
@@ -392,14 +1196,20 @@ export class RenderingManager implements IManager {
 				EVENTTYPE.CAMERA.CAMERA_START,
 				(e) => {
 					const viewerEvent = <ICameraEvent>e;
-					if (viewerEvent.viewportId === this._renderingEngine.id)
-						this.startRendering();
+					if (viewerEvent.viewportId !== this._renderingEngine.id)
+						return;
+					this._cameraMotion = "moving";
+					this._movingCameraId = viewerEvent.cameraId;
+					this.startRendering();
 				},
 			);
 			this._eventEngine.addListener(EVENTTYPE.CAMERA.CAMERA_END, (e) => {
 				const viewerEvent = <ICameraEvent>e;
-				if (viewerEvent.viewportId === this._renderingEngine.id)
-					this.stopRendering();
+				if (viewerEvent.viewportId !== this._renderingEngine.id) return;
+				// still moving until the beauty rendering starts
+				if (this._cameraMotion === "moving")
+					this._cameraMotion = "stopping";
+				this.stopRendering();
 			});
 
 			window.onresize = () => {
@@ -411,42 +1221,42 @@ export class RenderingManager implements IManager {
 			this._renderingEngine.canvas.parentElement!.onresize = () => {
 				this.render();
 			};
-
-			const stats1 = new Stats.default();
-			stats1.showPanel(0); // Panel 0 = fps
-			stats1.dom.style.cssText =
-				"position:absolute;top:0px;left:0px;display:none;";
-			this._renderingEngine.canvas.parentElement!.appendChild(stats1.dom);
-
-			const stats2 = new Stats.default();
-			stats2.showPanel(1); // Panel 1 = ms
-			stats2.dom.style.cssText =
-				"position:absolute;top:0px;left:80px;display:none;";
-			this._renderingEngine.canvas.parentElement!.appendChild(stats2.dom);
-
-			const stats3 = new Stats.default();
-			stats3.showPanel(2); // Panel 2 = ms
-			stats3.dom.style.cssText =
-				"position:absolute;top:0px;left:160px;display:none;";
-			this._renderingEngine.canvas.parentElement!.appendChild(stats3.dom);
-
-			this._stats = {
-				stats: [stats1, stats2, stats3],
-				begin: () => {
-					stats1.begin();
-					stats2.begin();
-					stats3.begin();
-				},
-				end: () => {
-					stats1.end();
-					stats2.end();
-					stats3.end();
-				},
-			};
 		} catch (e) {
 			this._noWebGL = true;
 			throw e;
 		}
+	}
+
+	/**
+	 * SS-10681: creates the three Stats.js panels (hidden until shown). Called
+	 * the first time the statistics are shown, so a viewport that never shows
+	 * them creates no panels and draws nothing into their 2D canvases.
+	 */
+	private createStats() {
+		const parent = this._renderingEngine.canvas.parentElement!;
+		const create = (panel: number, left: number) => {
+			const stats = new Stats.default();
+			stats.showPanel(panel);
+			stats.dom.style.cssText = `position:absolute;top:0px;left:${left}px;display:none;`;
+			parent.appendChild(stats.dom);
+			return stats;
+		};
+		const stats1 = create(0, 0); // Panel 0 = fps
+		const stats2 = create(1, 80); // Panel 1 = ms
+		const stats3 = create(2, 160); // Panel 2 = mb
+		this._stats = {
+			stats: [stats1, stats2, stats3],
+			begin: () => {
+				stats1.begin();
+				stats2.begin();
+				stats3.begin();
+			},
+			end: () => {
+				stats1.end();
+				stats2.end();
+				stats3.end();
+			},
+		};
 	}
 
 	public render() {
@@ -488,13 +1298,42 @@ export class RenderingManager implements IManager {
 			this._renderingEngine.type === RENDERER_TYPE.ATTRIBUTES
 				? false
 				: this._renderingEngine.shadows;
-		if (enabled !== shadowMap.enabled)
+		if (enabled !== shadowMap.enabled) {
 			this._renderingEngine.materialLoader.updateMaterials();
+			// Every program depends on it.
+			this.requestFullCompile();
+		}
+		// SS-10683: the PCSS kernel is in the programs only while softShadows
+		// is on. Only the switch rebuilds them.
+		if (this._renderingEngine.materialLoader.applySoftShadows())
+			this.requestFullCompile();
 	}
 
 	// #endregion Public Methods (10)
 
 	// #region Private Methods (14)
+
+	/**
+	 * The scene state of this frame: why the scene changes from frame to
+	 * frame by itself (bits in the order of SCENE_DYNAMIC_REASONS). Sends
+	 * SCENE_STATE_CHANGED when they changed since the last frame.
+	 */
+	private updateSceneState(): void {
+		const controls = this._renderingEngine.cameraEngine.camera?.controls;
+		const reasons =
+			(this._runningAnimation ? 1 : 0) |
+			(controls?.enableTurntableControls || controls?.enableObjectControls
+				? 2
+				: 0) |
+			(this._continuousRendering ? 4 : 0) |
+			(this._continuousShadowMapUpdate ? 8 : 0);
+		const sceneTreeManager = this._renderingEngine.sceneTreeManager;
+		if (!sceneTreeManager.setDynamicReasons(reasons)) return;
+		this._eventEngine.emitEvent(EVENTTYPE_VIEWPORT.SCENE_STATE_CHANGED, {
+			viewportId: this._renderingEngine.id,
+			sceneState: sceneTreeManager.sceneState,
+		} as IViewportSceneStateEvent);
+	}
 
 	private activateBeautyRenderShaders() {
 		this._renderingEngine.renderer.shadowMap.type = THREE.BasicShadowMap;
@@ -505,6 +1344,8 @@ export class RenderingManager implements IManager {
 			this._lightSizeUVStart,
 			0,
 		);
+		// the fade owns the blend until the next interactive frame
+		this._interactiveBlend = undefined;
 	}
 
 	private animate(
@@ -513,7 +1354,14 @@ export class RenderingManager implements IManager {
 		runningAnimation: boolean,
 	): void {
 		// animation loop - part 1: initial discarding
-		if (this._renderingEngine.closed || this._noWebGL) return;
+		// SS-10504: scene updates wait for the WebGL context too, so that
+		// nothing is captured into a lost one
+		if (
+			this._renderingEngine.closed ||
+			this._noWebGL ||
+			this._contextUnavailable
+		)
+			return;
 
 		this._renderingEngine.evaluateFlagState();
 
@@ -527,12 +1375,15 @@ export class RenderingManager implements IManager {
 			this._renderingEngine.sceneTreeManager.updateSceneTree(
 				this._tree.root,
 			);
+			const sceneChanges =
+				this._renderingEngine.sceneTreeManager.takeSceneChanges();
 			this.updateShadowMap();
-			this._animationEngine.updateAnimationData();
+			this._animationEngine.updateAnimationData(sceneChanges);
 			this.render();
 			this._eventEngine.emitEvent(EVENTTYPE_VIEWPORT.VIEWPORT_UPDATED, {
 				viewportId: this._renderingEngine.id,
-			} as IViewportEvent);
+				sceneChanges,
+			} as IViewportUpdatedEvent);
 		}
 
 		if (this._renderingEngine.preRenderingCallback)
@@ -542,6 +1393,7 @@ export class RenderingManager implements IManager {
 
 		if (runningAnimation !== this._runningAnimation) this.render();
 		this._runningAnimation = runningAnimation;
+		this.updateSceneState();
 		if (this._runningAnimation)
 			this._renderingEngine.sceneTreeManager.updateTransformations();
 		if (this._runningAnimation)
@@ -566,6 +1418,8 @@ export class RenderingManager implements IManager {
 			this._lastSize.height !== height ||
 			this._lastSize.width !== width;
 		this._lastSize = {width, height, adjustedWidth, adjustedHeight};
+		if (this._sizeChanged)
+			this._renderingEngine.sceneTreeManager.recordChannel("size");
 
 		// animation loop - part 3: update the camera, if there are new movements, they will start / continue the rendering
 		this._cameraChanged = this._renderingEngine.cameraEngine.camera
@@ -577,6 +1431,22 @@ export class RenderingManager implements IManager {
 
 		// animation loop - part 4: evaluating state
 		const states = this.evaluateRenderingState();
+
+		// The post-processing was switched on or off since the last compile,
+		// for example by effects added after the scene update. Every program
+		// depends on it: compile the scene for the draw it now gets.
+		if (this.drawChanged())
+			this.compileVisibleForDraw(this._renderingEngine.scene);
+		else if (
+			this._hiddenEnvironmentNotCompiled.size > 0 ||
+			(this._runningAnimation && this._hiddenNotCompiled.size > 0)
+		)
+			// Scene objects are shown without a scene update only by an
+			// animation: skip the walk over the hidden ones on other frames.
+			this.compileShownEnvironment(
+				this._renderingEngine.scene,
+				this._runningAnimation,
+			);
 
 		// A draw would wait for programs that are still compiling. Keep the
 		// frame that is on screen (or the logo) until they are ready.
@@ -630,8 +1500,8 @@ export class RenderingManager implements IManager {
 
 		// animation loop - part 7: there is actual rendering happening
 		// do the things that have to be done for standard and beauty rendering in the same way
-		this._stats.begin();
-		this.showStatistics();
+		const statsShown = this.showStatistics();
+		if (statsShown) this._stats!.begin();
 		// Roll the beauty shaders back on the next interactive frame, not
 		// while the finished beauty frame is still the one on screen.
 		this.applyInteractiveShaders();
@@ -656,11 +1526,16 @@ export class RenderingManager implements IManager {
 		);
 		this._hasPresentedFrame = true;
 
-		this._stats.end();
+		if (statsShown) this._stats!.end();
 	}
 
 	private renderSceneForScreenshot(): void {
-		if (this._noWebGL || this._renderingEngine.closed) return;
+		if (
+			this._noWebGL ||
+			this._renderingEngine.closed ||
+			this._contextUnavailable
+		)
+			return;
 		if (!this._renderingEngine.cameraEngine.camera) return;
 
 		// Before the first presented frame, the interactive shaders are the
@@ -844,40 +1719,52 @@ export class RenderingManager implements IManager {
 			._renderingEngine.environmentMapAsBackground
 			? this._renderingEngine.environmentMapLoader.environmentMap
 			: null;
+		// check if we should render with post-processing
+		const renderPostProcessing = this.renderPostProcessing();
+		// SS-10553: no ambient occlusion while the camera moves, if set
+		this._renderingEngine.postProcessingManager.ambientOcclusionSuspended =
+			!this._renderingEngine.ambientOcclusionWhileMoving &&
+			this.cameraMoving();
+		const toneMapBackground =
+			renderPostProcessing && this.toneMapsBackground();
+
 		// set the background color / alpha
-		this._renderingEngine.renderer.setClearColor(
-			new THREE.Color(
-				this._converter.toThreeJsColorInput(
-					this._renderingEngine.clearColor,
-				),
+		const clearColor = new THREE.Color(
+			this._converter.toThreeJsColorInput(
+				this._renderingEngine.clearColor,
 			),
+		);
+		this._renderingEngine.renderer.setClearColor(
+			toneMapBackground ? this.backgroundInHdr(clearColor) : clearColor,
 			this._renderingEngine.clearAlpha,
 		);
-
-		// check if we should render with post-processing
-		const renderPostProcessing =
-			(this._renderingEngine.postProcessingManager.effects.length > 0 ||
-				this._renderingEngine.postProcessingManager
-					.manualPostProcessing) &&
-			!(
-				this._renderingEngine.postProcessingManager
-					.enablePostProcessingOnMobile === false &&
-				this._systemInfo.isMobile === true
-			);
 
 		const scene = (<SceneTreeManager>this._renderingEngine.sceneTreeManager)
 			.scene;
 		// A screenshot cannot read the buffer after this call returns.
 		// Compile here so the draw waits for programs that an in-flight
 		// asynchronous compile has not finished yet.
-		if (options.compileShaders)
-			this._renderingEngine.renderer.compile(scene, camera);
+		if (options.compileShaders) {
+			const sceneDraw = this.sceneDraw();
+			this.compileForDraw(scene, camera, null, sceneDraw);
+			this._compiledFor = sceneDraw;
+		}
 
 		const draw = () => {
+			// the uniforms are shared by all viewports, so set them for each draw
+			GemMaterial.clampColorUniform.value = this._renderingEngine
+				.gemClampColor
+				? 1
+				: 0;
+			ToneMappingEffect.toneMapBackgroundUniform.value = toneMapBackground
+				? 1
+				: 0;
 			if (renderPostProcessing) {
+				// a frame outside the render loop (screenshot) is drawn on its own
 				this._renderingEngine.postProcessingManager.render(
 					deltaTime,
 					camera,
+					!options.trackBeauty,
 				);
 			} else {
 				this._renderingEngine.renderer.render(scene, camera);
@@ -900,52 +1787,126 @@ export class RenderingManager implements IManager {
 				// Averaging frames whose shadows still fade would mix the
 				// harder shadows into the still image. A resize clears the
 				// canvas, and a new shadow map changes the image.
-				if (shadowStateChanged || resized || updateShadowMap)
+				// accumulationMode "hdr": the post-processing averages the
+				// frames before bloom and tone mapping, the canvas shows the mean
+				const postProcessingManager =
+					this._renderingEngine.postProcessingManager;
+				const hdr =
+					renderPostProcessing &&
+					this._renderingEngine.accumulationMode === "hdr" &&
+					postProcessingManager.hdrAccumulationAvailable;
+				if (
+					shadowStateChanged ||
+					resized ||
+					updateShadowMap ||
+					hdr !== this._accumulatedInHdr
+				)
 					accumulator.restart();
+				this._accumulatedInHdr = hdr;
 				if (accumulator.count < frames) {
+					// SS-10610: the reflection noise follows the frame's place
+					// in the mean, so the mean is the same on every load
+					SSREffect.setNoiseFrame(
+						this._renderingEngine.materialLoader.screenSSRUniforms,
+						accumulator.count,
+					);
+					// and the first frame must not reflect a frame drawn
+					// before the mean, whose noise differs from load to load.
+					// Not when the frame before started a mean too (a shadow
+					// map that updates on every frame restarts it each time).
+					const startsMean = accumulator.count === 0;
+					if (startsMean && !this._previousFrameStartedMean)
+						postProcessingManager.invalidateHistory();
+					this._previousFrameStartedMean = startsMean;
 					accumulator.beginFrame(camera);
+					if (hdr)
+						postProcessingManager.beginHdrAccumulation(
+							accumulator.count === 0,
+						);
 					try {
 						draw();
 					} finally {
 						accumulator.endJitter(camera);
+						if (hdr) postProcessingManager.endHdrAccumulation();
 					}
-					accumulator.endFrame(camera);
+					accumulator.endFrame(camera, hdr);
+					// a rebuild of the passes restarts the HDR mean: count
+					// only the frames it holds, so the averaging goes on
+					if (hdr)
+						accumulator.setCount(
+							postProcessingManager.hdrAccumulationCount,
+						);
 				}
 				// otherwise the converged mean is already on the canvas
 				accumulationConverged = accumulator.count >= frames;
 			} else {
 				this._accumulator?.reset();
+				this._previousFrameStartedMean = false;
 				draw();
 			}
 
 			// if the duration was long enough and the frames are accumulated, disable the beauty rendering
+			// (SS-10392: without a fade the first beauty frame is the final one)
 			if (
 				options.trackBeauty &&
 				accumulationConverged &&
-				this._softShadowRenderingDurationActive >=
-					this._renderingEngine.beautyRenderBlendingDuration
+				this._softShadowRenderingTimeout &&
+				!this.stillFramesChange()
 			) {
+				// SS-10392: settled, the countdown sends the event
+				this._settledOnScreen = true;
+				this._activeRendering = false;
+			} else if (
+				options.trackBeauty &&
+				accumulationConverged &&
+				(this._softShadowRenderingDurationActive >=
+					this._renderingEngine.beautyRenderBlendingDuration ||
+					!this.stillFramesChange())
+			) {
+				// stop first: a listener that calls render() starts again
+				this.deactivateBeautyRenderShaders();
+				this._activeRendering = false;
 				this._eventEngine.emitEvent(
 					EVENTTYPE.RENDERING.BEAUTY_RENDERING_FINISHED,
 					{viewportId: this._renderingEngine.id},
 				);
-				this.deactivateBeautyRenderShaders();
-				this._activeRendering = false;
 			} else if (options.trackBeauty) {
 				this._softShadowRenderingDurationActive += deltaTime;
 			}
 		} else {
 			draw();
+			if (options.trackBeauty) this._previousFrameStartedMean = false;
 			// the canvas no longer shows the accumulated frames
 			if (options.trackBeauty) this._accumulator?.restart();
 
 			// if the beauty rendering was active, disable it
-			if (options.trackBeauty && this._softShadowRenderingActive) {
+			if (
+				options.trackBeauty &&
+				this._softShadowRenderingActive &&
+				this._softShadowRenderingTimeout &&
+				!this.stillFramesChange()
+			) {
+				// SS-10392: the beauty frame cannot run here (busy, an
+				// animation, no shadow map), this frame is the settled one
+				// and the countdown sends the event
+				this._settledOnScreen = true;
+				this._activeRendering = false;
+			} else if (options.trackBeauty && this._softShadowRenderingActive) {
+				// stop first: a listener that calls render() starts again
+				this.deactivateBeautyRenderShaders();
+				this._activeRendering = false;
 				this._eventEngine.emitEvent(
 					EVENTTYPE.RENDERING.BEAUTY_RENDERING_FINISHED,
 					{viewportId: this._renderingEngine.id},
 				);
-				this.deactivateBeautyRenderShaders();
+			} else if (
+				options.trackBeauty &&
+				this._softShadowRenderingTimeout &&
+				!this.stillFramesChange()
+			) {
+				// SS-10392: waiting for the beauty frame after a camera stop.
+				// Nothing fades, so the frames until then would all be this
+				// one: draw again when the countdown ends.
 				this._activeRendering = false;
 			}
 		}
@@ -1149,7 +2110,11 @@ export class RenderingManager implements IManager {
 	}
 
 	private deactivateBeautyRenderShaders() {
+		// a countdown still pending would start another beauty frame
+		if (this._softShadowRenderingTimeout)
+			clearTimeout(this._softShadowRenderingTimeout);
 		this._softShadowRenderingTimeout = null;
+		this._settledOnScreen = false;
 		this._beautyShadowState = undefined;
 		this._softShadowRenderingActive = false;
 		this._softShadowRenderingDurationActive = 0;
@@ -1159,13 +2124,72 @@ export class RenderingManager implements IManager {
 	}
 
 	private applyInteractiveShaders() {
-		if (!this._restoreInteractiveShaders) return;
+		const blend = this.interactiveBlend();
+		if (!this._restoreInteractiveShaders) {
+			// SS-10553: the camera started or stopped moving, or the setting
+			// changed, after the interactive look was applied. Uniforms only.
+			if (
+				this._interactiveBlend === undefined ||
+				this._softShadowRenderingActive ||
+				this._interactiveBlend === blend
+			)
+				return;
+			this._interactiveBlend = blend;
+			this._renderingEngine.materialLoader.updateSoftShadow(
+				this._lightSizeUVStart,
+				blend,
+			);
+			return;
+		}
 		this._restoreInteractiveShaders = false;
 		this._renderingEngine.renderer.shadowMap.type = THREE.BasicShadowMap;
 		this._renderingEngine.renderer.shadowMap.needsUpdate = true;
+		this._interactiveBlend = blend;
 		this._renderingEngine.materialLoader.updateSoftShadow(
 			this._lightSizeUVStart,
-			0.1,
+			blend,
+		);
+	}
+
+	/**
+	 * The soft-shadow blend of interactive frames: 0 (no PCSS kernel) while
+	 * softShadows is off (SS-10683) and while the camera moves with
+	 * softShadowsWhileMoving off (SS-10553), otherwise 0.1.
+	 */
+	private interactiveBlend(): number {
+		if (!this._renderingEngine.pcssShadows) return 0;
+		return !this._renderingEngine.softShadowsWhileMoving &&
+			this.cameraMoving()
+			? 0
+			: 0.1;
+	}
+
+	/**
+	 * Whether the camera moves (SS-10553): from CAMERA_START until the
+	 * beauty rendering starts after CAMERA_END, and while it autorotates.
+	 */
+	private cameraMoving(startCountdown = true): boolean {
+		const camera = this._renderingEngine.cameraEngine.camera;
+		if (
+			this._cameraMotion !== "none" &&
+			(!camera ||
+				camera.id !== this._movingCameraId ||
+				camera.controls?.enabled === false)
+		) {
+			// SS-10553: a switched camera or disabled controls send no
+			// CAMERA_END, so end the phase as CAMERA_END would.
+			this._cameraMotion = "none";
+			if (startCountdown) this.startBeautyRenderCountdown();
+		}
+		if (this._cameraMotion !== "none") return true;
+		if (camera?.type !== CAMERA_TYPE.PERSPECTIVE) return false;
+		const controls = <PerspectiveCameraControls>(
+			(<PerspectiveCamera>camera).controls
+		);
+		return (
+			controls.enabled !== false &&
+			controls.enableAutoRotation === true &&
+			controls.autoRotationSpeed !== 0
 		);
 	}
 
@@ -1302,7 +2326,7 @@ export class RenderingManager implements IManager {
 	}
 
 	private applyBeautyShadowState(): void {
-		if (this._renderingEngine.softShadows === false) {
+		if (!this._renderingEngine.pcssShadows) {
 			this.updateBeautySoftShadow(this._lightSizeUVStart, 0);
 			return;
 		}
@@ -1311,8 +2335,11 @@ export class RenderingManager implements IManager {
 			this._softShadowRenderingDurationActive,
 			this._renderingEngine.beautyRenderBlendingDuration,
 		);
+		// a duration of 0 shows the settled look (0 / 0 would be NaN)
 		const percentage =
-			deltaTime / this._renderingEngine.beautyRenderBlendingDuration;
+			this._renderingEngine.beautyRenderBlendingDuration > 0
+				? deltaTime / this._renderingEngine.beautyRenderBlendingDuration
+				: 1;
 
 		if (percentage < 0.25) {
 			const percentageMapped = percentage / 0.25;
@@ -1356,14 +2383,20 @@ export class RenderingManager implements IManager {
 		return this._accumulator;
 	}
 
-	private showStatistics() {
-		if (this._renderingEngine.showStatistics) {
-			for (let i = 0; i < this._stats.stats.length; i++)
-				this._stats.stats[i].dom.style.display = "";
-		} else {
-			for (let i = 0; i < this._stats.stats.length; i++)
-				this._stats.stats[i].dom.style.display = "none";
+	/**
+	 * SS-10681: shows or hides the Stats.js panels, creating them on the first
+	 * show, and writes their style only when the setting changed.
+	 * @returns whether the panels are shown, and so have to be updated.
+	 */
+	private showStatistics(): boolean {
+		const show = this._renderingEngine.showStatistics;
+		if (show && !this._stats) this.createStats();
+		if (show !== this._statsDisplayed && this._stats) {
+			this._statsDisplayed = show;
+			for (const stats of this._stats.stats)
+				stats.dom.style.display = show ? "" : "none";
 		}
+		return show;
 	}
 
 	private startAndStopRendering() {
@@ -1386,16 +2419,80 @@ export class RenderingManager implements IManager {
 		this._activeRendering = true;
 		// something changed, the accumulated frames are outdated
 		this._accumulator?.restart();
+		// and so is the previous frame the reflections read
+		this._renderingEngine.postProcessingManager.invalidateHistory();
 		this.stopBeautyRenderCountdown();
+		// SS-10392: when nothing fades, the next frame is drawn in the
+		// settled look, and the countdown only sends the event. Changes in a
+		// row (a drag) restart it, so the event comes once at their end.
+		if (!this.stillFramesChange()) this.startBeautyRendering();
 		this.startBeautyRenderCountdown();
 	}
 
 	private startBeautyRenderCountdown() {
-		this._softShadowRenderingTimeout = setTimeout(() => {
-			this._softShadowRenderingActive = true;
-			this._softShadowRenderingDurationActive = 0;
-			this.activateBeautyRenderShaders();
+		// a countdown still pending (a change during a drag) is replaced
+		if (this._softShadowRenderingTimeout)
+			clearTimeout(this._softShadowRenderingTimeout);
+		const timeout = setTimeout(() => {
+			if (this._softShadowRenderingTimeout !== timeout) return;
+			this._softShadowRenderingTimeout = null;
+			// the viewport was closed while the countdown ran
+			if (this._renderingEngine.closed) return;
+			if (this._settledOnScreen && !this.stillFramesChange()) {
+				// the settled frame is on screen already
+				this.deactivateBeautyRenderShaders();
+				this._eventEngine.emitEvent(
+					EVENTTYPE.RENDERING.BEAUTY_RENDERING_FINISHED,
+					{viewportId: this._renderingEngine.id},
+				);
+				return;
+			}
+			this.startBeautyRendering();
 		}, this._renderingEngine.beautyRenderDelay);
+		this._softShadowRenderingTimeout = timeout;
+	}
+
+	private startBeautyRendering() {
+		// SS-10553: a change during a drag (a hide, a setting) does not end
+		// the moving phase; CAMERA_END starts the countdown again. With both
+		// settings on, the beauty rendering starts as before.
+		// drops a stale moving phase; the beauty rendering starts right here
+		this.cameraMoving(false);
+		if (
+			this._cameraMotion === "moving" &&
+			(!this._renderingEngine.ambientOcclusionWhileMoving ||
+				!this._renderingEngine.softShadowsWhileMoving)
+		)
+			return;
+		// the moving phase ends with the beauty rendering
+		if (this._cameraMotion === "stopping") this._cameraMotion = "none";
+		this._softShadowRenderingActive = true;
+		this._softShadowRenderingDurationActive = 0;
+		// the frames while the countdown ran may have stopped the rendering
+		this._activeRendering = true;
+		this.activateBeautyRenderShaders();
+	}
+
+	/**
+	 * Whether the frames after a change differ from each other on a still
+	 * camera (SS-10392): the soft-shadow fade, the frame accumulation, or a
+	 * post-processing effect that changes between frames (SS-10688: ambient
+	 * occlusion varies its noise per frame, reflections read the previous
+	 * frame; bloom, outline or vignette do not). Otherwise one frame shows the
+	 * settled look. The fade never runs where the shadow map is off
+	 * (SwiftShader, the attributes renderer).
+	 */
+	private stillFramesChange(): boolean {
+		return (
+			(this._renderingEngine.shadows &&
+				this._renderingEngine.pcssShadows &&
+				this._renderingEngine.usingSwiftShader === false &&
+				this._renderingEngine.type !== RENDERER_TYPE.ATTRIBUTES) ||
+			this.accumulationFrames() > 1 ||
+			(this.renderPostProcessing() &&
+				this._renderingEngine.postProcessingManager
+					.effectsChangeBetweenFrames)
+		);
 	}
 
 	private startRendering() {

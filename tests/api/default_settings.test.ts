@@ -17,39 +17,120 @@ const readOptions = () => {
 			.map((e) => <Record<string, unknown>>e.properties);
 	return {
 		hdr: viewport.postProcessing.hdr,
+		antiAliasingOnAccumulation:
+			viewport.postProcessing.antiAliasingOnAccumulation,
 		environmentMapPbrMode: viewport.environmentMapPbrMode,
 		environmentMapOrientation: viewport.environmentMapOrientation,
+		environmentMapAnalyticDfg: viewport.environmentMapAnalyticDfg,
+		environmentMapFiltering: viewport.environmentMapFiltering,
+		environmentMapSquaredRoughnessBend:
+			viewport.environmentMapSquaredRoughnessBend,
 		physicalGemDispersion: viewport.physicalGemDispersion,
+		physicalGemFresnel: viewport.physicalGemFresnel,
+		gemExitRefraction: viewport.gemExitRefraction,
+		gemEnvironmentMapLookup: viewport.gemEnvironmentMapLookup,
+		gemExitPointSearch: viewport.gemExitPointSearch,
+		gemDispersionMode: viewport.gemDispersionMode,
+		gemInternalLight: viewport.gemInternalLight,
+		gemLighting: viewport.gemLighting,
+		gemEnvironmentMapIntensity: viewport.gemEnvironmentMapIntensity,
+		gemClampColor: viewport.gemClampColor,
 		gemTracing: viewport.gemTracing,
 		gemNormalMapResolution: viewport.gemNormalMapResolution,
 		toneMapping: viewport.toneMapping,
 		accumulationFrames: viewport.accumulationFrames,
 		accumulationFramesMobile: viewport.accumulationFramesMobile,
+		accumulationMode: viewport.accumulationMode,
+		ambientOcclusionWhileMoving: viewport.ambientOcclusionWhileMoving,
+		softShadowsWhileMoving: viewport.softShadowsWhileMoving,
+		shadowFilter: viewport.shadowFilter,
 		aoExcludeGems: [...properties("ssao"), ...properties("hbao")].map(
 			(p) => p.excludeGems === true,
 		),
 		bloom: properties("bloom").map((p) => ({
 			highlightsOnly: p.highlightsOnly,
 			backgroundBloom: p.backgroundBloom,
+			filter: p.filter,
+		})),
+		// screen-space reflections, only in the jewelry preset (SS-10509)
+		ssr: properties("ssr").map((p) => ({
+			enableOnMobile: p.enableOnMobile === true,
+			// weighted and combined like the reference renderer (SS-10654)
+			compositing: p.compositing ?? "radiance",
+			// the color behind the surface instead of the refined hit (SS-10692)
+			refineHits: p.refineHits ?? true,
+			// marched on the screen, with a longer ray (SS-10730)
+			tracer: p.tracer ?? "view",
+			distance: p.distance ?? 2,
+			thickness: p.thickness ?? 0.2,
 		})),
 	};
 };
 
+/** The largest drawing buffer of the viewport on desktop (SS-10506). */
+const readMaximumRenderingSize = () =>
+	(<typeof ShapeDiverViewer>(<any>window).SDV).viewports["myViewport"]
+		.maximumRenderingSize;
+
 const OLD_LOOK = {
 	hdr: false,
+	antiAliasingOnAccumulation: true,
 	environmentMapPbrMode: "legacy",
 	environmentMapOrientation: "legacy",
+	environmentMapAnalyticDfg: false,
+	environmentMapFiltering: "ggx",
+	environmentMapSquaredRoughnessBend: false,
 	physicalGemDispersion: false,
+	physicalGemFresnel: false,
+	gemExitRefraction: "legacy",
+	gemEnvironmentMapLookup: "metal",
+	gemExitPointSearch: "legacy",
+	gemDispersionMode: "path",
+	gemInternalLight: "legacy",
+	gemLighting: "all",
+	gemEnvironmentMapIntensity: 1,
+	gemClampColor: true,
 	gemTracing: "sphere",
 	gemNormalMapResolution: 1024,
 	accumulationFrames: 0,
 	accumulationFramesMobile: 0,
+	ssr: [],
+	accumulationMode: "display",
+	ambientOcclusionWhileMoving: true,
+	softShadowsWhileMoving: true,
+	shadowFilter: "smooth",
 };
 
 const NEW_LOOK = {
+	// only the jewelry preset skips SMAA on the accumulated image (SS-10701)
+	antiAliasingOnAccumulation: true,
+	// no preset leaves the effects out while the camera moves (SS-10553)
+	ambientOcclusionWhileMoving: true,
+	softShadowsWhileMoving: true,
+	shadowFilter: "smooth",
 	environmentMapPbrMode: "modern",
 	environmentMapOrientation: "threejs",
+	// only the jewelry preset uses the analytic DFG
+	environmentMapAnalyticDfg: false,
+	// only the jewelry preset uses the Gaussian prefiltering (SS-10626)
+	environmentMapFiltering: "ggx",
+	// only the jewelry preset uses the roughness² bend (SS-10627)
+	environmentMapSquaredRoughnessBend: false,
 	physicalGemDispersion: true,
+	physicalGemFresnel: true,
+	// only the jewelry preset bends the rays leaving a gem physically (SS-10704)
+	gemExitRefraction: "legacy",
+	// the mirrored environment lookup is an option (SS-10718)
+	gemEnvironmentMapLookup: "metal",
+	// only the jewelry preset reads the exit facet again at the hit point (SS-10719)
+	gemExitPointSearch: "legacy",
+	// only the jewelry preset splits the colours at the exit (SS-10720)
+	gemDispersionMode: "path",
+	// only the jewelry preset uses the lossy inner light model (SS-10705)
+	gemInternalLight: "legacy",
+	gemLighting: "environment",
+	gemEnvironmentMapIntensity: 1.2,
+	gemClampColor: false,
 	gemTracing: "facets",
 	gemNormalMapResolution: 512,
 };
@@ -96,8 +177,15 @@ test.describe("Default settings", () => {
 			// only the jewelry preset accumulates frames (SS-10508)
 			accumulationFrames: 0,
 			accumulationFramesMobile: 0,
+			// only the jewelry preset averages in HDR (SS-10607)
+			accumulationMode: "display",
 			aoExcludeGems: [true],
 			bloom: [],
+			ssr: [],
+		});
+		expect(await page.evaluate(readMaximumRenderingSize)).toEqual({
+			width: 2560,
+			height: 1440,
 		});
 	});
 
@@ -105,12 +193,71 @@ test.describe("Default settings", () => {
 		await applyPreset(page, "jewelry");
 		expect(await page.evaluate(readOptions)).toEqual({
 			...NEW_LOOK,
+			environmentMapAnalyticDfg: true,
+			environmentMapFiltering: "gaussian",
+			environmentMapSquaredRoughnessBend: true,
+			// rays leave the stones by Snell's law (SS-10704)
+			gemExitRefraction: "physical",
+			// the stones show the environment mirrored (SS-10718)
+			gemEnvironmentMapLookup: "mirrored",
+			// the exit facet is read again at the hit point (SS-10719)
+			gemExitPointSearch: "reference",
+			// the colours split only where light leaves the stone (SS-10720)
+			gemDispersionMode: "exit",
+			// light inside gems is lost at every bounce (SS-10705)
+			gemInternalLight: "lossy",
 			hdr: true,
-			toneMapping: "neutral",
+			antiAliasingOnAccumulation: false,
+			toneMapping: "aces_filmic",
 			accumulationFrames: 32,
 			accumulationFramesMobile: 8,
+			accumulationMode: "hdr",
 			aoExcludeGems: [true],
-			bloom: [{highlightsOnly: true, backgroundBloom: false}],
+			// the bloom algorithm of the reference renderer (SS-10655)
+			bloom: [
+				{
+					highlightsOnly: true,
+					backgroundBloom: false,
+					filter: "dualFilter",
+				},
+			],
+			// on desktop only
+			ssr: [
+				{
+					enableOnMobile: false,
+					compositing: "specular",
+					refineHits: false,
+					tracer: "screen",
+					distance: 5,
+					thickness: 0.625,
+				},
+			],
+		});
+		// SSAO inside the shading, darkening the reflections by the AO itself
+		// (SS-10601), so polished metal keeps its highlights; denoise radius 6
+		// instead of the engine's 12 (SS-10702)
+		expect(
+			await page.evaluate(() =>
+				(<typeof ShapeDiverViewer>(<any>window).SDV).viewports[
+					"myViewport"
+				].postProcessing
+					.getPostProcessingEffectsArray()
+					.filter((e) => e.type === "ssao" || e.type === "hbao")
+					.map((e) => {
+						const p = <Record<string, unknown>>e.properties;
+						return [
+							e.type,
+							p.mode,
+							p.specularOcclusion,
+							p.algorithm,
+							p.radius,
+						];
+					}),
+			),
+		).toEqual([["ssao", "shading", "physical", "sao", 6]]);
+		expect(await page.evaluate(readMaximumRenderingSize)).toEqual({
+			width: 2560,
+			height: 1440,
 		});
 	});
 
@@ -123,6 +270,70 @@ test.describe("Default settings", () => {
 			});
 		});
 		expect(await page.evaluate(readOptions)).toMatchObject(OLD_LOOK);
+		expect(await page.evaluate(readMaximumRenderingSize)).toEqual({
+			width: 1920,
+			height: 1080,
+		});
+	});
+
+	test("ambientOcclusionWhileMoving, softShadowsWhileMoving and shadowFilter survive saving and applying the settings", async ({
+		page,
+	}) => {
+		const result = await page.evaluate(async () => {
+			const SDV: typeof ShapeDiverViewer = (<any>window).SDV;
+			const source = await SDV.createViewport({
+				id: "source",
+				canvas: <HTMLCanvasElement>document.getElementById("canvas"),
+			});
+			source.ambientOcclusionWhileMoving = false;
+			source.softShadowsWhileMoving = false;
+			source.shadowFilter = "hard";
+			source.postProcessing.antiAliasingOnAccumulation = false;
+			const settings: any = source.getViewportSettings();
+			const stored = {
+				ambientOcclusionWhileMoving:
+					settings.rendering.ambientOcclusionWhileMoving,
+				softShadowsWhileMoving:
+					settings.rendering.softShadowsWhileMoving,
+				shadowFilter: settings.rendering.shadowFilter,
+				antiAliasingOnAccumulation:
+					settings.postprocessing.antiAliasingOnAccumulation,
+			};
+			await source.close();
+			const target = await SDV.createViewport({
+				id: "myViewport",
+				canvas: <HTMLCanvasElement>document.getElementById("canvas"),
+			});
+			// TODO: drop once the @shapediver/viewer.settings pin includes settings 7.2
+			settings.settings_version = "7.1";
+			await target.applyViewportSettings(settings, {
+				ar: true,
+				camera: true,
+				environment: true,
+				general: true,
+				light: true,
+				postprocessing: true,
+				scene: true,
+			});
+			return {
+				stored,
+				applied: {
+					ambientOcclusionWhileMoving:
+						target.ambientOcclusionWhileMoving,
+					softShadowsWhileMoving: target.softShadowsWhileMoving,
+					shadowFilter: target.shadowFilter,
+					antiAliasingOnAccumulation:
+						target.postProcessing.antiAliasingOnAccumulation,
+				},
+			};
+		});
+		const off = {
+			ambientOcclusionWhileMoving: false,
+			softShadowsWhileMoving: false,
+			shadowFilter: "hard",
+			antiAliasingOnAccumulation: false,
+		};
+		expect(result).toEqual({stored: off, applied: off});
 	});
 
 	test("a model with settings from before 7.2 keeps the old look", async ({
@@ -145,5 +356,9 @@ test.describe("Default settings", () => {
 		const options = await page.evaluate(readOptions);
 		expect(options).toMatchObject(OLD_LOOK);
 		expect(options.aoExcludeGems).not.toContain(true);
+		expect(await page.evaluate(readMaximumRenderingSize)).toEqual({
+			width: 1920,
+			height: 1080,
+		});
 	});
 });

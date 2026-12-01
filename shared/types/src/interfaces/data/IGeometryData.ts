@@ -2,6 +2,7 @@ import {mat4} from "gl-matrix";
 import {type Color} from "../..";
 import {type IBox} from "../math/IBox";
 import {type IPulseEffectDefinition} from "../renderingEngine/IPulseEffectDefinition";
+import {type ITreeNode} from "../tree-node/ITreeNode";
 import {type ITreeNodeData} from "../tree-node/ITreeNodeData";
 import {type IMaterialAbstractData} from "./material/IMaterialAbstractData";
 
@@ -89,6 +90,12 @@ export interface IGeometryData extends ITreeNodeData {
 
 	attributeMaterial: IMaterialAbstractData | null;
 	boundingBox: IBox;
+	/**
+	 * Whether the geometry draws into the shadow map.
+	 * (default: true for triangle primitives, false for lines and points)
+	 *
+	 * Set it to true to let a line or point geometry cast a shadow, then call `updateVersion()`.
+	 */
 	castShadow: boolean;
 	instantiable: boolean;
 	instanceHash?: string;
@@ -100,7 +107,14 @@ export interface IGeometryData extends ITreeNodeData {
 	 */
 	instanceOffsetMatrix?: number[];
 	instanceColors: Color[];
-	effectMaterials: {material: IMaterialAbstractData; token: string}[];
+	effectMaterials: {
+		material: IMaterialAbstractData;
+		token: string;
+		/** Set: the effect applies to the occurrence under this node only. */
+		nodeId?: string;
+		/** The node of `nodeId`, so a general update can find the occurrence again. */
+		node?: ITreeNode;
+	}[];
 	effectPulses: {effect: IPulseEffectDefinition; token: string}[];
 	material: IMaterialAbstractData | null;
 	materialVariants: {material: IMaterialAbstractData; variant: number}[];

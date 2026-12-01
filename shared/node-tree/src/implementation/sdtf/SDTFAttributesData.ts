@@ -1,24 +1,25 @@
 import {SdtfTypeHintName} from "@shapediver/sdk.sdtf-v1";
 import {
 	type ISDTFAttributeData,
-	type ISDTFAttributesData} from "@shapediver/viewer.shared.types";
+	type ISDTFAttributesData,
+} from "@shapediver/viewer.shared.types";
 import {AbstractTreeNodeData} from "../AbstractTreeNodeData";
 
 export class SDTFAttributeData implements ISDTFAttributeData {
 	// #region Properties (2)
 
-	readonly #typeHint;
-	readonly #value;
+	private readonly _typeHint;
+	private readonly _value;
 
-	#resolvedValue: any;
+	private _resolvedValue: any;
 
 	// #endregion Properties (2)
 
 	// #region Constructors (1)
 
 	constructor(typeHint: SdtfTypeHintName | string, value: any) {
-		this.#typeHint = typeHint;
-		this.#value = value;
+		this._typeHint = typeHint;
+		this._value = value;
 	}
 
 	// #endregion Constructors (1)
@@ -26,18 +27,18 @@ export class SDTFAttributeData implements ISDTFAttributeData {
 	// #region Public Accessors (2)
 
 	public get typeHint(): SdtfTypeHintName | string {
-		return this.#typeHint;
+		return this._typeHint;
 	}
 
 	public get value(): any {
-		if (this.#value instanceof Function && !this.#resolvedValue) {
-			this.#resolvedValue = this.#value();
-			return this.#resolvedValue;
-		} else if (this.#value instanceof Function) {
-			return this.#resolvedValue;
+		if (this._value instanceof Function && !this._resolvedValue) {
+			this._resolvedValue = this._value();
+			return this._resolvedValue;
+		} else if (this._value instanceof Function) {
+			return this._resolvedValue;
 		}
 
-		return this.#value;
+		return this._value;
 	}
 
 	// #endregion Public Accessors (2)
@@ -86,7 +87,7 @@ export class SDTFAttributesData
 {
 	// #region Properties (1)
 
-	readonly #attributes: {
+	private readonly _attributes: {
 		[key: string]: SDTFAttributeData;
 	} = {};
 
@@ -102,7 +103,7 @@ export class SDTFAttributesData
 		version?: string,
 	) {
 		super(id, version);
-		this.#attributes = attributes;
+		this._attributes = attributes;
 	}
 
 	// #endregion Constructors (1)
@@ -112,7 +113,7 @@ export class SDTFAttributesData
 	public get attributes(): {
 		[key: string]: SDTFAttributeData;
 	} {
-		return this.#attributes;
+		return this._attributes;
 	}
 
 	// #endregion Public Accessors (1)

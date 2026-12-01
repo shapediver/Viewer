@@ -8,9 +8,9 @@ export class MaterialVariantsData
 {
 	// #region Properties (1)
 
-	readonly #variants: string[] = [];
-	readonly #geometryData: GeometryData[] = [];
-	#variantIndex?: number;
+	private readonly _variants: string[] = [];
+	private readonly _geometryData: GeometryData[] = [];
+	private _variantIndex?: number;
 
 	// #endregion Properties (1)
 
@@ -25,22 +25,22 @@ export class MaterialVariantsData
 	// #region Public Accessors (2)
 
 	public get geometryData(): GeometryData[] {
-		return this.#geometryData;
+		return this._geometryData;
 	}
 
 	public get variants(): string[] {
-		return this.#variants;
+		return this._variants;
 	}
 
 	public get variantIndex(): number | undefined {
-		return this.#variantIndex;
+		return this._variantIndex;
 	}
 
 	public set variantIndex(value: number | undefined) {
-		this.#variantIndex = value;
+		this._variantIndex = value;
 		for (let i = 0; i < this.geometryData.length; i++) {
 			const variant = this.geometryData[i].materialVariants.find(
-				(v) => v.variant === this.#variantIndex,
+				(v) => v.variant === this._variantIndex,
 			);
 			if (variant) {
 				this.geometryData[i].material = variant.material;

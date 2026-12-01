@@ -2,6 +2,7 @@ import {type IRenderingEngine} from "@shapediver/viewer.rendering-engine.renderi
 import {SDTFItemData} from "@shapediver/viewer.shared.node-tree";
 import {
 	type Color,
+	ENVIRONMENT_MAP_FILTERING,
 	ENVIRONMENT_MAP_ORIENTATION,
 	ENVIRONMENT_MAP_PBR_MODE,
 	type ISDTFAttributeVisualizationData,
@@ -18,6 +19,8 @@ export interface IRenderingEngineThreeJS extends IRenderingEngine {
 
 	accumulationFrames: number;
 	accumulationFramesMobile: number;
+	accumulationMode: "display" | "hdr";
+	ambientOcclusionWhileMoving: boolean;
 	automaticColorAdjustment: boolean;
 	beautyRenderBlendingDuration: number;
 	beautyRenderDelay: number;
@@ -25,16 +28,21 @@ export interface IRenderingEngineThreeJS extends IRenderingEngine {
 	clearColor: Color;
 	defaultMaterialColor: Color;
 	environmentMap: string | string[];
+	environmentMapAnalyticDfg: boolean;
 	environmentMapAsBackground: boolean;
 	environmentMapBlurriness: number;
+	environmentMapFiltering: ENVIRONMENT_MAP_FILTERING;
 	environmentMapForUnlitMaterials: boolean;
 	environmentMapIntensity: number;
 	environmentMapOrientation: ENVIRONMENT_MAP_ORIENTATION;
 	environmentMapPbrMode: ENVIRONMENT_MAP_PBR_MODE;
 	environmentMapResolution: string;
+	environmentMapSquaredRoughnessBend: boolean;
 	environmentMapRotation: quat;
 	readonly effectiveEnvironmentMapRotation: quat;
 	gemNormalMapResolution: number;
+	gemEnvironmentMapIntensity: number;
+	gemClampColor: boolean;
 	gemTracing: "sphere" | "facets";
 	gridColor: Color;
 	gridVisibility: boolean;
@@ -53,6 +61,13 @@ export interface IRenderingEngineThreeJS extends IRenderingEngine {
 
 	outputEncoding: TEXTURE_ENCODING;
 	physicalGemDispersion: boolean;
+	physicalGemFresnel: boolean;
+	gemExitRefraction: "legacy" | "physical";
+	gemEnvironmentMapLookup: "metal" | "mirrored";
+	gemExitPointSearch: "legacy" | "reference" | "exact";
+	gemDispersionMode: "path" | "exit";
+	gemInternalLight: "legacy" | "lossy";
+	gemLighting: "all" | "firstSurface" | "environment";
 	physicallyCorrectLights: boolean;
 	postRenderCallback?: (
 		renderer: THREE.WebGLRenderer,
@@ -62,6 +77,9 @@ export interface IRenderingEngineThreeJS extends IRenderingEngine {
 	preRenderCallback?: (renderer: THREE.WebGLRenderer) => void;
 	shadows: boolean;
 	softShadows: boolean;
+	softShadowsWhileMoving: boolean;
+	shadowFilter: "smooth" | "hard";
+	readonly pcssShadows: boolean;
 	textureEncoding: TEXTURE_ENCODING;
 	toneMapping: TONE_MAPPING;
 	toneMappingExposure: number;

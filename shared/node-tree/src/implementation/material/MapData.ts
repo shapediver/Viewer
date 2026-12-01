@@ -3,28 +3,29 @@ import {
 	type IMapData,
 	type SDImageBitmap,
 	TEXTURE_FILTERING,
-	TEXTURE_WRAPPING} from "@shapediver/viewer.shared.types";
+	TEXTURE_WRAPPING,
+} from "@shapediver/viewer.shared.types";
 import {vec2} from "gl-matrix";
 import {AbstractTreeNodeData} from "../AbstractTreeNodeData";
 
 export class MapData extends AbstractTreeNodeData implements IMapData {
 	// #region Properties (15)
 
-	#asData: boolean = false;
-	#blob?: Blob;
-	#center: vec2 = vec2.fromValues(0, 0);
-	#color?: Color;
-	#data?: number[];
-	#flipY: boolean = true;
-	#image: HTMLImageElement | SDImageBitmap | ArrayBuffer;
-	#magFilter: TEXTURE_FILTERING = TEXTURE_FILTERING.NONE;
-	#minFilter: TEXTURE_FILTERING = TEXTURE_FILTERING.NONE;
-	#offset: vec2 = vec2.fromValues(0, 0);
-	#repeat: vec2 = vec2.fromValues(1, 1);
-	#rotation: number = 0;
-	#texCoord?: number;
-	#wrapS: TEXTURE_WRAPPING = TEXTURE_WRAPPING.REPEAT;
-	#wrapT: TEXTURE_WRAPPING = TEXTURE_WRAPPING.REPEAT;
+	private _asData: boolean = false;
+	private _blob?: Blob;
+	private _center: vec2 = vec2.fromValues(0, 0);
+	private _color?: Color;
+	private _data?: number[];
+	private _flipY: boolean = true;
+	private _image: HTMLImageElement | SDImageBitmap | ArrayBuffer;
+	private _magFilter: TEXTURE_FILTERING = TEXTURE_FILTERING.NONE;
+	private _minFilter: TEXTURE_FILTERING = TEXTURE_FILTERING.NONE;
+	private _offset: vec2 = vec2.fromValues(0, 0);
+	private _repeat: vec2 = vec2.fromValues(1, 1);
+	private _rotation: number = 0;
+	private _texCoord?: number;
+	private _wrapS: TEXTURE_WRAPPING = TEXTURE_WRAPPING.REPEAT;
+	private _wrapT: TEXTURE_WRAPPING = TEXTURE_WRAPPING.REPEAT;
 
 	// #endregion Properties (15)
 
@@ -52,48 +53,48 @@ export class MapData extends AbstractTreeNodeData implements IMapData {
 		version?: string,
 	) {
 		super(id, version);
-		this.#image = image;
-		this.#asData =
+		this._image = image;
+		this._asData =
 			properties && properties.asData !== undefined
 				? properties.asData
 				: false;
-		this.#data = properties ? properties.data : undefined;
-		this.#blob = properties ? properties.blob : undefined;
-		this.#wrapS =
+		this._data = properties ? properties.data : undefined;
+		this._blob = properties ? properties.blob : undefined;
+		this._wrapS =
 			properties && properties.wrapS !== undefined
 				? properties.wrapS
 				: TEXTURE_WRAPPING.REPEAT;
-		this.#wrapT =
+		this._wrapT =
 			properties && properties.wrapT !== undefined
 				? properties.wrapT
 				: TEXTURE_WRAPPING.REPEAT;
-		this.#minFilter =
+		this._minFilter =
 			properties && properties.minFilter !== undefined
 				? properties.minFilter
 				: TEXTURE_FILTERING.NONE;
-		this.#magFilter =
+		this._magFilter =
 			properties && properties.magFilter !== undefined
 				? properties.magFilter
 				: TEXTURE_FILTERING.NONE;
-		this.#center =
+		this._center =
 			properties && properties.center !== undefined
 				? properties.center
 				: vec2.fromValues(0, 0);
-		this.#color = properties ? properties.color : undefined;
-		this.#offset =
+		this._color = properties ? properties.color : undefined;
+		this._offset =
 			properties && properties.offset !== undefined
 				? properties.offset
 				: vec2.fromValues(0, 0);
-		this.#repeat =
+		this._repeat =
 			properties && properties.repeat !== undefined
 				? properties.repeat
 				: vec2.fromValues(1, 1);
-		this.#rotation =
+		this._rotation =
 			properties && properties.rotation !== undefined
 				? properties.rotation
 				: 0;
-		this.#texCoord = properties ? properties.texCoord : undefined;
-		this.#flipY =
+		this._texCoord = properties ? properties.texCoord : undefined;
+		this._flipY =
 			properties && properties.flipY !== undefined
 				? properties.flipY
 				: true;
@@ -104,123 +105,123 @@ export class MapData extends AbstractTreeNodeData implements IMapData {
 	// #region Public Getters And Setters (30)
 
 	public get asData(): boolean {
-		return this.#asData;
+		return this._asData;
 	}
 
 	public set asData(value: boolean) {
-		this.#asData = value;
+		this._asData = value;
 	}
 
 	public get blob(): Blob | undefined {
-		return this.#blob;
+		return this._blob;
 	}
 
 	public set blob(value: Blob | undefined) {
-		this.#blob = value;
+		this._blob = value;
 	}
 
 	public get center(): vec2 {
-		return this.#center;
+		return this._center;
 	}
 
 	public set center(value: vec2) {
-		this.#center = value;
+		this._center = value;
 	}
 
 	public get color(): Color | undefined {
-		return this.#color;
+		return this._color;
 	}
 
 	public set color(value: Color | undefined) {
-		this.#color = value;
+		this._color = value;
 	}
 
 	public get data(): number[] | undefined {
-		return this.#data;
+		return this._data;
 	}
 
 	public set data(value: number[] | undefined) {
-		this.#data = value;
+		this._data = value;
 	}
 
 	public get flipY(): boolean {
-		return this.#flipY;
+		return this._flipY;
 	}
 
 	public set flipY(value: boolean) {
-		this.#flipY = value;
+		this._flipY = value;
 	}
 
 	public get image(): HTMLImageElement | SDImageBitmap | ArrayBuffer {
-		return this.#image;
+		return this._image;
 	}
 
 	public set image(value: HTMLImageElement | SDImageBitmap | ArrayBuffer) {
-		this.#image = value;
+		this._image = value;
 	}
 
 	public get magFilter(): TEXTURE_FILTERING {
-		return this.#magFilter;
+		return this._magFilter;
 	}
 
 	public set magFilter(value: TEXTURE_FILTERING) {
-		this.#magFilter = value;
+		this._magFilter = value;
 	}
 
 	public get minFilter(): TEXTURE_FILTERING {
-		return this.#minFilter;
+		return this._minFilter;
 	}
 
 	public set minFilter(value: TEXTURE_FILTERING) {
-		this.#minFilter = value;
+		this._minFilter = value;
 	}
 
 	public get offset(): vec2 {
-		return this.#offset;
+		return this._offset;
 	}
 
 	public set offset(value: vec2) {
-		this.#offset = value;
+		this._offset = value;
 	}
 
 	public get repeat(): vec2 {
-		return this.#repeat;
+		return this._repeat;
 	}
 
 	public set repeat(value: vec2) {
-		this.#repeat = value;
+		this._repeat = value;
 	}
 
 	public get rotation(): number {
-		return this.#rotation;
+		return this._rotation;
 	}
 
 	public set rotation(value: number) {
-		this.#rotation = value;
+		this._rotation = value;
 	}
 
 	public get texCoord(): number | undefined {
-		return this.#texCoord;
+		return this._texCoord;
 	}
 
 	public set texCoord(value: number | undefined) {
-		this.#texCoord = value;
+		this._texCoord = value;
 	}
 
 	public get wrapS(): TEXTURE_WRAPPING {
-		return this.#wrapS;
+		return this._wrapS;
 	}
 
 	public set wrapS(value: TEXTURE_WRAPPING) {
-		this.#wrapS = value;
+		this._wrapS = value;
 	}
 
 	public get wrapT(): TEXTURE_WRAPPING {
-		return this.#wrapT;
+		return this._wrapT;
 	}
 
 	public set wrapT(value: TEXTURE_WRAPPING) {
-		this.#wrapT = value;
+		this._wrapT = value;
 	}
 
 	// #endregion Public Getters And Setters (30)
