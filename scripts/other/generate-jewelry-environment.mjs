@@ -97,9 +97,9 @@ const LIGHTS = [
 		color: grey(1.2),
 	})),
 	// an outer square of tube lights, low on the ceiling
-	...tubes(42, 0, 0.08, 1.5, 26),
+	...tubes(42, 0, 0.08, 1.5, 13),
 	// an inner square, turned by 45 degrees, close to the zenith
-	...tubes(66, 45, 0.12, 1.5, 40),
+	...tubes(66, 45, 0.12, 1.5, 20),
 	// a ring of small, very bright spots around the zenith: gem sparkle
 	...[0, 1, 2, 3, 4, 5, 6, 7].map((i) => ({
 		azimuth: i * 45 + 10,
@@ -178,12 +178,13 @@ const lightWeight = (light, d, azimuth, elevation) => {
 		const {a, normal, length, binormal} = light.tube;
 		// distance to the great circle, and the position along it
 		const off = Math.asin(Math.min(1, Math.abs(dot(d, normal)))) / RADIANS;
-		if (off > light.thickness) return 0;
+		if (off > (light.thickness + light.soft) / 2) return 0;
 		const along = Math.atan2(dot(d, binormal), dot(d, a)) / RADIANS;
 		const outside = along < 0 ? -along : Math.max(0, along - length);
 		return (
 			edge(off, light.thickness / 2, light.soft) *
-			edge(outside, 0, light.soft)
+			// full inside the tube, fading out within `soft` past its ends
+			edge(outside, light.soft / 2, light.soft)
 		);
 	}
 	if (light.radius !== undefined)
