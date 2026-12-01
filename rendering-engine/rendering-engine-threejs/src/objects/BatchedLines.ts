@@ -14,6 +14,7 @@ interface BatchedLinesInternals {
 
 const _batchIntersects: THREE.Intersection[] = [];
 const _matrix = new THREE.Matrix4();
+const _sphere = new THREE.Sphere();
 
 /**
  * A `BatchedMesh` that is drawn as lines (SS-10561).
@@ -94,6 +95,12 @@ export class BatchedLines extends TypedCopyBatchedMesh {
 			line.matrixWorld.multiplyMatrices(this.matrixWorld, _matrix);
 			this.getBoundingBoxAt(geometryId, lineGeometry.boundingBox);
 			this.getBoundingSphereAt(geometryId, lineGeometry.boundingSphere);
+			// The first test of `Line.raycast`, here, so a member the ray
+			// cannot reach does not call it.
+			_sphere.copy(lineGeometry.boundingSphere);
+			_sphere.applyMatrix4(line.matrixWorld);
+			_sphere.radius += raycaster.params.Line?.threshold ?? 0;
+			if (!raycaster.ray.intersectsSphere(_sphere)) continue;
 			line.raycast(raycaster, _batchIntersects);
 			for (let j = 0; j < _batchIntersects.length; j++) {
 				const intersect = _batchIntersects[j];
