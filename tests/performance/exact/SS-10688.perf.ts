@@ -149,7 +149,10 @@ for (const type of CHANGING) {
 	}) => {
 		await prepare(page, {type});
 		const result = await hideAndCount(page);
-		expect(result.first).toBe(30);
+		// SS-10687: the fade runs on, drawn in 16 steps: the change frame and
+		// the 5 steps of the first 480 ms
+		expect(result.first).toBeGreaterThanOrEqual(5);
+		expect(result.first).toBeLessThanOrEqual(8);
 		expect(result.finished).toBe(1);
 	});
 }
