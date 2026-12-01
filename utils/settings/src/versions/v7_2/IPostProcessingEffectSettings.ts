@@ -141,6 +141,8 @@ export interface ISSREffectDefinition {
 		compositing?: "radiance" | "specular";
 		/** Whether a hit is refined to the exact point where the reflected ray meets the surface; false takes the color at the first step behind it (used by the jewelry preset). Default: true */
 		refineHits?: boolean;
+		/** "view": the reflected ray is sampled in even steps in space; "screen": in even steps on the screen, with `distance` as the length of the ray and `thickness` as the depth tolerance of a hit (used by the jewelry preset). Default: "view" */
+		tracer?: "view" | "screen";
 		/** Whether the reflections are rendered on mobile devices. Default: false */
 		enableOnMobile?: boolean;
 	};
