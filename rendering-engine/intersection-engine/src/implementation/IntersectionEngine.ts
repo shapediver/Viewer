@@ -436,6 +436,9 @@ export class IntersectionEngine implements IIntersectionEngine {
 		);
 		sphere.applyMatrix4(this._instanceWorldMatrix);
 		sphere.radius += Math.max(1e-6, 1e-6 * sphere.radius);
+		// `Line.raycast` inflates its sphere by the line threshold.
+		if ((batch as {isLine?: boolean}).isLine === true)
+			sphere.radius += this._raycaster.params.Line?.threshold ?? 0;
 		this._unitRay.copy(ray);
 		this._unitRay.direction.normalize();
 		return this._unitRay.intersectsSphere(sphere);

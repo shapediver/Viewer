@@ -439,6 +439,7 @@ export class MaterialLoader implements ILoader {
 	}
 
 	public assignDefaultLineMaterial() {
+		const batches: THREE.Material[] = [];
 		for (const cacheKey in this._materialCache) {
 			if (
 				this._materialCache[cacheKey].material instanceof
@@ -454,10 +455,25 @@ export class MaterialLoader implements ILoader {
 					undefined,
 				);
 				this.maxMapCount = Math.max(this.maxMapCount, mapCount);
+				// copy replaces userData and the color. A line batch keeps its
+				// flag, its shader reference and a white color: the tint is
+				// the instance color (SS-10561).
+				const batch = material.userData.materialBatch === true;
+				const shader = material.userData.shader;
 				material.copy(new THREE.LineBasicMaterial(properties));
 				material.needsUpdate = true;
+				if (batch) {
+					material.userData.materialBatch = true;
+					if (shader) material.userData.shader = shader;
+					material.color.setRGB(1, 1, 1);
+					batches.push(material);
+				}
 			}
 		}
+		for (const material of batches)
+			this._renderingEngine.materialBatchManager.syncBatchColors(
+				material,
+			);
 	}
 
 	private assignPhysicalGemDispersionToMaterial(
