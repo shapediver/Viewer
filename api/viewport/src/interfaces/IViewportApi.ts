@@ -198,6 +198,8 @@ export interface IViewportApi {
 	automaticResizing: boolean;
 	/**
 	 * The duration used by the beauty rendering to blend in (milliseconds).
+	 * The fade is drawn in 16 steps, evenly in time, so it draws 16 frames over this duration
+	 * (about 94 ms apart for the default 1500). It ends after the same time as before.
 	 */
 	beautyRenderBlendingDuration: number;
 	/**
