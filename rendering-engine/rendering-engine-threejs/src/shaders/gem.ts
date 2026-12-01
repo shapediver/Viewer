@@ -156,6 +156,9 @@ const gemReflectedLight = (
 ) => `vec3 ${name}(vec3 position, vec3 normal, vec3 viewDir, PhysicalMaterial material, int depth) {
 
 	vec3 currentGeometryPosition = (modelMatrix * vec4(position, 1.0)).xyz;
+	#if defined( GEM_SCENE_REFRACTION ) && defined( USE_TRANSMISSION )
+		gemSceneRefractionOrigin = currentGeometryPosition;
+	#endif
 
 	mat3 normalMatrix;
 	normalMatrix[0] = normalize(modelMatrix[0].xyz);
@@ -336,7 +339,10 @@ uniform vec3 center;
 uniform float radius;
 uniform samplerCube sphericalNormalMap;
 uniform mat3 normalMatrix;
-uniform mat4 modelMatrix;
+// transmission_pars_fragment declares it with USE_TRANSMISSION (gemSceneRefraction)
+#ifndef USE_TRANSMISSION
+	uniform mat4 modelMatrix;
+#endif
 
 uniform float impurityScale;
 uniform vec3 colorTransferBegin;
@@ -407,6 +413,45 @@ uniform float gemEnvMapIntensity;
 #endif
 
 
+#if defined( GEM_SCENE_REFRACTION ) && defined( USE_TRANSMISSION )
+	// gemSceneRefraction: light leaving the stone shows the opaque scene behind
+	// it, read from the texture of three.js's transmission pass (opaque objects
+	// only, drawn before the stone). Where that texture holds no object (the
+	// background, other gems) the environment map is used as before.
+
+	// world position of the surface point the current calculateBounceLight shades
+	vec3 gemSceneRefractionOrigin;
+
+	// The scene seen from gemSceneRefractionOrigin in the world direction
+	// "direction": rgb is its light, a the weight it gets against the
+	// environment map (0 off screen, where no opaque object was drawn, and for
+	// light that does not leave away from the camera).
+	vec4 gemSceneRefraction(vec3 direction) {
+		// There is no depth to march against: the ray is followed for the
+		// diameter of the stone, the distance of a setting behind it.
+		float worldRadius = radius * length(modelMatrix[0].xyz);
+		vec3 target = gemSceneRefractionOrigin + direction * 2.0 * worldRadius;
+		vec4 clip = projectionMatrix * viewMatrix * vec4(target, 1.0);
+		if(clip.w <= 0.0) return vec4(0.0);
+		vec2 uv = clip.xy / clip.w * 0.5 + 0.5;
+		if(any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return vec4(0.0);
+		// light that leaves towards the camera never reaches the scene behind the stone
+		vec3 away = isOrthographic ? - vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]) : normalize(gemSceneRefractionOrigin - cameraPosition);
+		float behind = smoothstep(0.0, 0.25, dot(direction, away));
+		if(behind <= 0.0) return vec4(0.0);
+		vec4 s = textureLod(transmissionSamplerMap, uv, 0.0);
+		// The renderer's clear alpha is kept below 1 while this option is on,
+		// so three.js clears the texture to white with alpha 0.5, premultiplied
+		// (0.5, 0.5, 0.5, 0.5): opaque objects have alpha 1, the background
+		// 0.5 (128 / 255 in an 8-bit texture, hence the threshold). Filtered
+		// texels at an object's edge mix both; the background is taken out again.
+		float coverage = clamp(2.0 * s.a - 1.0, 0.0, 1.0);
+		if(coverage < 0.01) return vec4(0.0);
+		vec3 color = max((s.rgb - 0.5 * (1.0 - coverage)) / coverage, vec3(0.0));
+		return vec4(color, coverage * behind);
+	}
+#endif
+
 // viewDir and normal are world-space vectors here, so the lookup stays in world
 // space (no inverseTransformDirection with the view matrix, which would turn the
 // environment with the camera). The rotation and the LDR axis swap are the ones
@@ -418,6 +463,10 @@ vec3 getIBLRadianceVariation( const in vec3 viewDir, const in vec3 normal, const
 		vec3 reflectVec = reflect( - viewDir, normal );
 		// Mixing the reflection with the normal is more accurate and keeps rough objects from gathering light from behind their tangent plane.
 		reflectVec = normalize( mix( reflectVec, normal, pow4( roughness ) ) );
+		#if defined( GEM_SCENE_REFRACTION ) && defined( USE_TRANSMISSION )
+			// in the physical direction, before any mirroring of the environment lookup
+			vec4 sceneLight = outer ? vec4( 0.0 ) : gemSceneRefraction( reflectVec );
+		#endif
 		#ifdef GEM_MIRRORED_LOOKUP
 			// gemEnvironmentMapLookup "mirrored": the outer reflection looks up the opposite direction, light leaving the stone has its vertical component (world z) negated
 			if ( outer ) {
@@ -432,7 +481,12 @@ vec3 getIBLRadianceVariation( const in vec3 viewDir, const in vec3 normal, const
 		#else
 			vec4 envMapColor = textureCubeUV( envMap, envMapRotation * reflectVec, roughness );
 		#endif
-		return envMapColor.rgb * envMapIntensity * gemEnvMapIntensity;
+		#if defined( GEM_SCENE_REFRACTION ) && defined( USE_TRANSMISSION )
+			// the scene is already lit: no environment intensity on it
+			return mix( envMapColor.rgb * envMapIntensity * gemEnvMapIntensity, sceneLight.rgb, sceneLight.a );
+		#else
+			return envMapColor.rgb * envMapIntensity * gemEnvMapIntensity;
+		#endif
 	#else
 		return vec3( 0.0 );
 	#endif
@@ -597,7 +651,12 @@ void main() {
 	#include <aomap_fragment>
 	vec3 totalDiffuse = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse;
 	vec3 totalSpecular = reflectedLight.directSpecular + reflectedLight.indirectSpecular;
-	#include <transmission_fragment>
+	#ifdef USE_TRANSMISSION
+		// gemSceneRefraction turns transmission on only for three.js's
+		// transmission pass: the traced rays read its texture themselves, and
+		// three.js's refraction of the first surface is not used
+		material.transmissionAlpha = 1.0;
+	#endif
 	vec3 outgoingLight = totalDiffuse + totalSpecular + totalEmissiveRadiance;
 	#ifdef USE_SHEEN
 		outgoingLight = outgoingLight + sheenSpecularDirect + sheenSpecularIndirect;
