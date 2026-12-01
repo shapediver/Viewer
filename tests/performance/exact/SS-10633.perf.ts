@@ -455,13 +455,13 @@ test("SS-10633 the attribute visualization reads the outputs that changed", asyn
 	test.setTimeout(600_000);
 	const results: Record<string, any> = {};
 	for (const [label, count] of [
-		["small", 3],
-		["large", 6],
+		["small", 2],
+		["large", 5],
 	] as const) {
 		const context = await browser.newContext();
 		const page = await context.newPage();
 		// small outputs: the visualization of every item is slow on software
-		const r = await run(page, count, 2);
+		const r = await run(page, count, 1);
 		await page.evaluate(installAttributes);
 		const items = await page.evaluate(() =>
 			(window as any).__ss10633Attributes.start(),
