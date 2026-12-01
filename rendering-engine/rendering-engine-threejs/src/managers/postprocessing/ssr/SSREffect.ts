@@ -45,6 +45,12 @@ export interface ISSREffectOptions {
 	 * color is taken at the first step behind the surface (see MaterialLoader).
 	 */
 	refineHits: boolean;
+	/**
+	 * "view": the ray is marched in even steps in space. "screen": in even
+	 * steps on the screen, maxDistance is the length of the ray and thickness
+	 * the depth tolerance of a hit (see MaterialLoader).
+	 */
+	tracer: "view" | "screen";
 }
 
 /**

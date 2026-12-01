@@ -113,6 +113,7 @@ const ssrEffectSchema = z.object({
 			thickness: z.number().min(0).optional(),
 			compositing: z.enum(["radiance", "specular"]).optional(),
 			refineHits: z.boolean().optional(),
+			tracer: z.enum(["view", "screen"]).optional(),
 			enableOnMobile: z.boolean().optional(),
 		})
 		.strict()

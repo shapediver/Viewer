@@ -367,6 +367,12 @@ export interface ISSREffectDefinition extends IPostProcessingEffectDefinition {
 		 * Without it, the reflected color is taken at the first ray march step behind the surface, a little further along the ray. In narrow gaps and grooves the exact point mostly lies on the nearby dark walls; without the refinement the reflections there come out lighter and closer to the reference renderer's accumulated image. Used by the `jewelry` preset (false).
 		 */
 		refineHits?: boolean;
+		/**
+		 * How the reflected ray is searched for a hit. (default: "view")
+		 * - "view": the ray is sampled in even steps in space, up to `distance`; a sample is a hit when it lies behind a surface by less than `thickness`.
+		 * - "screen": the ray is sampled in even steps on the screen, so a long ray does not skip geometry close to the camera and does not waste samples far away. `distance` is the length of the ray and `thickness` how far behind a surface a sample still counts as a hit; both want larger values than with "view" (the `jewelry` preset uses 5 and 0.625). The hit is placed between the last sample in front of the surface and the first one behind it; `refineHits` is not used. Close-ups show more and wider reflections of nearby geometry. Used by the `jewelry` preset.
+		 */
+		tracer?: "view" | "screen";
 		/** Whether the reflections are rendered on mobile devices. (default: false) */
 		enableOnMobile?: boolean;
 	};

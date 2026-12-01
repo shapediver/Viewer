@@ -240,6 +240,8 @@ export class MaterialLoader implements ILoader {
 	private _screenSSRSpecular = false;
 	// SSR property refineHits false (see setScreenSpaceReflections)
 	private _screenSSRNoRefine = false;
+	// SSR property tracer "screen" (see setScreenSpaceReflections)
+	private _screenSSRScreenTracer = false;
 	private _shaderProgramCache: Map<string, ThreeJsMaterialTypes> = new Map();
 	private _compiledShaderSignatures: Set<string> = new Set();
 	private _maxMapCount: number = 0;
@@ -585,24 +587,30 @@ export class MaterialLoader implements ILoader {
 	 * @param refineHits true: a hit is refined to where the reflected ray
 	 * meets the surface. false: the color is taken at the first ray march
 	 * step behind the surface, which in narrow gaps lies less often on the
-	 * nearby walls (SS-10692).
+	 * nearby walls (SS-10692). Only the "view" tracer uses it.
+	 * @param screenTracer tracer "screen": the reflected ray is marched in
+	 * even steps on the screen instead of even steps in space (SS-10730).
 	 */
 	public setScreenSpaceReflections(
 		enabled: boolean,
 		specular = false,
 		refineHits = true,
+		screenTracer = false,
 	) {
 		const useSpecular = enabled && specular;
 		const noRefine = enabled && !refineHits;
+		const useScreenTracer = enabled && screenTracer;
 		if (
 			enabled === this._screenSSREnabled &&
 			useSpecular === this._screenSSRSpecular &&
-			noRefine === this._screenSSRNoRefine
+			noRefine === this._screenSSRNoRefine &&
+			useScreenTracer === this._screenSSRScreenTracer
 		)
 			return;
 		this._screenSSREnabled = enabled;
 		this._screenSSRSpecular = useSpecular;
 		this._screenSSRNoRefine = noRefine;
+		this._screenSSRScreenTracer = useScreenTracer;
 		if (!enabled) this._screenSSRUniforms.sdvSSRValid.value = 0;
 		for (const cacheKey in this._materialCache) {
 			this.assignScreenSSRToMaterial(
@@ -657,10 +665,15 @@ export class MaterialLoader implements ILoader {
 		const noRefinePresent =
 			materialWithDefines.defines !== undefined &&
 			"SDV_SCREEN_SSR_NO_REFINE" in materialWithDefines.defines;
+		const screenTracer = eligible && this._screenSSRScreenTracer;
+		const screenTracerPresent =
+			materialWithDefines.defines !== undefined &&
+			"SDV_SCREEN_SSR_TRACER_SCREEN" in materialWithDefines.defines;
 		if (
 			eligible === present &&
 			specular === specularPresent &&
-			noRefine === noRefinePresent
+			noRefine === noRefinePresent &&
+			screenTracer === screenTracerPresent
 		)
 			return;
 		materialWithDefines.defines ??= {};
@@ -678,6 +691,11 @@ export class MaterialLoader implements ILoader {
 			materialWithDefines.defines["SDV_SCREEN_SSR_NO_REFINE"] = "";
 		} else {
 			delete materialWithDefines.defines["SDV_SCREEN_SSR_NO_REFINE"];
+		}
+		if (screenTracer) {
+			materialWithDefines.defines["SDV_SCREEN_SSR_TRACER_SCREEN"] = "";
+		} else {
+			delete materialWithDefines.defines["SDV_SCREEN_SSR_TRACER_SCREEN"];
 		}
 		material.needsUpdate = true;
 	}
@@ -730,7 +748,78 @@ vec3 sdvSSRProbe( const in vec3 position ) {
 	return vec3( uv, rayDistance - sceneDistance );
 }
 
+// how far above the surface a ray starts, so that it does not hit it
+#ifdef SDV_SCREEN_SSR_TRACER_SCREEN
+// the tolerance is wide here, so the start follows the length of the ray;
+// a larger offset loses the reflections of nearby geometry
+#define SDV_SSR_ORIGIN_OFFSET ( 0.0005 * sdvSSRParams.z )
+#else
+#define SDV_SSR_ORIGIN_OFFSET ( 0.1 * sdvSSRParams.w )
+#endif
+
 // rgb: the color of the previous frame at the hit, a: the weight of the hit
+#ifdef SDV_SCREEN_SSR_TRACER_SCREEN
+// tracer "screen" (SS-10730): the ray of length sdvSSRParams.z, cut at the
+// near plane and at the screen border, is sampled in even steps on the
+// screen. A sample is a hit when the ray lies behind the depth of the
+// previous frame by less than sdvSSRParams.w; the hit is then placed between
+// the last sample in front of the surface and this one.
+vec4 sdvSSRTrace( const in vec3 origin, const in vec3 direction ) {
+	float rayLength = sdvSSRParams.z;
+	float tolerance = sdvSSRParams.w;
+	vec3 start = ( sdvSSRViewToPrevView * vec4( origin, 1.0 ) ).xyz;
+	vec3 along = ( sdvSSRViewToPrevView * vec4( direction, 0.0 ) ).xyz;
+	float near = sdvSSRPrevCamera.x;
+	// distances along the view axis of the previous frame
+	float z0 = - start.z;
+	if ( z0 <= near ) return vec4( 0.0 );
+	float z1 = z0 - along.z * rayLength;
+	if ( z1 < near ) {
+		rayLength *= 0.999 * ( z0 - near ) / ( z0 - z1 );
+		z1 = z0 - along.z * rayLength;
+	}
+	vec4 clip0 = sdvSSRViewToPrevClip * vec4( origin, 1.0 );
+	vec4 clip1 = sdvSSRViewToPrevClip * vec4( origin + direction * rayLength, 1.0 );
+	if ( clip0.w <= 0.0 || clip1.w <= 0.0 ) return vec4( 0.0 );
+	// 1 / w changes linearly on the screen, so does the distance times 1 / w
+	float k0 = 1.0 / clip0.w;
+	float k1 = 1.0 / clip1.w;
+	vec2 uv0 = clip0.xy * k0 * 0.5 + 0.5;
+	vec2 uvStep = clip1.xy * k1 * 0.5 + 0.5 - uv0;
+	// the share of the ray that lies on the screen
+	float last = 1.0;
+	if ( uvStep.x > 0.0 ) last = min( last, ( 1.0 - uv0.x ) / uvStep.x );
+	else if ( uvStep.x < 0.0 ) last = min( last, - uv0.x / uvStep.x );
+	if ( uvStep.y > 0.0 ) last = min( last, ( 1.0 - uv0.y ) / uvStep.y );
+	else if ( uvStep.y < 0.0 ) last = min( last, - uv0.y / uvStep.y );
+	if ( last <= 0.0 ) return vec4( 0.0 );
+	// interleaved gradient noise, shifted every frame
+	float jitter = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) + sdvSSRNoise );
+	bool previousInFront = false;
+	float previousS = 0.0;
+	float previousBehind = 0.0;
+	for ( int i = 0; i < 64; i ++ ) {
+		if ( float( i ) >= sdvSSRSteps ) break;
+		float s = ( float( i ) + jitter ) / sdvSSRSteps * last;
+		vec2 uv = uv0 + uvStep * s;
+		float sceneDistance = sdvSSRSceneDistance( uv );
+		if ( sceneDistance < 0.0 ) {
+			previousInFront = false;
+			continue;
+		}
+		float behind = mix( z0 * k0, z1 * k1, s ) / mix( k0, k1, s ) - sceneDistance;
+		if ( behind > 0.0 && behind < tolerance ) {
+			if ( previousInFront ) uv = uv0 + uvStep * mix( previousS, s, previousBehind / ( previousBehind - behind ) );
+			vec2 edge = smoothstep( vec2( 0.0 ), vec2( 0.05 ), uv ) * smoothstep( vec2( 0.0 ), vec2( 0.05 ), 1.0 - uv );
+			return vec4( textureLod( sdvSSRColorMap, uv, 0.0 ).rgb, edge.x * edge.y );
+		}
+		previousInFront = behind <= 0.0;
+		previousS = s;
+		previousBehind = behind;
+	}
+	return vec4( 0.0 );
+}
+#else
 vec4 sdvSSRTrace( const in vec3 origin, const in vec3 direction ) {
 	float stepLength = sdvSSRParams.z / sdvSSRSteps;
 	float thickness = sdvSSRParams.w;
@@ -769,6 +858,7 @@ vec4 sdvSSRTrace( const in vec3 origin, const in vec3 direction ) {
 	}
 	return vec4( 0.0 );
 }
+#endif
 
 #ifdef SDV_SCREEN_SSR_SPECULAR
 // compositing "specular": the reflection of this pixel, applied to the
@@ -797,7 +887,7 @@ if ( sdvSSRValid > 0.5 && metalnessFactor > 0.5 && roughnessFactor < sdvSSRParam
 	if ( length( sdvSSRBRDF ) * sdvSSRWeight > 0.01 ) {
 		vec3 sdvSSRDirection = normalize( reflect( - geometryViewDir, geometryNormal ) );
 		// start a little above the surface, so the ray does not hit it
-		vec3 sdvSSROrigin = geometryPosition + geometryNormal * ( 0.1 * sdvSSRParams.w );
+		vec3 sdvSSROrigin = geometryPosition + geometryNormal * SDV_SSR_ORIGIN_OFFSET;
 		vec4 sdvSSRHit = sdvSSRTrace( sdvSSROrigin, sdvSSRDirection );
 		sdvSSRSpecularColor = sdvSSRHit.rgb;
 		sdvSSRSpecularBRDF = sdvSSRBRDF;
@@ -808,7 +898,7 @@ if ( sdvSSRValid > 0.5 && metalnessFactor > 0.5 && roughnessFactor < sdvSSRParam
 if ( sdvSSRValid > 0.5 && metalnessFactor > 0.5 && material.roughness < sdvSSRParams.y ) {
 	vec3 sdvSSRDirection = normalize( reflect( - geometryViewDir, geometryNormal ) );
 	// start a little above the surface, so the ray does not hit it
-	vec3 sdvSSROrigin = geometryPosition + geometryNormal * ( 0.1 * sdvSSRParams.w );
+	vec3 sdvSSROrigin = geometryPosition + geometryNormal * SDV_SSR_ORIGIN_OFFSET;
 	vec4 sdvSSRHit = sdvSSRTrace( sdvSSROrigin, sdvSSRDirection );
 	float sdvSSRWeight = clamp( sdvSSRHit.a * sdvSSRParams.x, 0.0, 1.0 ) * ( 1.0 - smoothstep( 0.5 * sdvSSRParams.y, sdvSSRParams.y, material.roughness ) );
 	radiance = mix( radiance, sdvSSRHit.rgb, sdvSSRWeight );

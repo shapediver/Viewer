@@ -1146,6 +1146,10 @@ export class PostProcessingManager implements IManager {
 										? "specular"
 										: "radiance",
 								refineHits: properties.refineHits !== false,
+								tracer:
+									properties.tracer === "screen"
+										? "screen"
+										: "view",
 							}),
 						};
 					}
@@ -1422,6 +1426,7 @@ export class PostProcessingManager implements IManager {
 				true,
 				ssrEffect.effect.options.compositing === "specular",
 				ssrEffect.effect.options.refineHits,
+				ssrEffect.effect.options.tracer === "screen",
 			);
 		} else {
 			materialLoader.setScreenSpaceReflections(false);
@@ -1693,6 +1698,7 @@ export class PostProcessingManager implements IManager {
 					thickness: 0.2,
 					compositing: "radiance",
 					refineHits: true,
+					tracer: "view",
 					enableOnMobile: false,
 				};
 			case POST_PROCESSING_EFFECT_TYPE.SCANLINE:
@@ -2015,6 +2021,7 @@ export class PostProcessingManager implements IManager {
 								thickness: properties.thickness,
 								compositing: properties.compositing,
 								refineHits: properties.refineHits,
+								tracer: properties.tracer,
 								enableOnMobile: properties.enableOnMobile,
 							},
 						});
