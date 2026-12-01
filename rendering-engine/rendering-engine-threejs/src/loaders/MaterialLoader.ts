@@ -996,6 +996,9 @@ uniform vec3 sdvScreenAOColor;
 		for (const cacheKey in this._materialCache) {
 			if (this._materialCache[cacheKey].materialData === null) {
 				const material = this._materialCache[cacheKey].material;
+				// A highlight material of a GPU instance group is its own
+				// effect material, not the default one.
+				if (material.userData.highlightOverride === true) continue;
 				if (
 					this.isStandardOrPhysical(material) &&
 					material instanceof THREE.MeshPhysicalMaterial !==
