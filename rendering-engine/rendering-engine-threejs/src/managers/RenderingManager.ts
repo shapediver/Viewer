@@ -2457,8 +2457,9 @@ export class RenderingManager implements IManager {
 	/**
 	 * Whether the frames after a change differ from each other on a still
 	 * camera (SS-10392): the soft-shadow fade, the frame accumulation, or a
-	 * post-processing effect (ambient occlusion varies its noise per frame,
-	 * reflections read the previous frame). Otherwise one frame shows the
+	 * post-processing effect that changes between frames (SS-10688: ambient
+	 * occlusion varies its noise per frame, reflections read the previous
+	 * frame; bloom, outline or vignette do not). Otherwise one frame shows the
 	 * settled look. The fade never runs where the shadow map is off
 	 * (SwiftShader, the attributes renderer).
 	 */
@@ -2469,7 +2470,9 @@ export class RenderingManager implements IManager {
 				this._renderingEngine.usingSwiftShader === false &&
 				this._renderingEngine.type !== RENDERER_TYPE.ATTRIBUTES) ||
 			this.accumulationFrames() > 1 ||
-			this.renderPostProcessing()
+			(this.renderPostProcessing() &&
+				this._renderingEngine.postProcessingManager
+					.effectsChangeBetweenFrames)
 		);
 	}
 
