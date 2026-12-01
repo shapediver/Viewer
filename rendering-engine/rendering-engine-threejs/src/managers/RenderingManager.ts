@@ -952,6 +952,20 @@ export class RenderingManager implements IManager {
 	}
 
 	/**
+	 * Remembers the drawables of an environment helper that was created
+	 * hidden. They are compiled without blocking when the helper is shown,
+	 * as for the helpers that {@link visibleCompileTargets} found hidden.
+	 */
+	public addHiddenEnvironment(root: THREE.Object3D): void {
+		root.traverse((object) => {
+			const candidate = object as THREE.Mesh &
+				Partial<{isLine: boolean; isPoints: boolean}>;
+			if (candidate.isMesh || candidate.isLine || candidate.isPoints)
+				this._hiddenEnvironmentNotCompiled.add(object);
+		});
+	}
+
+	/**
 	 * Compiles the objects that {@link visibleCompileTargets} left out once
 	 * they are shown: the grid and ground plane, whose setters only change
 	 * the visibility, and scene objects an animation shows. Neither goes

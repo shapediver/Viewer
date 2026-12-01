@@ -554,16 +554,16 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	}
 
 	public get contactShadowBlur(): number {
-		return this._environmentGeometryManager.contactShadow.blur;
+		return this._environmentGeometryManager.contactShadowBlur;
 	}
 
 	public set contactShadowBlur(value: number) {
 		this.noteSetting("environmentGeometry", this.contactShadowBlur, value);
-		this._environmentGeometryManager.contactShadow.blur = value;
+		this._environmentGeometryManager.contactShadowBlur = value;
 	}
 
 	public get contactShadowDarkness(): number {
-		return this._environmentGeometryManager.contactShadow.darkness;
+		return this._environmentGeometryManager.contactShadowDarkness;
 	}
 
 	public set contactShadowDarkness(value: number) {
@@ -572,11 +572,11 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 			this.contactShadowDarkness,
 			value,
 		);
-		this._environmentGeometryManager.contactShadow.darkness = value;
+		this._environmentGeometryManager.contactShadowDarkness = value;
 	}
 
 	public get contactShadowHeight(): number {
-		return this._environmentGeometryManager.contactShadow.height;
+		return this._environmentGeometryManager.contactShadowHeight;
 	}
 
 	public set contactShadowHeight(value: number) {
@@ -585,11 +585,11 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 			this.contactShadowHeight,
 			value,
 		);
-		this._environmentGeometryManager.contactShadow.height = value;
+		this._environmentGeometryManager.contactShadowHeight = value;
 	}
 
 	public get contactShadowOpacity(): number {
-		return this._environmentGeometryManager.contactShadow.opacity;
+		return this._environmentGeometryManager.contactShadowOpacity;
 	}
 
 	public set contactShadowOpacity(value: number) {
@@ -598,11 +598,11 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 			this.contactShadowOpacity,
 			value,
 		);
-		this._environmentGeometryManager.contactShadow.opacity = value;
+		this._environmentGeometryManager.contactShadowOpacity = value;
 	}
 
 	public get contactShadowVisibility(): boolean {
-		return this._environmentGeometryManager.contactShadow.visible;
+		return this._environmentGeometryManager.contactShadow?.visible ?? false;
 	}
 
 	public set contactShadowVisibility(value: boolean) {
@@ -611,7 +611,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 			this.contactShadowVisibility,
 			value,
 		);
-		this._environmentGeometryManager.contactShadow.visible = value;
+		this._environmentGeometryManager.setContactShadowVisible(value);
 	}
 
 	public get continuousRendering(): boolean {
@@ -971,12 +971,12 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	}
 
 	public get gridColor(): Color {
-		return this._environmentGeometryManager.grid.color;
+		return this._environmentGeometryManager.gridColor;
 	}
 
 	public set gridColor(value: Color) {
 		this.noteSetting("environmentGeometry", this.gridColor, value);
-		this._environmentGeometryManager.grid.color = value;
+		this._environmentGeometryManager.gridColor = value;
 	}
 
 	public get gridVisibility(): boolean {
@@ -985,21 +985,21 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 
 	public set gridVisibility(value: boolean) {
 		this.noteSetting("environmentGeometry", this.gridVisibility, value);
-		this._environmentGeometryManager.grid.visible = value;
+		this._environmentGeometryManager.setGridVisible(value);
 		this._gridVisibility = value;
 	}
 
 	public get groundPlaneColor(): Color {
-		return this._environmentGeometryManager.groundPlane?.color;
+		return this._environmentGeometryManager.groundPlaneColor;
 	}
 
 	public set groundPlaneColor(value: Color) {
 		this.noteSetting("environmentGeometry", this.groundPlaneColor, value);
-		this._environmentGeometryManager.groundPlane.color = value;
+		this._environmentGeometryManager.groundPlaneColor = value;
 	}
 
 	public get groundPlaneShadowColor(): Color {
-		return this._environmentGeometryManager.groundPlaneShadow.color;
+		return this._environmentGeometryManager.groundPlaneShadowColor;
 	}
 
 	public set groundPlaneShadowColor(value: Color) {
@@ -1008,7 +1008,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 			this.groundPlaneShadowColor,
 			value,
 		);
-		this._environmentGeometryManager.groundPlaneShadow.color = value;
+		this._environmentGeometryManager.groundPlaneShadowColor = value;
 	}
 
 	public get groundPlaneShadowVisibility(): boolean {
@@ -1021,7 +1021,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 			this.groundPlaneShadowVisibility,
 			value,
 		);
-		this._environmentGeometryManager.groundPlaneShadow.visible = value;
+		this._environmentGeometryManager.setGroundPlaneShadowVisible(value);
 		this._groundPlaneShadowVisibility = value;
 	}
 
@@ -1035,7 +1035,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 			this.groundPlaneVisibility,
 			value,
 		);
-		this._environmentGeometryManager.groundPlane.visible = value;
+		this._environmentGeometryManager.setGroundPlaneVisible(value);
 		this._groundPlaneVisibility = value;
 	}
 
