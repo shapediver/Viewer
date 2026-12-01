@@ -137,6 +137,8 @@ export class RenderingManager implements IManager {
 	private _hiddenRenderTarget: THREE.WebGLRenderTarget =
 		new THREE.WebGLRenderTarget();
 	private _hideLogo: boolean = false;
+	/** A hidden viewport waited for environment maps on the last tick. */
+	private _waitedForMaps: boolean = false;
 	private _lastSize: {
 		adjustedWidth: number;
 		adjustedHeight: number;
@@ -1454,6 +1456,23 @@ export class RenderingManager implements IManager {
 				)
 			: false;
 
+		// SS-10742: a hidden viewport is not shown while an environment map
+		// (of the viewport or of a material) is still loading. Its first
+		// frames would show the previous map, and the programs of the new
+		// one compile while that frame is on screen.
+		const mapsLoading =
+			this._hidden && this._renderingEngine.environmentMapLoader.loading;
+		if (mapsLoading) {
+			// the frame the viewport is shown with is drawn after the wait
+			this._hideLogo = false;
+			this._waitedForMaps = true;
+		} else if (this._waitedForMaps) {
+			// The rendering may have stopped during the wait, and a map of
+			// a material does not start it.
+			this._waitedForMaps = false;
+			this.render();
+		}
+
 		// animation loop - part 4: evaluating state
 		const states = this.evaluateRenderingState();
 
@@ -1483,7 +1502,11 @@ export class RenderingManager implements IManager {
 		this.toggleBusyMode(states.busyMode);
 
 		// animation loop - part 5: the scene is not even shown
-		if (states.showScene === false || (compiling && this._hidden)) {
+		if (
+			states.showScene === false ||
+			(compiling && this._hidden) ||
+			mapsLoading
+		) {
 			// toggle on logo
 			this.toggleLogo(true);
 
