@@ -167,29 +167,24 @@ export function installOutputs(floors: number[]) {
 		state.next = output(index, probe.aec.options);
 	}
 
-	/** Swaps the output in as a customization does, then updates. */
+	/**
+	 * Swaps the output in as a customization does (`commitResult` of the
+	 * session engine, SS-10633): the session node stays, the old output is
+	 * replaced by the new one, and the session node and its ancestors get one
+	 * new version. Then updates.
+	 */
 	function replace(index: number) {
 		const probe = (window as any).__probe;
-		const old = probe.aec.root;
+		const session = probe.aec.root;
 		// The tree's version counter (shared/node-tree, `nextVersion`).
 		const versions = () =>
 			(globalThis as any)[Symbol.for("shapediver.viewer.treeVersion")]
 				?.n ?? 0;
 		const versionsBefore = versions();
-		const session = new SDV.TreeNode("session");
-		probe.aec.outputs.forEach((node: any, i: number) =>
-			session.addChild(i === index ? state.next : node),
-		);
-		// UtilsManager.removeFromSceneTree
-		const parent = old.parent ?? SDV.sceneTree.root;
-		SDV.sceneTree.removeNode(old);
-		parent.updateVersion(true, false);
-		// UtilsManager.addToSceneTree
-		SDV.sceneTree.addNode(session);
-		session.updateVersion();
+		session.replaceChild(probe.aec.outputs[index], state.next);
+		session.updateVersion(true, false);
 		const ids = versions() - versionsBefore;
 		probe.aec.outputs[index] = state.next;
-		probe.aec.root = session;
 		state.next = null;
 		probe.viewport.update();
 		return {ids};

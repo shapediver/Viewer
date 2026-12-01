@@ -12,13 +12,15 @@ import {
 	Logger,
 	PerformanceEvaluator,
 	StateEngine,
-	UuidGenerator} from "@shapediver/viewer.shared.services";
+	UuidGenerator,
+} from "@shapediver/viewer.shared.services";
 import {
 	type IOutputEvent,
 	type ITaskEvent,
 	type ITaskEventDescription,
 	TASK_CATEGORY,
-	TASK_TYPE} from "@shapediver/viewer.shared.types";
+	TASK_TYPE,
+} from "@shapediver/viewer.shared.types";
 
 import {type ISessionTreeNode} from "../../interfaces/ISessionTreeNode";
 import {SessionData} from "../SessionData";
@@ -159,7 +161,7 @@ export class CustomizationManager {
 				status: "Customizing session",
 			});
 
-			const oldNode = this._sessionEngineCore.node;
+			const previousNode = this._sessionEngineCore.node;
 			this._customizationProcess = customizationId;
 
 			this._logger.debugLow(
@@ -236,6 +238,12 @@ export class CustomizationManager {
 					},
 				},
 			);
+
+			// the node with the outputs that were replaced in the kept node
+			const oldNode =
+				this._sessionEngineCore.outputManager.takeDetachedNode(
+					newNode,
+				) ?? previousNode;
 
 			// OPTION TO SKIP - PART 2
 			const cancelResult2 =
@@ -314,18 +322,7 @@ export class CustomizationManager {
 					[];
 			}
 
-			if (this._sessionEngineCore.automaticSceneUpdate)
-				this._sessionEngineCore.utilsManager.removeFromSceneTree(
-					this._sessionEngineCore.node,
-				);
-			this._sessionEngineCore.node = newNode;
-			if (
-				this._sessionEngineCore.automaticSceneUpdate &&
-				this._sessionEngineCore.closed === false
-			)
-				this._sessionEngineCore.utilsManager.addToSceneTree(
-					this._sessionEngineCore.node,
-				);
+			this._sessionEngineCore.utilsManager.commitNode(newNode);
 
 			this._logger.debug(
 				`Session(${this._sessionEngineCore.id}).customize: Customization request finished, updating geometry.`,
@@ -357,8 +354,8 @@ export class CustomizationManager {
 					exportId
 				].updateExport();
 
-			this._sessionEngineCore.node.excludeViewports = JSON.parse(
-				JSON.stringify(this._sessionEngineCore.excludeViewports),
+			this._sessionEngineCore.outputManager.updateExcludeViewports(
+				this._sessionEngineCore.node,
 			);
 
 			this._sessionEngineCore.utilsManager.removeBusyMode(
