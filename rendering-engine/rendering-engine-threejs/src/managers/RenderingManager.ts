@@ -169,6 +169,8 @@ export class RenderingManager implements IManager {
 	private _backgroundInHdr?: {key: string; color: THREE.Color};
 	// whether the current mean is averaged by the post-processing in HDR
 	private _accumulatedInHdr = false;
+	/** SS-10610: the frame drawn last was the first frame of a mean. */
+	private _previousFrameStartedMean = false;
 	/** lightSizeUV and blending of the last fade frame */
 	private _beautyShadowState?: [number, number];
 	private _updateShadowMapInNextRender: boolean = false;
@@ -1809,9 +1811,13 @@ export class RenderingManager implements IManager {
 						accumulator.count,
 					);
 					// and the first frame must not reflect a frame drawn
-					// before the mean, whose noise differs from load to load
-					if (accumulator.count === 0)
+					// before the mean, whose noise differs from load to load.
+					// Not when the frame before started a mean too (a shadow
+					// map that updates on every frame restarts it each time).
+					const startsMean = accumulator.count === 0;
+					if (startsMean && !this._previousFrameStartedMean)
 						postProcessingManager.invalidateHistory();
+					this._previousFrameStartedMean = startsMean;
 					accumulator.beginFrame(camera);
 					if (hdr)
 						postProcessingManager.beginHdrAccumulation(
@@ -1835,6 +1841,7 @@ export class RenderingManager implements IManager {
 				accumulationConverged = accumulator.count >= frames;
 			} else {
 				this._accumulator?.reset();
+				this._previousFrameStartedMean = false;
 				draw();
 			}
 
@@ -1868,6 +1875,7 @@ export class RenderingManager implements IManager {
 			}
 		} else {
 			draw();
+			if (options.trackBeauty) this._previousFrameStartedMean = false;
 			// the canvas no longer shows the accumulated frames
 			if (options.trackBeauty) this._accumulator?.restart();
 
