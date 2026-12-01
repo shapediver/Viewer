@@ -8,6 +8,7 @@ module.exports = {
 		"<rootDir>/features/interaction",
 		"<rootDir>/rendering-engine/intersection-engine",
 		"<rootDir>/rendering-engine/rendering-engine-threejs",
+		"<rootDir>/session-engine/session-engine",
 		"<rootDir>/shared/node-tree",
 		"<rootDir>/shared/services",
 		"<rootDir>/utils/settings",

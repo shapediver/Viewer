@@ -18,6 +18,11 @@ export class SessionData extends AbstractTreeNodeData implements ISessionData {
 		this.#instance = instance;
 	}
 
+	/** @internal Session information is not drawn by WebGL: no change kind. */
+	public get changeKind(): undefined {
+		return undefined;
+	}
+
 	public get instance(): boolean {
 		return this.#instance;
 	}

@@ -21,9 +21,10 @@ import {
 
 import {type IOutput} from "../../interfaces/dto/IOutput";
 import {type ISessionTreeNode} from "../../interfaces/ISessionTreeNode";
+import {commitResult} from "../commitResult";
 import {Output} from "../dto/Output";
 import {OutputDelayException} from "../OutputDelayException";
-import {OutputLoader} from "../OutputLoader";
+import {type ILoadedResult, OutputLoader} from "../OutputLoader";
 import {SessionData} from "../SessionData";
 import {SessionEngineCore} from "../SessionEngineCore";
 import {SessionTreeNode} from "../SessionTreeNode";
@@ -45,6 +46,9 @@ export class OutputManager {
 	private readonly _uuidGenerator = UuidGenerator.instance;
 
 	private _allowOutputLoading: boolean = true;
+	private _detachedNode?: SessionTreeNode;
+	/** The output nodes the last result put into the session node. */
+	private _placedOutputNodes: {[outputId: string]: ITreeNode} = {};
 
 	constructor(sessionEngineCore: SessionEngineCore) {
 		this._outputLoader = new OutputLoader(this);
@@ -222,6 +226,42 @@ export class OutputManager {
 		}
 	}
 
+	/** Material outputs and material database for a result, after the cancel check. */
+	private applyMaterials(result: ILoadedResult): Promise<void> {
+		return this._outputLoader.applyMaterials(
+			result.outputNodes,
+			result.newOutputIds,
+			result.materialOf,
+			result.materialDatabaseChanged,
+		);
+	}
+
+	/**
+	 * The detached node with the outputs and the session data that the last
+	 * `loadOutputs` replaced in the session node, once. `undefined` if
+	 * `newNode` is not the kept session node.
+	 *
+	 * @param newNode the node `loadOutputs` returned
+	 */
+	public takeDetachedNode(newNode: ITreeNode): ITreeNode | undefined {
+		if (newNode !== this._sessionEngineCore.node) return undefined;
+		const detached = this._detachedNode;
+		this._detachedNode = undefined;
+		return detached;
+	}
+
+	/**
+	 * Gives the node the excluded viewports of the session. A node that has
+	 * them already keeps its list.
+	 *
+	 * @param node the session node
+	 */
+	public updateExcludeViewports(node: ITreeNode): void {
+		const excluded = this._sessionEngineCore.excludeViewports;
+		if (JSON.stringify(node.excludeViewports) !== JSON.stringify(excluded))
+			node.excludeViewports = JSON.parse(JSON.stringify(excluded));
+	}
+
 	/**
 	 * Load the outputs and return the scene graph node of the result.
 	 * In case the outputs have a delay property, another customization request with the parameter set is sent.
@@ -240,19 +280,51 @@ export class OutputManager {
 		const o = Object.assign({}, this.outputs);
 		const of = Object.assign({}, this.outputsFreeze);
 		try {
-			const node = await this._outputLoader.loadOutputs(
-				this._sessionEngineCore.responseDto!.model?.name || "model",
+			const result = await this._outputLoader.loadResult(
 				o,
 				of,
 				taskEventInfo,
 			);
-			node.data.push(
-				new SessionData(this._sessionEngineCore.responseDto!),
+			const sessionData = new SessionData(
+				this._sessionEngineCore.responseDto!,
 			);
+			const core = this._sessionEngineCore;
+			const kept = core.node;
+			// The session node stays in the scene tree: only the outputs that
+			// changed are replaced in it. Its old outputs and data go into a
+			// detached node (the `oldNode` of the callbacks).
+			if (
+				kept instanceof SessionTreeNode &&
+				kept.parent &&
+				core.automaticSceneUpdate &&
+				core.closed === false
+			) {
+				// Cancelled: the live node is left as it is. The customization
+				// that replaced this one swaps again.
+				if (cancelRequest()) return new SessionTreeNode();
+				await this.applyMaterials(result);
+				if (cancelRequest()) return new SessionTreeNode();
+				this._detachedNode = commitResult(
+					kept,
+					result.outputNodes,
+					sessionData,
+					this._placedOutputNodes,
+				);
+				this._placedOutputNodes = {...result.outputNodes};
+				this.updateExcludeViewports(kept);
+				return kept;
+			}
+
+			const node = this._outputLoader.createNode(
+				this._sessionEngineCore.responseDto!.model?.name || "model",
+				result.outputNodes,
+				false,
+			);
+			node.data.push(sessionData);
 			if (cancelRequest()) return node;
-			node.excludeViewports = JSON.parse(
-				JSON.stringify(this._sessionEngineCore.excludeViewports),
-			);
+			await this.applyMaterials(result);
+			this._placedOutputNodes = {...result.outputNodes};
+			this.updateExcludeViewports(node);
 			return node;
 		} catch (e) {
 			if (e instanceof OutputDelayException) {
@@ -465,7 +537,7 @@ export class OutputManager {
 			});
 		}
 
-		const oldNode = this._sessionEngineCore.node;
+		const previousNode = this._sessionEngineCore.node;
 		this._sessionEngineCore.customizationManager.customizationProcess =
 			customizationId;
 
@@ -510,6 +582,9 @@ export class OutputManager {
 				},
 			},
 		);
+
+		// the node with the outputs that were replaced in the kept node
+		const oldNode = this.takeDetachedNode(newNode) ?? previousNode;
 
 		this._sessionEngineCore.utilsManager.warningCreator(
 			this._sessionEngineCore.responseDto!.outputs as {
@@ -598,18 +673,7 @@ export class OutputManager {
 			if (cancelResult) return cancelResult;
 		}
 
-		if (this._sessionEngineCore.automaticSceneUpdate)
-			this._sessionEngineCore.utilsManager.removeFromSceneTree(
-				this._sessionEngineCore.node,
-			);
-		this._sessionEngineCore.node = newNode;
-		if (
-			this._sessionEngineCore.automaticSceneUpdate &&
-			this._sessionEngineCore.closed === false
-		)
-			this._sessionEngineCore.utilsManager.addToSceneTree(
-				this._sessionEngineCore.node,
-			);
+		this._sessionEngineCore.utilsManager.commitNode(newNode);
 
 		this._logger.debug(
 			`Session(${this._sessionEngineCore.id}).updateOutputs: Updating outputs finished, updating geometry.`,
@@ -628,9 +692,7 @@ export class OutputManager {
 			this._sessionEngineCore.exportManager.exports[
 				exportId
 			].updateExport();
-		this._sessionEngineCore.node.excludeViewports = JSON.parse(
-			JSON.stringify(this._sessionEngineCore.excludeViewports),
-		);
+		this.updateExcludeViewports(this._sessionEngineCore.node);
 
 		this._sessionEngineCore.utilsManager.removeBusyMode(customizationId);
 

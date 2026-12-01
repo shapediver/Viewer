@@ -5,22 +5,37 @@ import {
 	GeometryData,
 	type ITreeNode,
 	Tree,
-	TreeNode} from "@shapediver/viewer.shared.node-tree";
+	TreeNode,
+} from "@shapediver/viewer.shared.node-tree";
 import {
 	EventEngine,
 	EVENTTYPE,
 	type IEvent,
-	PerformanceEvaluator} from "@shapediver/viewer.shared.services";
+	PerformanceEvaluator,
+} from "@shapediver/viewer.shared.services";
 import {
 	type IMaterialAbstractData,
 	type ITaskEvent,
-	type ITaskEventDescription} from "@shapediver/viewer.shared.types";
+	type ITaskEventDescription,
+} from "@shapediver/viewer.shared.types";
 
 import {type ISessionTreeNode} from "../interfaces/ISessionTreeNode";
 import {OutputManager} from "./managers/OutputManager";
 import {OutputDelayException} from "./OutputDelayException";
 import {SessionOutputData} from "./SessionOutputData";
 import {SessionTreeNode} from "./SessionTreeNode";
+
+/** The result of loading the outputs of a session. */
+export interface ILoadedResult {
+	/** The ids of the outputs that were loaded now, not taken from the last result. */
+	newOutputIds: string[];
+	/** The id of the material output of each output. */
+	materialOf: {[outputId: string]: string | undefined};
+	/** The material database output was loaded now. */
+	materialDatabaseChanged: boolean;
+	/** The output nodes by output id: the node of the last result for an unchanged output. */
+	outputNodes: {[outputId: string]: ISessionTreeNode};
+}
 
 export class OutputLoader {
 	private readonly _eventEngine: EventEngine = EventEngine.instance;
@@ -75,13 +90,76 @@ export class OutputLoader {
 		throwDelay = true,
 		cloneNodes = false,
 	): Promise<SessionTreeNode> {
+		const result = await this.loadResult(
+			outputs,
+			outputsFreeze,
+			taskEventInfo,
+			throwDelay,
+		);
+		const node = this.createNode(
+			nodeName,
+			result.outputNodes,
+			cloneNodes,
+			true,
+		);
+		// The materials go to the nodes of the new session node: they may be
+		// clones, and the nodes of the live session are not changed.
+		const nodes: {[key: string]: ITreeNode} = {};
+		for (const child of node.children) nodes[child.name] = child;
+		await this.applyMaterials(
+			nodes,
+			Object.keys(nodes),
+			result.materialOf,
+			result.materialDatabaseChanged,
+		);
+		return node;
+	}
+
+	/**
+	 * Puts the output nodes of a result into a new session node. A node can
+	 * only have one parent: with `cloneNodes` every node is cloned, with
+	 * `cloneAttached` the nodes that still have a parent (the cached output
+	 * of the live session node) are. The others are moved.
+	 */
+	public createNode(
+		nodeName: string,
+		outputNodes: {[key: string]: ISessionTreeNode},
+		cloneNodes: boolean,
+		cloneAttached = false,
+	): SessionTreeNode {
+		const node = new SessionTreeNode(nodeName);
+		for (const outputID in outputNodes) {
+			const outputNode = outputNodes[outputID];
+			node.addChild(
+				cloneNodes || (cloneAttached && outputNode.parent)
+					? outputNode.clone()
+					: outputNode,
+			);
+		}
+		return node;
+	}
+
+	/**
+	 * Load the outputs and return the output nodes of the result. A node of
+	 * an output that did not change is the node of the last result; no node
+	 * is moved out of its parent.
+	 * In case the outputs have a delay property, it throws an OutputDelayException.
+	 *
+	 * @param outputs the outputs to load
+	 * @returns promise with the output nodes by output id and the ids of the outputs that were created now
+	 */
+	public async loadResult(
+		outputs: {[key: string]: ResOutput},
+		outputsFreeze: {[key: string]: boolean},
+		taskEventInfo: ITaskEventDescription,
+		throwDelay = true,
+	): Promise<ILoadedResult> {
 		this._performanceEvaluator.startSection(
 			"outputLoading." +
 				JSON.stringify(
 					Object.values(outputs).map((o) => o.id + "_" + o.version),
 				),
 		);
-		const node = new SessionTreeNode(nodeName);
 		const currentNodes: {
 			[key: string]: {
 				[key: string]: ISessionTreeNode;
@@ -91,12 +169,14 @@ export class OutputLoader {
 			[key: string]: {
 				version: string;
 				contentFormat: string[];
+				material?: string;
 			};
 		} = {};
 		const promises: Promise<ITreeNode>[] = [];
 		const promisesNodes: ISessionTreeNode[] = [];
 		let maxDelay = 0;
 		let changeOfMaterialDatabase = false;
+		const createdNow = new Set<ITreeNode>();
 
 		const progress: {
 			[key: string]: number;
@@ -149,6 +229,7 @@ export class OutputLoader {
 			// we store some necessary information as this data may have been changed after the await (see warning below)
 			outputInfo[outputID] = {
 				version: outputs[outputID].version,
+				material: outputs[outputID].material,
 				contentFormat: outputs[outputID].content
 					? outputs[outputID].content!.map((c) => c.format)
 					: [],
@@ -182,6 +263,9 @@ export class OutputLoader {
 			) {
 				currentNodes[outputID][outputInfo[outputID].version] =
 					new SessionTreeNode(outputID);
+				createdNow.add(
+					currentNodes[outputID][outputInfo[outputID].version],
+				);
 				currentNodes[outputID][outputInfo[outputID].version].data.push(
 					new SessionOutputData(outputs[outputID]),
 				);
@@ -259,24 +343,15 @@ export class OutputLoader {
 		for (let i = 0; i < promises.length; i++)
 			promisesNodes[i].addChild(await promises[i]);
 
-		// here we assign all outputs just to the node and return it
+		// the output nodes of the result, none of them is moved
+		const outputNodes: {[key: string]: ISessionTreeNode} = {};
+		const newOutputIds: string[] = [];
 		for (const outputID in outputInfo) {
-			if (currentNodes[outputID][outputInfo[outputID].version]) {
-				// when using parallel customization we need to clone the node
-				// as a node can only be added to one parent
-				// and this node might be added to multiple parents
-				if (cloneNodes) {
-					const clonedNode =
-						currentNodes[outputID][
-							outputInfo[outputID].version
-						].clone();
-					node.addChild(clonedNode);
-				} else {
-					node.addChild(
-						currentNodes[outputID][outputInfo[outputID].version],
-					);
-				}
-			}
+			const outputNode =
+				currentNodes[outputID][outputInfo[outputID].version];
+			if (!outputNode) continue;
+			outputNodes[outputID] = outputNode;
+			if (createdNow.has(outputNode)) newOutputIds.push(outputID);
 		}
 
 		// save the nodes as the last available version
@@ -317,38 +392,71 @@ export class OutputLoader {
 		}
 
 		// we assign materials if there are any in the output
-		this.assignMaterials(node);
-
-		// apply the material database if available
-		if (this._globalAccessObjects.assignMaterialFromDatabase) {
-			if (changeOfMaterialDatabase) {
-				// if the material database changed, we apply it to the scene
-				await this._globalAccessObjects.assignMaterialFromDatabase(
-					Tree.instance.root,
-				);
-				if (!node.parent) {
-					await this._globalAccessObjects.assignMaterialFromDatabase(
-						node,
-					);
-				}
-			} else {
-				// otherwise, only to the newly loaded output node
-				await this._globalAccessObjects.assignMaterialFromDatabase(
-					node,
-				);
-			}
-		}
-
+		const materialOf: {[key: string]: string | undefined} = {};
+		for (const outputID in outputNodes)
+			materialOf[outputID] = outputInfo[outputID].material;
 		this._performanceEvaluator.endSection(
 			"outputLoading." +
 				JSON.stringify(
 					Object.values(outputs).map((o) => o.id + "_" + o.version),
 				),
 		);
-		return node;
+		return {
+			outputNodes,
+			newOutputIds,
+			materialOf,
+			materialDatabaseChanged: changeOfMaterialDatabase,
+		};
 	}
 
-	private assignMaterials(node: ITreeNode) {
+	/**
+	 * Applies the material outputs and the material database to the output
+	 * nodes of a result. Call it once the result is not cancelled: it changes
+	 * the nodes of unchanged outputs whose material output is new.
+	 *
+	 * @param outputNodes the output nodes by output id
+	 * @param newOutputIds the ids of the outputs that were loaded now
+	 * @param materialOf the id of the material output of each output
+	 * @param materialDatabaseChanged whether the material database was loaded now
+	 */
+	public async applyMaterials(
+		outputNodes: {[key: string]: ITreeNode},
+		newOutputIds: string[],
+		materialOf: {[key: string]: string | undefined},
+		materialDatabaseChanged: boolean,
+	): Promise<void> {
+		this.assignMaterials(outputNodes, new Set(newOutputIds), materialOf);
+
+		if (!this._globalAccessObjects.assignMaterialFromDatabase) return;
+		if (materialDatabaseChanged) {
+			// if the material database changed, we apply it to the scene
+			await this._globalAccessObjects.assignMaterialFromDatabase(
+				Tree.instance.root,
+			);
+		}
+
+		// the newly loaded output nodes are not part of the scene yet
+		for (const outputID of newOutputIds)
+			await this._globalAccessObjects.assignMaterialFromDatabase(
+				outputNodes[outputID],
+			);
+	}
+
+	/**
+	 * Assigns the materials of the material outputs to the geometry of the
+	 * outputs. Only the outputs that were loaded now are looked at, and the
+	 * outputs whose material output was loaded now: the others have their
+	 * material already, and are not read.
+	 *
+	 * @param outputNodes the output nodes by output id
+	 * @param newOutputIds the ids of the outputs that were loaded now
+	 * @param materialOf the id of the material output of each output
+	 */
+	private assignMaterials(
+		outputNodes: {[key: string]: ITreeNode},
+		newOutputIds: Set<string>,
+		materialOf: {[key: string]: string | undefined},
+	) {
 		const addMaterialToGeometry = (
 			node: ITreeNode,
 			material: IMaterialAbstractData,
@@ -358,10 +466,14 @@ export class OutputLoader {
 					const geometry = <GeometryData>node.data[i];
 					const currentMaterial = geometry.material;
 					if (
-						currentMaterial === null ||
-						currentMaterial.materialOutput === true
+						(currentMaterial === null ||
+							currentMaterial.materialOutput === true) &&
+						currentMaterial !== material
 					) {
 						geometry.material = material;
+						// a reused output is not converted again with its
+						// session: it needs a version to get the material
+						geometry.updateVersion();
 					}
 				}
 			}
@@ -393,9 +505,15 @@ export class OutputLoader {
 			return materials;
 		};
 
-		for (let m = 0; m < node.children.length; m++) {
+		for (const outputId in outputNodes) {
+			const materialId = materialOf[outputId];
+			if (
+				!newOutputIds.has(outputId) &&
+				!(materialId && newOutputIds.has(materialId))
+			)
+				continue;
 			// per output node, we go through the material assignment process
-			const outputNode = node.children[m];
+			const outputNode = outputNodes[outputId];
 			if (!outputNode) continue;
 
 			// we go through all data properties, normally, there should ony one, but we just make sure
@@ -409,18 +527,11 @@ export class OutputLoader {
 
 				// case 1: we have a specific material id defined, let's use that
 				if (sessionOutputData.responseOutput.material) {
-					let materialNodes: ITreeNode[] = [];
 					// now we have id
 					// get material with it
-					for (let n = 0; n < node.children.length; n++) {
-						const materialNode = node.children[n];
-						if (!materialNode) continue;
-						if (
-							materialNode.name ===
-							sessionOutputData.responseOutput.material
-						)
-							materialNodes = materialNode.children;
-					}
+					const materialNodes: ITreeNode[] =
+						outputNodes[sessionOutputData.responseOutput.material]
+							?.children ?? [];
 
 					const geometryNodes = outputNode.children;
 

@@ -5,16 +5,19 @@ import {
 import {
 	ChunkData,
 	type ITreeNode,
-	TreeNode} from "@shapediver/viewer.shared.node-tree";
+	TreeNode,
+} from "@shapediver/viewer.shared.node-tree";
 import {
 	InputValidator,
 	Logger,
-	UuidGenerator} from "@shapediver/viewer.shared.services";
+	UuidGenerator,
+} from "@shapediver/viewer.shared.services";
 
 import {
 	type IOutput,
 	type ResOutputChunk,
-	type ResOutputContent} from "../../interfaces/dto/IOutput";
+	type ResOutputContent,
+} from "../../interfaces/dto/IOutput";
 import {OutputManager} from "../managers/OutputManager";
 import {SessionEngineCore} from "../SessionEngineCore";
 
@@ -205,8 +208,16 @@ export class Output implements IOutput {
 					// if the chunk
 					if (child.name === this.chunks![j].id) {
 						this.chunks[j].node = child;
-						// add chunk data to the child
-						child.addData(new ChunkData(this.chunks![j]));
+						// add chunk data to the child, once: an output node
+						// that did not change is updated again
+						const chunkId = this.chunks![j].id;
+						if (
+							!child.data.some(
+								(d) =>
+									d instanceof ChunkData && d.id === chunkId,
+							)
+						)
+							child.addData(new ChunkData(this.chunks![j]));
 					}
 				}
 			});
