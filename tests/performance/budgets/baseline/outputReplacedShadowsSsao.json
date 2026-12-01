@@ -88,7 +88,7 @@
 	"tenth.inUpdate.boundsComputed": 0,
 	"tenth.inUpdate.programCacheKeyCalls": 2560,
 	"tenth.inUpdate.programsCreated": 2,
-	"tenth.inUpdate.treeDataReads": 104697,
+	"tenth.inUpdate.treeDataReads": 104955,
 	"tenth.inUpdate.updateMatrixWorldCalls": 0,
 	"tenth.lastFrame.drawCalls": 2572,
 	"tenth.lastFrame.fullScreenPasses": 7,
@@ -111,10 +111,10 @@
 	"tenth.scene.materials": 32,
 	"tenth.scene.meshes": 3867,
 	"tenth.scene.treeNodes": 12939,
-	"tenth.sceneChangeNodes": 14232,
+	"tenth.sceneChangeNodes": 12938,
 	"tenth.shadowMapLightPasses": 2,
 	"tenth.shadowMapRenders": 2,
-	"tenth.treeDataReads": 104697,
+	"tenth.treeDataReads": 104955,
 	"tenth.updateMatrixWorldCalls": 25321,
 	"tenth.versionsCreated": 12949
 }
