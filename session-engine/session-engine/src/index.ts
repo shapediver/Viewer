@@ -18,12 +18,15 @@ import {
 	type IGumballTransformParameter,
 	type IInteractionParameter,
 	type IRectangleTransformParameter,
-	type ISelectionParameter} from "./interfaces/dto/IInteractionParameter";
+	type ISelectionParameter,
+} from "./interfaces/dto/IInteractionParameter";
 import {
 	type IOutput,
 	type ResOutputChunk,
-	type ResOutputContent} from "./interfaces/dto/IOutput";
+	type ResOutputContent,
+} from "./interfaces/dto/IOutput";
 import {type IParameter} from "./interfaces/dto/IParameter";
+import {type IFileStreamUpload} from "./interfaces/IFileStreamUpload";
 import {type ISessionData} from "./interfaces/ISessionData";
 import {type ISessionEngine} from "./interfaces/ISessionEngine";
 import {type ISessionOutputData} from "./interfaces/ISessionOutputData";
@@ -47,6 +50,7 @@ export type {
 	IDrawingParameter,
 	IExport,
 	IFileParameter,
+	IFileStreamUpload,
 	IGumballTransformParameter,
 	IInteractionParameter,
 	IOutput,
