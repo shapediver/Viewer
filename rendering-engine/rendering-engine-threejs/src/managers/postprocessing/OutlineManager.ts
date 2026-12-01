@@ -6,7 +6,7 @@ import {RenderingEngine} from "../../RenderingEngine";
 export class OutlineManager {
 	// #region Properties (5)
 
-	private _outlineEffect!: OutlineEffect;
+	private _outlineEffect?: OutlineEffect;
 	private _outlineNodes: ITreeNode[] = [];
 	private _separateObjects: boolean = false;
 	private _perNodeEffects: Map<ITreeNode, OutlineEffect> = new Map();
@@ -65,6 +65,17 @@ export class OutlineManager {
 		this._separateObjects = separateObjects;
 		this._onEffectsChanged = onEffectsChanged;
 		this._perNodeEffects.clear();
+	}
+
+	/**
+	 * Called by PostProcessingManager when it disposes the effects without
+	 * building new ones (post-processing turned off). Selection changes made
+	 * from then on are kept and applied to the effects that are built next;
+	 * they must not write selection layers through the disposed effects.
+	 */
+	public detachEffects(): void {
+		this._outlineEffect = undefined;
+		this._perNodeEffects = new Map();
 	}
 
 	public removeSelection(node: ITreeNode): boolean {
