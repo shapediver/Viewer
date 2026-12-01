@@ -3,15 +3,19 @@ import {MaterialEngine} from "@shapediver/viewer.data-engine.material-engine";
 import {
 	GeometryData,
 	type ITreeNode,
-	TreeNode} from "@shapediver/viewer.shared.node-tree";
+	TreeNode,
+} from "@shapediver/viewer.shared.node-tree";
 import {
 	Converter,
 	HttpClient,
-	Logger} from "@shapediver/viewer.shared.services";
+	Logger,
+} from "@shapediver/viewer.shared.services";
 import {
 	type IMaterialAbstractData,
 	type IMaterialGemDataPropertiesDefinition,
-	type IMaterialStandardDataPropertiesDefinition} from "@shapediver/viewer.shared.types";
+	type IMaterialStandardDataPropertiesDefinition,
+	MATERIAL_TYPE,
+} from "@shapediver/viewer.shared.types";
 
 export class MaterialDatabaseEngine {
 	private readonly _converter: Converter = Converter.instance;
@@ -44,7 +48,6 @@ export class MaterialDatabaseEngine {
 		// gather the materials that still need to be created
 		// and the corresponding geometry data to assign the created material to
 		const materialsToCreate: {[key: string]: GeometryData[]} = {};
-		let updateNode = false;
 		node.traverse((n) => {
 			// check if the name of the material is corresponding to a material in the material database output
 			for (let i = 0; i < n.data.length; i++) {
@@ -72,17 +75,14 @@ export class MaterialDatabaseEngine {
 								data.material =
 									this._materialDatabase[materialName]
 										.material || null;
-								// trigger an update of the geometry and the node
+								// trigger an update of the geometry and its parents
 								data.updateVersion();
-								updateNode = true;
 							}
 						}
 					}
 				}
 			}
 		});
-
-		if (updateNode) node.updateVersion();
 
 		// create the materials that are missing
 		const materialNames = Object.keys(materialsToCreate);
@@ -100,8 +100,6 @@ export class MaterialDatabaseEngine {
 		// create the materials
 		const materials = await Promise.all(promises);
 
-		updateNode = false;
-
 		// assign the created materials to the corresponding geometry data
 		for (let i = 0; i < materialNames.length; i++) {
 			const material = materials[i];
@@ -111,11 +109,8 @@ export class MaterialDatabaseEngine {
 			for (const data of geometryData) {
 				data.material = material;
 				data.updateVersion();
-				updateNode = true;
 			}
 		}
-
-		if (updateNode) node.updateVersion();
 	}
 
 	/**
@@ -135,6 +130,7 @@ export class MaterialDatabaseEngine {
 
 		for (const key in materialDatabaseData) {
 			if (!materialDatabaseData[key]) continue;
+			this.warnOnUnsupportedDefinition(key, materialDatabaseData[key]);
 			if (this._materialDatabase[key]) {
 				if (
 					JSON.stringify(this._materialDatabase[key].definition) !==
@@ -152,5 +148,32 @@ export class MaterialDatabaseEngine {
 		}
 
 		return materialDatabase;
+	}
+
+	/**
+	 * Logs a warning for a definition that cannot be read as intended.
+	 * The definition is still used as before: the material engine creates a
+	 * standard material for it (from its standard properties, if any).
+	 *
+	 * @param key the material name of the definition
+	 * @param definition the definition from the output content
+	 */
+	private warnOnUnsupportedDefinition(key: string, definition: unknown) {
+		if (typeof definition !== "object" || Array.isArray(definition)) {
+			this._logger.warn(
+				`MaterialDatabaseEngine.loadContent: The definition of the material "${key}" is not an object (it is of type ${Array.isArray(definition) ? "array" : typeof definition}), a default standard material is used instead.`,
+			);
+			return;
+		}
+
+		const type = (definition as {type?: unknown}).type;
+		if (
+			type !== undefined &&
+			!Object.values(MATERIAL_TYPE).includes(type as MATERIAL_TYPE)
+		) {
+			this._logger.warn(
+				`MaterialDatabaseEngine.loadContent: The material type "${String(type)}" of the material "${key}" is not supported, a standard material is created from its standard properties instead. Supported types: ${Object.values(MATERIAL_TYPE).join(", ")}.`,
+			);
+		}
 	}
 }

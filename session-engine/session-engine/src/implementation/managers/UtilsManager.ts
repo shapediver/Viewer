@@ -102,6 +102,28 @@ export class UtilsManager {
 	}
 
 	/**
+	 * Makes the node of a result the session node. A node that is already
+	 * the session node in the scene tree (its outputs were replaced in it)
+	 * only gets a new version for itself and its ancestors. Another node
+	 * replaces the session node in the scene tree.
+	 *
+	 * @param newNode The node of the result
+	 */
+	public commitNode(newNode: ITreeNode) {
+		const core = this._sessionEngineCore;
+		if (newNode === core.node && newNode.parent) {
+			if (core.automaticSceneUpdate && core.closed === false)
+				newNode.updateVersion(true, false);
+			return;
+		}
+
+		if (core.automaticSceneUpdate) this.removeFromSceneTree(core.node);
+		core.node = newNode;
+		if (core.automaticSceneUpdate && core.closed === false)
+			this.addToSceneTree(core.node);
+	}
+
+	/**
 	 * Cancels the current process if a new customization request has been made or if the session was closed.
 	 * If the process is cancelled, a TASK_CANCEL event is emitted and the busy mode is removed.
 	 *
