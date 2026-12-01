@@ -68,7 +68,8 @@ export class InteractionManagerUtils {
 						node.data.some(
 							(data) =>
 								data instanceof InteractionData &&
-								data.interactionTypes[interactionType] === true &&
+								data.interactionTypes[interactionType] ===
+									true &&
 								data.restrictedManagers.includes(managerId),
 						);
 				}
@@ -136,18 +137,12 @@ export class InteractionManagerUtils {
 	}
 
 	/**
-	 * Update viewport for node and grouped nodes
+	 * Draw the viewport after an interaction effect was applied or removed.
+	 * The effect has already updated what it changes (see
+	 * `InteractionEffectUtils`): a highlight swaps a material, it does not
+	 * update the node again.
 	 */
-	public static updateViewport(
-		viewport: IViewportApi,
-		node: ITreeNode,
-		groupedNodes?: ITreeNode[],
-		updateNodes: boolean = true,
-	): void {
-		if (updateNodes) viewport.updateNode(node);
-		if (updateNodes && groupedNodes) {
-			groupedNodes.forEach((n) => viewport.updateNode(n));
-		}
+	public static updateViewport(viewport: IViewportApi): void {
 		viewport.render();
 	}
 

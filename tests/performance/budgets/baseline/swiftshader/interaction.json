@@ -1,7 +1,7 @@
 {
 	"final.geometries": 5,
 	"final.programs": 5,
-	"final.textures": 6,
+	"final.textures": 8,
 	"hover.batchBoundsReads": 0,
 	"hover.batchRaycasts": 0,
 	"hover.batchedMeshes": 2,

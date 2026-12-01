@@ -17,10 +17,7 @@ import {
 import {type ISelectEvent} from "../../interfaces/events/ISelectEvent";
 import {INTERACTION_STATE} from "../../interfaces/IInteractionEngine";
 import {type IInteractionFilterOptions} from "../../interfaces/IInteractionManager";
-import {
-	type IInteractionEffect,
-	isPulseEffect,
-} from "../../interfaces/utils/IInteractionEffectUtils";
+import {type IInteractionEffect} from "../../interfaces/utils/IInteractionEffectUtils";
 import {AbstractInteractionManager} from "../AbstractInteractionManager";
 import {InteractionManagerUtils} from "../utils/InteractionManagerUtils";
 
@@ -306,12 +303,7 @@ export class SelectManager extends AbstractInteractionManager {
 		this.#interactionEffectToken = token;
 		this.#groupInteractionEffectToken = groupTokens;
 
-		InteractionManagerUtils.updateViewport(
-			this.viewport,
-			this.#node,
-			this.#groupedNodes,
-			!this.interactionEffect || !isPulseEffect(this.interactionEffect),
-		);
+		InteractionManagerUtils.updateViewport(this.viewport);
 
 		this.#eventEngine.emitEvent(EVENTTYPE.INTERACTION.SELECT_ON, {
 			viewportId: this.viewport.id,
@@ -361,12 +353,7 @@ export class SelectManager extends AbstractInteractionManager {
 		this.#interactionEffectToken = undefined;
 		this.#groupInteractionEffectToken = undefined;
 
-		InteractionManagerUtils.updateViewport(
-			this.viewport!,
-			this.#node!,
-			this.#groupedNodes,
-			!this.interactionEffect || !isPulseEffect(this.interactionEffect),
-		);
+		InteractionManagerUtils.updateViewport(this.viewport!);
 
 		this.#eventEngine.emitEvent(EVENTTYPE.INTERACTION.SELECT_OFF, {
 			viewportId: this.viewport!.id,

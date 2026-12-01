@@ -11,4 +11,4 @@
 - `GeometryData.boundingBox` is already the local AABB. World box: `geometry.boundingBox.clone().applyMatrix(node.worldMatrix)`.
 - Point and line objects get `geometry.boundingBox` and `boundingSphere` from `GeometryData.boundingBox` in `GeometryLoader.createMesh` (not for morph targets), so three.js never walks their vertices at the first culling. A new path that creates points or lines must store them too.
 - Do **not** `clone()` every object and `Box3.setFromObject(clone, true)` per node; that vertex-walked ~6k lines in ~8 s.
-- The viewer does **not** merge line primitives. Each exported line is its own node / `THREE.LineSegments` / draw call. First-frame upload of thousands of them dominates remaining load time; batch in Grasshopper or a dedicated merge pass, not ad-hoc clones.
+- Static line objects that share a `LineBasicMaterial` (aside from color) and a primitive mode are one `BatchedLines` per chunk (SS-10561), as triangle meshes are. A single line object of its kind stays its own `THREE.Line`. Points are not batched. Do not merge line primitives ad hoc with clones.

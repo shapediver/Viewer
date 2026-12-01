@@ -361,9 +361,8 @@ test("SS-10685 point and line objects take their bounds from the glTF data", asy
 
 	// The fixture: 10 point objects and 200 line objects, all drawn.
 	expect(run.pointOrLine, context).toBe(POINT_OBJECTS + LINE_OBJECTS);
-	expect(run.draws, context).toBeGreaterThanOrEqual(
-		POINT_OBJECTS + LINE_OBJECTS,
-	);
+	// The 200 line objects share a material: one batch draws them (SS-10561).
+	expect(run.draws, context).toBeGreaterThanOrEqual(POINT_OBJECTS + 1);
 
 	// Every geometry has a sphere before the first frame.
 	expect(run.withoutSphere, context).toBe(0);

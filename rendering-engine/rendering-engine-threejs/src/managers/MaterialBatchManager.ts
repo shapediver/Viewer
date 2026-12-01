@@ -6,8 +6,14 @@ import {EventEngine, EVENTTYPE} from "@shapediver/viewer.shared.services";
 import {PRIMITIVE_MODE} from "@shapediver/viewer.shared.types";
 import * as THREE from "three";
 import {GemMaterial} from "../materials/GemMaterial";
+import {BatchedLines, type BatchedLinesMode} from "../objects/BatchedLines";
 import {SD_DATA_TYPE, SDObject, setBatchHidden} from "../objects/SDObject";
 import {RenderingEngine} from "../RenderingEngine";
+import {canPatchBatchMaterial, patchBatchRangeShader} from "./batchDrawRanges";
+import {SDBatchedMesh} from "./SDBatchedMesh";
+
+/** A source object of a batch: a triangle mesh, or a line object (SS-10561). */
+type BatchSource = THREE.Mesh | THREE.Line;
 
 /**
  * One three.js batch. Every member uses the same material aside from color,
@@ -40,7 +46,7 @@ interface BatchMember {
 	batch: MaterialBatch;
 	geometryId: number;
 	instanceId: number;
-	mesh: THREE.Mesh;
+	mesh: BatchSource;
 	/** The geometry the batch holds for this member. */
 	buffer: THREE.BufferGeometry;
 	node: ITreeNode;
@@ -55,7 +61,7 @@ interface BatchMember {
 interface BatchEntry {
 	id: string;
 	key: string;
-	mesh: THREE.Mesh;
+	mesh: BatchSource;
 	node: ITreeNode;
 	geometry: GeometryData;
 	vertices: number;
@@ -71,6 +77,14 @@ interface DragBatchEvent {
 const MAX_INSTANCES = 4096;
 const MAX_VERTICES = 1_000_000;
 const MAX_INDICES = 3_000_000;
+/**
+ * A chunk of fewer than this many members whose geometries average at least
+ * `LARGE_MEMBER_VERTICES` vertices stays individual meshes. Batching them
+ * saves a handful of draws, and costs a copy of every index and a vertex
+ * shader that reads the batch textures for every vertex.
+ */
+const FEW_MEMBERS = 8;
+const LARGE_MEMBER_VERTICES = 20_000;
 /** A full chunk grows by this factor, so a series of additions stays linear. */
 const GROWTH = 1.5;
 
@@ -114,8 +128,8 @@ export class MaterialBatchManager {
 	 * Batchable meshes that are alone with their key. They stay meshes until
 	 * a second one with the same key arrives.
 	 */
-	private readonly _lone = new Map<THREE.Mesh, BatchEntry>();
-	private readonly _loneByKey = new Map<string, Set<THREE.Mesh>>();
+	private readonly _lone = new Map<BatchSource, BatchEntry>();
+	private readonly _loneByKey = new Map<string, Set<BatchSource>>();
 	private readonly _orphans = new Set<BatchMember>();
 	/** The nodes the scene updates visited since the last `rebuild`. */
 	private readonly _touched = new Map<string, ITreeNode>();
@@ -131,7 +145,7 @@ export class MaterialBatchManager {
 
 	private _worldMatricesFresh = false;
 	private readonly _batchKeys = new WeakMap<
-		THREE.Mesh,
+		BatchSource,
 		{
 			material: THREE.Material;
 			version: number;
@@ -144,6 +158,10 @@ export class MaterialBatchManager {
 		}
 	>();
 	private _chunkSerial = 0;
+	/** Draw static batches as ranges (SS-10682). */
+	private _drawRanges = true;
+	/** The batch a batch material belongs to: its shader reads that batch's vertex table. */
+	private _rangeMeshes = new WeakMap<THREE.Material, SDBatchedMesh>();
 	private _closed = false;
 
 	constructor(private readonly _renderingEngine: RenderingEngine) {
@@ -177,7 +195,8 @@ export class MaterialBatchManager {
 	 */
 	public releaseMesh(mesh: THREE.Object3D): void {
 		if (this._closed) return;
-		if (mesh instanceof THREE.Mesh) this.forgetLone(mesh);
+		if (mesh instanceof THREE.Mesh || mesh instanceof THREE.Line)
+			this.forgetLone(mesh);
 		const member = this._byMesh.get(mesh);
 		if (!member || member.orphan) return;
 		member.orphan = true;
@@ -256,7 +275,7 @@ export class MaterialBatchManager {
 			if (!matched.has(member)) stale.add(member);
 		this._orphans.clear();
 
-		const released: THREE.Mesh[] = [];
+		const released: BatchSource[] = [];
 		let changed = stale.size > 0;
 		// Batches that lost members. They are checked once the update is done:
 		// a member that is still to be replaced or added can keep one alive.
@@ -300,7 +319,7 @@ export class MaterialBatchManager {
 
 	private signatureKey(entry: BatchEntry): string {
 		if (
-			entry.geometry.effectMaterials.length === 0 &&
+			!entry.geometry.effectMaterialFor(entry.node.id) &&
 			entry.geometry.effectPulses.length === 0
 		)
 			return entry.key;
@@ -356,7 +375,7 @@ export class MaterialBatchManager {
 			this._touched.set(member.node.id, member.node);
 			return;
 		}
-		if (object instanceof THREE.Mesh) {
+		if (object instanceof THREE.Mesh || object instanceof THREE.Line) {
 			const lone = this._lone.get(object);
 			if (lone) this._touched.set(lone.node.id, lone.node);
 		}
@@ -465,7 +484,8 @@ export class MaterialBatchManager {
 		if (!converted) return;
 		// The node is looked at again, so none of its meshes is lone any more.
 		for (const child of converted.children)
-			if (child instanceof THREE.Mesh) this.forgetLone(child);
+			if (child instanceof THREE.Mesh || child instanceof THREE.Line)
+				this.forgetLone(child);
 		for (const data of node.data) {
 			if (!(data instanceof GeometryData)) continue;
 			const mesh = this.findMesh(converted, data);
@@ -476,7 +496,7 @@ export class MaterialBatchManager {
 			// batchable only while it wears one would leave its batch again
 			// when the effect ends.
 			if (
-				(data.effectMaterials.length > 0 ||
+				(data.effectMaterialFor(node.id) ||
 					data.effectPulses.length > 0) &&
 				!this._members.has(id)
 			)
@@ -502,7 +522,7 @@ export class MaterialBatchManager {
 	private findMesh(
 		converted: THREE.Object3D,
 		geometry: GeometryData,
-	): THREE.Mesh | undefined {
+	): BatchSource | undefined {
 		for (const child of converted.children) {
 			if (
 				child.userData.SDtype === SD_DATA_TYPE.GEOMETRY &&
@@ -510,9 +530,11 @@ export class MaterialBatchManager {
 				child.userData.SDversion === geometry.version &&
 				// A removed node keeps its meshes, and its data still points at them.
 				child.userData.removed !== true &&
-				child instanceof THREE.Mesh &&
-				!(child instanceof THREE.InstancedMesh) &&
-				!(child instanceof THREE.SkinnedMesh) &&
+				((child instanceof THREE.Mesh &&
+					!(child instanceof THREE.InstancedMesh) &&
+					!(child instanceof THREE.SkinnedMesh)) ||
+					// Line, LineSegments and LineLoop. Points are not lines.
+					child instanceof THREE.Line) &&
 				child.userData.isInstanced !== true
 			)
 				return child;
@@ -520,9 +542,31 @@ export class MaterialBatchManager {
 		return undefined;
 	}
 
-	private isBatchable(mesh: THREE.Mesh, geometry: GeometryData): boolean {
+	/** The primitive mode of a line object, or null for a mesh. */
+	private lineModeOf(object: BatchSource): BatchedLinesMode | null {
+		if (!(object instanceof THREE.Line)) return null;
+		if (object instanceof THREE.LineLoop) return PRIMITIVE_MODE.LINE_LOOP;
+		if (object instanceof THREE.LineSegments) return PRIMITIVE_MODE.LINES;
+		return PRIMITIVE_MODE.LINE_STRIP;
+	}
+
+	private isBatchable(mesh: BatchSource, geometry: GeometryData): boolean {
 		if (Array.isArray(mesh.material)) return false;
 		if (mesh.material instanceof GemMaterial) return false;
+		const lineMode = this.lineModeOf(mesh);
+		if (lineMode !== null) {
+			// `LineDashedMaterial` has no batching chunks, and the shader of a
+			// batch reads `type`.
+			if (mesh.material.type !== "LineBasicMaterial") return false;
+			if (geometry.mode !== lineMode) return false;
+			if (mesh.material.transparent && mesh.material.depthWrite)
+				return false;
+			if (geometry.morphWeights.length > 0) return false;
+			if (Object.keys(mesh.geometry.morphAttributes).length > 0)
+				return false;
+			if (mesh.geometry.groups.length > 1) return false;
+			return mesh.geometry.getAttribute("position") !== undefined;
+		}
 		// Blended panes that do not write depth batch: the batch sorts its
 		// instances far-to-near and three.js draws their back faces, then
 		// their front faces. A transparent material that writes depth
@@ -546,7 +590,7 @@ export class MaterialBatchManager {
 	 * material ids and the same other properties; the tint lives on the
 	 * instance.
 	 */
-	private batchKey(mesh: THREE.Mesh): string {
+	private batchKey(mesh: BatchSource): string {
 		const material = mesh.material as THREE.Material;
 		// The same string object for an unchanged mesh. Keys are about a
 		// kilobyte, and a new string has to be hashed again each time.
@@ -565,6 +609,8 @@ export class MaterialBatchManager {
 		const key = [
 			this.materialKey(material),
 			this.geometryKey(mesh.geometry),
+			// Lines, strips and loops never share a batch.
+			this.lineModeOf(mesh) ?? "mesh",
 			mesh.renderOrder,
 			mesh.castShadow ? 1 : 0,
 			mesh.receiveShadow ? 1 : 0,
@@ -694,13 +740,13 @@ export class MaterialBatchManager {
 	}
 
 	private build(chunks: BatchEntry[][]): void {
-		const released: THREE.Mesh[] = [];
+		const released: BatchSource[] = [];
 		for (const chunk of chunks) {
 			// One mesh is already one draw. A single transmissive shell
 			// (the amber around the insect) must stay a mesh. Several
 			// panes that share a transmissive material still batch:
 			// separate transmission draws stack and darken the volume.
-			if (chunk.length < 2) {
+			if (chunk.length < 2 || this.isFewLarge(chunk)) {
 				for (const entry of chunk) this.rememberLone(entry);
 				continue;
 			}
@@ -730,12 +776,31 @@ export class MaterialBatchManager {
 				vertices += entry.vertices;
 				indices += entry.indices;
 			}
-			const batchMesh = new THREE.BatchedMesh(
-				chunk.length,
-				vertices,
-				indexed ? indices : 1,
-				batchMaterial,
-			);
+			const lineMode = this.lineModeOf(chunk[0].mesh);
+			let batchMesh: THREE.BatchedMesh;
+			if (lineMode !== null) {
+				// One range per member: a strip or a loop must not join the next
+				// member, so the range shader of SDBatchedMesh is not used.
+				batchMesh = new BatchedLines(
+					lineMode,
+					chunk.length,
+					vertices,
+					indexed ? indices : 1,
+					batchMaterial,
+				) as unknown as THREE.BatchedMesh;
+			} else {
+				const rangeMesh = new SDBatchedMesh(
+					chunk.length,
+					vertices,
+					indexed ? indices : 1,
+					batchMaterial,
+				);
+				rangeMesh.useRanges = this._drawRanges;
+				// The polymorphic `this` of its overrides keeps TypeScript from
+				// seeing the subclass as a BatchedMesh.
+				batchMesh = rangeMesh as unknown as THREE.BatchedMesh;
+				this._rangeMeshes.set(batchMaterial, rangeMesh);
+			}
 			batchMesh.name = "materialBatch";
 			batchMesh.frustumCulled = false;
 			this.applyDrawOrder(batchMesh);
@@ -777,12 +842,25 @@ export class MaterialBatchManager {
 			this._renderingEngine.renderingManager.requestCompile(mesh);
 	}
 
+	/** A few large meshes: a batch would save draws that cost nothing here. */
+	private isFewLarge(chunk: BatchEntry[]): boolean {
+		if (chunk.length >= FEW_MEMBERS) return false;
+		const unique = new Set<THREE.BufferGeometry>();
+		let vertices = 0;
+		for (const entry of chunk) {
+			if (unique.has(entry.mesh.geometry)) continue;
+			unique.add(entry.mesh.geometry);
+			vertices += entry.vertices;
+		}
+		return vertices / unique.size >= LARGE_MEMBER_VERTICES;
+	}
+
 	/**
 	 * A batch of one mesh is one draw already, and it hides the source mesh
 	 * (see the rule on single transmissive shells). The member goes back to
 	 * being a mesh that waits for a partner.
 	 */
-	private dissolve(batch: MaterialBatch, released: THREE.Mesh[]): void {
+	private dissolve(batch: MaterialBatch, released: BatchSource[]): void {
 		const entries = [...batch.members].map((member) =>
 			this.entryOfMember(member),
 		);
@@ -976,6 +1054,7 @@ export class MaterialBatchManager {
 	private markDrawListStale(mesh: THREE.BatchedMesh): void {
 		(mesh as unknown as {_visibilityChanged: boolean})._visibilityChanged =
 			true;
+		if (mesh instanceof SDBatchedMesh) mesh.listVersion++;
 	}
 
 	private deleteGeometry(batch: MaterialBatch, geometryId: number): void {
@@ -994,7 +1073,7 @@ export class MaterialBatchManager {
 	private rebuildChunk(
 		batch: MaterialBatch,
 		replacements: Map<BatchMember, BatchEntry>,
-		released: THREE.Mesh[],
+		released: BatchSource[],
 	): void {
 		const entries: BatchEntry[] = [];
 		for (const member of batch.members) {
@@ -1071,7 +1150,7 @@ export class MaterialBatchManager {
 		meshes.add(entry.mesh);
 	}
 
-	private forgetLone(mesh: THREE.Mesh): void {
+	private forgetLone(mesh: BatchSource): void {
 		const entry = this._lone.get(mesh);
 		if (!entry) return;
 		this._lone.delete(mesh);
@@ -1110,11 +1189,23 @@ export class MaterialBatchManager {
 				shader.uniforms.lightSizeUV = {value: 0};
 				shader.uniforms.blending = {value: 0};
 			}
+			if (canPatchBatchMaterial(batchMaterial)) {
+				const mesh = this._rangeMeshes.get(batchMaterial);
+				if (mesh) {
+					patchBatchRangeShader(shader);
+					shader.uniforms.sdVertexMembers = mesh.vertexMembersUniform;
+				}
+			}
 			batchMaterial.userData.shader = shader;
 			if (source.userData.shader === shader) {
 				if (previous === undefined) delete source.userData.shader;
 				else source.userData.shader = previous;
 			}
+		};
+		// The patched shader is another program than the stock one.
+		const programKey = batchMaterial.customProgramCacheKey;
+		batchMaterial.customProgramCacheKey = function (this: THREE.Material) {
+			return `${programKey.call(this)}|sdRanges`;
 		};
 		if (
 			"color" in batchMaterial &&
@@ -1135,7 +1226,13 @@ export class MaterialBatchManager {
 	 * an opaque batch. That is vertex work only: the rasterizer clips them.
 	 */
 	private applyDrawOrder(mesh: THREE.BatchedMesh): void {
-		const transparent = (mesh.material as THREE.Material).transparent;
+		// A batch drawn as ranges keeps a fixed order for blended members
+		// too. Its passes without the range shader (shadow depth, effects)
+		// then stay cheap. With the switch off, a blended batch is sorted
+		// and culled per member, as before SS-10682.
+		const ranges = mesh instanceof SDBatchedMesh && mesh.drawsRanges;
+		const transparent =
+			!ranges && (mesh.material as THREE.Material).transparent;
 		if (
 			mesh.sortObjects === transparent &&
 			mesh.perObjectFrustumCulled === transparent
@@ -1193,13 +1290,14 @@ export class MaterialBatchManager {
 		if (this._dragged.has(member.node.id)) return true;
 		if (this._held.has(member.node.id)) return true;
 		if (this._lightSources.has(member.node.id)) return true;
-		if (member.geometry.effectMaterials.length > 0) return true;
+		if (member.geometry.effectMaterialFor(member.node.id)) return true;
 		if (member.geometry.effectPulses.length > 0) return true;
 		if (member.geometry.morphWeights.length > 0) return true;
 		if (Object.keys(member.mesh.geometry.morphAttributes).length > 0)
 			return true;
 		if (Array.isArray(member.mesh.material)) return true;
-		if (this.mirrored(member.mesh)) return true;
+		if (member.mesh instanceof THREE.Mesh && this.mirrored(member.mesh))
+			return true;
 		return this.batchKey(member.mesh) !== member.batch.key;
 	}
 
@@ -1262,7 +1360,7 @@ export class MaterialBatchManager {
 	 */
 	private removeMembers(
 		members: Set<BatchMember>,
-		released: THREE.Mesh[],
+		released: BatchSource[],
 		shrunk: Set<MaterialBatch>,
 	): void {
 		if (members.size === 0) return;
@@ -1308,7 +1406,7 @@ export class MaterialBatchManager {
 	}
 
 	/** Remove a member from the lookups. Its source mesh is drawn again. */
-	private forget(member: BatchMember, released: THREE.Mesh[]): void {
+	private forget(member: BatchMember, released: BatchSource[]): void {
 		member.batch.members.delete(member);
 		this._members.delete(member.id);
 		this._orphans.delete(member);
@@ -1328,7 +1426,7 @@ export class MaterialBatchManager {
 	}
 
 	/** Dispose one chunk. Its members' meshes are drawn on their own again. */
-	private disposeBatch(batch: MaterialBatch, released: THREE.Mesh[]): void {
+	private disposeBatch(batch: MaterialBatch, released: BatchSource[]): void {
 		for (const member of [...batch.members]) this.forget(member, released);
 		this.root.remove(batch.mesh);
 		this.disposeBatchMesh(batch.mesh);
@@ -1344,7 +1442,22 @@ export class MaterialBatchManager {
 		}
 	}
 
+	/** Draw batches as ranges of neighbouring members (default), or per member as before. */
+	public get drawRanges(): boolean {
+		return this._drawRanges;
+	}
+
+	public setDrawRanges(on: boolean): void {
+		if (this._drawRanges === on) return;
+		this._drawRanges = on;
+		for (const batch of this._batches) {
+			if (batch.mesh instanceof SDBatchedMesh) batch.mesh.useRanges = on;
+			this.applyDrawOrder(batch.mesh);
+		}
+	}
+
 	private disposeBatchMesh(mesh: THREE.BatchedMesh): void {
+		if (mesh instanceof SDBatchedMesh) mesh.disposeRangeTextures();
 		const textures = mesh as THREE.BatchedMesh & {
 			_matricesTexture: {dispose(): void} | null;
 			_colorsTexture: {dispose(): void} | null;

@@ -34,7 +34,7 @@
 	"cameraMove.materialsCreated": 0,
 	"final.geometries": 5,
 	"final.programs": 15,
-	"final.textures": 21,
+	"final.textures": 25,
 	"idle.renderCalls": 0,
 	"load.programsCompiledInRender": 7,
 	"oneNodeChange.batchesRebuilt": 0,
