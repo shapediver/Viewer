@@ -496,9 +496,12 @@ export class InstanceGroupManager {
 	public setMaterialOverride(
 		geometryId: string,
 		material: THREE.Material,
+		nodeKey?: string,
 	): void {
-		const effectKey = MATERIAL_OVERRIDE_PREFIX + geometryId;
-		for (const nodeId of this._nodeKeysByGeometry.get(geometryId) ?? []) {
+		for (const nodeId of this._occurrenceKeys(geometryId, nodeKey)) {
+			// one effect per occurrence, so a node-less and a per-node call
+			// add and remove the same key
+			const effectKey = MATERIAL_OVERRIDE_PREFIX + nodeId;
 			const instanceHash = this._nodeToHash.get(nodeId);
 			const group = instanceHash
 				? this._groups.get(instanceHash)
@@ -522,7 +525,7 @@ export class InstanceGroupManager {
 					effectMesh.material = material;
 					this._trackMaterial(
 						material,
-						`gpu-instance/${group.groupKey}/${MATERIAL_OVERRIDE_PREFIX}${geometryId}`,
+						`gpu-instance/${group.groupKey}/${effectKey}`,
 					);
 					(effectMesh.material as THREE.Material).needsUpdate = true;
 					this._renderingEngine.renderingManager.requestCompile(
@@ -548,6 +551,21 @@ export class InstanceGroupManager {
 				: undefined;
 			if (group) this._setNodeColor(group, nodeId, rgb);
 		}
+	}
+
+	/** The occurrences of a GeometryData: one when a node key is given, else all. */
+	private _occurrenceKeys(
+		geometryId: string,
+		nodeKey?: string,
+	): Iterable<string> {
+		const keys = this._nodeKeysByGeometry.get(geometryId);
+		if (nodeKey === undefined) return keys ?? [];
+		return keys?.has(nodeKey) ? [nodeKey] : [];
+	}
+
+	/** Whether the occurrence of the geometry under the node key is registered. */
+	public hasOccurrence(geometryId: string, nodeKey: string): boolean {
+		return this._nodeKeysByGeometry.get(geometryId)?.has(nodeKey) ?? false;
 	}
 
 	public hasGeometry(geometryId: string): boolean {
@@ -588,9 +606,9 @@ export class InstanceGroupManager {
 	}
 
 	/** Remove a per-occurrence material override set via setMaterialOverride. */
-	public clearMaterialOverride(geometryId: string): void {
-		const effectKey = MATERIAL_OVERRIDE_PREFIX + geometryId;
-		for (const nodeId of this._nodeKeysByGeometry.get(geometryId) ?? []) {
+	public clearMaterialOverride(geometryId: string, nodeKey?: string): void {
+		for (const nodeId of this._occurrenceKeys(geometryId, nodeKey)) {
+			const effectKey = MATERIAL_OVERRIDE_PREFIX + nodeId;
 			const instanceHash = this._nodeToHash.get(nodeId);
 			const group = instanceHash
 				? this._groups.get(instanceHash)
@@ -647,8 +665,9 @@ export class InstanceGroupManager {
 	public hasOccurrenceMaterialChanged(
 		geometryId: string,
 		materialId: string | undefined,
+		nodeKey?: string,
 	): boolean {
-		for (const nodeId of this._nodeKeysByGeometry.get(geometryId) ?? []) {
+		for (const nodeId of this._occurrenceKeys(geometryId, nodeKey)) {
 			const instanceHash = this._nodeToHash.get(nodeId);
 			const group = instanceHash
 				? this._groups.get(instanceHash)

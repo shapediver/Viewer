@@ -226,22 +226,21 @@ export class GeometryLoader implements ILoader {
 			);
 
 		// Apply/remove the per-occurrence interaction material.
-		if (geometry.effectMaterials.length > 0) {
+		const occurrenceKey = `${parentNode.id}:${geometry.id}`;
+		const occurrenceEffect = geometry.effectMaterialFor(parentNode.id);
+		if (occurrenceEffect) {
 			const effectMaterial = this._renderingEngine.materialLoader
-				.load(
-					geometry.effectMaterials[
-						geometry.effectMaterials.length - 1
-					].material,
-					materialSettings,
-				)
+				.load(occurrenceEffect, materialSettings)
 				.clone();
 			this._renderingEngine.instanceGroupManager.setMaterialOverride(
 				geometry.id,
 				effectMaterial,
+				occurrenceKey,
 			);
 		} else {
 			this._renderingEngine.instanceGroupManager.clearMaterialOverride(
 				geometry.id,
+				occurrenceKey,
 			);
 			// Color-only variants keep unique material ids; instanceColor
 			// already carries the tint. Override only when this occurrence's
@@ -251,6 +250,7 @@ export class GeometryLoader implements ILoader {
 				this._renderingEngine.instanceGroupManager.hasOccurrenceMaterialChanged(
 					geometry.id,
 					incomingMaterialData.id,
+					occurrenceKey,
 				)
 			) {
 				const overrideMaterial = this._renderingEngine.materialLoader
@@ -259,6 +259,7 @@ export class GeometryLoader implements ILoader {
 				this._renderingEngine.instanceGroupManager.setMaterialOverride(
 					geometry.id,
 					overrideMaterial,
+					occurrenceKey,
 				);
 			}
 		}
@@ -289,10 +290,12 @@ export class GeometryLoader implements ILoader {
 		instanceData?: InstanceData,
 	): GeometryType {
 		let incomingMaterialData: IMaterialAbstractData | null;
-		if (geometry.effectMaterials.length > 0) {
-			incomingMaterialData =
-				geometry.effectMaterials[geometry.effectMaterials.length - 1]
-					.material;
+		const effectMaterial =
+			geometry.effectMaterials.length > 0
+				? geometry.effectMaterialFor(parentNode.id)
+				: undefined;
+		if (effectMaterial) {
+			incomingMaterialData = effectMaterial;
 		} else if (this._renderingEngine.type === RENDERER_TYPE.ATTRIBUTES) {
 			incomingMaterialData = geometry.attributeMaterial;
 		} else {
@@ -374,7 +377,10 @@ export class GeometryLoader implements ILoader {
 			this._releasedMeshes.delete(threeGeometryObject);
 			// removeData flagged it. It is in use again.
 			delete threeGeometryObject.userData.removed;
-			threeGeometryObject.material = material;
+			// A mesh that sits under another node is cloned for this one:
+			// its material belongs to the other node's occurrence.
+			if (!this.sitsUnderOtherNode(threeGeometryObject, parentNode))
+				threeGeometryObject.material = material;
 
 			// Conventional InstancedMeshes are still used for explicit InstanceData.
 			// Attribute rendering must not multiply its material by their stale colors.
@@ -420,7 +426,11 @@ export class GeometryLoader implements ILoader {
 			}
 		}
 
-		this.applyMaterial(threeGeometryObject, material);
+		if (
+			!cachedGeometry ||
+			!this.sitsUnderOtherNode(threeGeometryObject, parentNode)
+		)
+			this.applyMaterial(threeGeometryObject, material);
 		this.syncGemNormalMap(threeGeometryObject);
 		// the cached material can show another map than the one just prepared
 		// for this geometry, then nothing holds the prepared one
@@ -435,6 +445,16 @@ export class GeometryLoader implements ILoader {
 		]);
 
 		return threeGeometryObject;
+	}
+
+	private sitsUnderOtherNode(
+		object: THREE.Object3D,
+		node: ITreeNode,
+	): boolean {
+		return (
+			object.parent !== null &&
+			object.parent !== node.convertedObject[this._renderingEngine.id]
+		);
 	}
 
 	public loadPrimitive(primitive: IPrimitiveData): THREE.BufferGeometry {
@@ -708,12 +728,12 @@ export class GeometryLoader implements ILoader {
 	public isMaterialReplaced(
 		geometry: GeometryData,
 		object: THREE.Object3D,
+		nodeId?: string,
 	): boolean {
 		let source: IMaterialAbstractData | null;
-		if (geometry.effectMaterials.length > 0) {
-			source =
-				geometry.effectMaterials[geometry.effectMaterials.length - 1]
-					.material;
+		const effectMaterial = geometry.effectMaterialFor(nodeId);
+		if (effectMaterial) {
+			source = effectMaterial;
 		} else if (this._renderingEngine.type === RENDERER_TYPE.ATTRIBUTES) {
 			source = geometry.attributeMaterial;
 		} else {
@@ -820,7 +840,17 @@ export class GeometryLoader implements ILoader {
 		this._releasedMeshes.add(object);
 	}
 
-	public updateGeometryMaterial(geometry: GeometryData): void {
+	/**
+	 * @param node The node whose occurrence of the geometry changed. Without
+	 * it, every occurrence is updated and only effects that were pushed
+	 * without a node are shown.
+	 */
+	public updateGeometryMaterial(
+		geometry: GeometryData,
+		node?: ITreeNode,
+	): void {
+		const occurrenceKey = node ? `${node.id}:${geometry.id}` : undefined;
+		const effectMaterial = geometry.effectMaterialFor(node?.id);
 		// Instanced-data meshes carry an InstanceData suffix in their cache key.
 		const cacheKey = geometry.id + "_" + geometry.version;
 		let cached = this._geometryCache[cacheKey];
@@ -834,10 +864,8 @@ export class GeometryLoader implements ILoader {
 		}
 
 		let incomingMaterialData: IMaterialAbstractData | null;
-		if (geometry.effectMaterials.length > 0) {
-			incomingMaterialData =
-				geometry.effectMaterials[geometry.effectMaterials.length - 1]
-					.material;
+		if (effectMaterial) {
+			incomingMaterialData = effectMaterial;
 		} else if (this._renderingEngine.type === RENDERER_TYPE.ATTRIBUTES) {
 			incomingMaterialData = geometry.attributeMaterial;
 		} else {
@@ -852,6 +880,15 @@ export class GeometryLoader implements ILoader {
 					geometry.instanceHash,
 				);
 			if (!instanceMesh) return;
+			// this node holds no occurrence of the geometry
+			if (
+				occurrenceKey &&
+				!this._renderingEngine.instanceGroupManager.hasOccurrence(
+					geometry.id,
+					occurrenceKey,
+				)
+			)
+				return;
 
 			const attributes = instanceMesh.geometry.attributes;
 			const instancedMaterialSettings = {
@@ -871,7 +908,7 @@ export class GeometryLoader implements ILoader {
 			// a non-opaque attribute material, which needs its own transparent
 			// batch instead of poisoning the group's shared material.
 			if (
-				geometry.effectMaterials.length > 0 ||
+				effectMaterial ||
 				(this._renderingEngine.type === RENDERER_TYPE.ATTRIBUTES &&
 					(incomingMaterialData?.opacity ?? 1) < 1)
 			) {
@@ -884,12 +921,14 @@ export class GeometryLoader implements ILoader {
 				this._renderingEngine.instanceGroupManager.setMaterialOverride(
 					geometry.id,
 					overrideMaterial,
+					occurrenceKey,
 				);
 				this.updateInstancedPulse(geometry);
 				return;
 			}
 			this._renderingEngine.instanceGroupManager.clearMaterialOverride(
 				geometry.id,
+				occurrenceKey,
 			);
 
 			// Attribute visualization carries per-occurrence flat colors via
@@ -948,6 +987,7 @@ export class GeometryLoader implements ILoader {
 				this._renderingEngine.instanceGroupManager.hasOccurrenceMaterialChanged(
 					geometry.id,
 					incomingMaterialData.id,
+					occurrenceKey,
 				)
 			) {
 				const overrideMaterial = this._renderingEngine.materialLoader
@@ -956,6 +996,7 @@ export class GeometryLoader implements ILoader {
 				this._renderingEngine.instanceGroupManager.setMaterialOverride(
 					geometry.id,
 					overrideMaterial,
+					occurrenceKey,
 				);
 			} else {
 				this._renderingEngine.instanceGroupManager.updateNodeColor(
@@ -1002,11 +1043,18 @@ export class GeometryLoader implements ILoader {
 			gemShapeKey,
 		);
 
-		const geometryObjects = this._geometryObjects.get(geometry) ?? [
-			cached.obj,
-		];
+		const allObjects = this._geometryObjects.get(geometry) ?? [cached.obj];
+		// One GeometryData can sit under several nodes. The material change
+		// belongs to the occurrence under the given node only.
+		const nodeObject = node?.convertedObject[this._renderingEngine.id];
+		const geometryObjects = node
+			? [...allObjects].filter(
+					(object) => !!nodeObject && object.parent === nodeObject,
+				)
+			: allObjects;
+		for (const object of allObjects)
+			this._renderingEngine.pulseEffectManager.clear(object);
 		geometryObjects.forEach((geometryObject) => {
-			this._renderingEngine.pulseEffectManager.clear(geometryObject);
 			this.applyMaterial(geometryObject, material);
 			geometryObject.receiveShadow =
 				material instanceof GemMaterial
@@ -1021,10 +1069,7 @@ export class GeometryLoader implements ILoader {
 		for (const geometryObject of geometryObjects)
 			this.syncGemNormalMap(geometryObject);
 		if (preparedGemMapKey) this.freeGemNormalMapIfUnused(preparedGemMapKey);
-		this._renderingEngine.pulseEffectManager.update(
-			geometry,
-			geometryObjects,
-		);
+		this._renderingEngine.pulseEffectManager.update(geometry, allObjects);
 		for (const geometryObject of geometryObjects)
 			this._renderingEngine.materialBatchManager.syncObject(
 				geometryObject,

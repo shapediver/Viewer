@@ -255,6 +255,7 @@ export class SceneTreeManager implements IManager {
 		isVisibleInHierarchy: boolean = true,
 	): void {
 		let dataChild: THREE.Object3D | undefined;
+		let cloned = false;
 		if (this._newRendererType && filter.transformationOnly === false) {
 			const staleObjects = convertedObject.children.filter(
 				(child) =>
@@ -355,10 +356,12 @@ export class SceneTreeManager implements IManager {
 								this._renderingEngine.geometryLoader.isMaterialReplaced(
 									geometryData,
 									existingGeometry,
+									treeNode.id,
 								)
 							) {
 								this._renderingEngine.geometryLoader.updateGeometryMaterial(
 									geometryData,
+									treeNode,
 								);
 								this._renderingEngine.renderingManager.requestCompile(
 									existingGeometry,
@@ -397,6 +400,7 @@ export class SceneTreeManager implements IManager {
 									// Object3D.clone JSON.stringifies userData.
 									// batchedMesh points at the batch, which
 									// points back through its node list.
+									cloned = true;
 									const original = dataChild;
 									const batchedMesh =
 										original.userData.batchedMesh;
@@ -434,6 +438,16 @@ export class SceneTreeManager implements IManager {
 							dataChild.userData.SDid = treeNodeData.id;
 							dataChild.userData.SDversion = treeNodeData.version;
 							convertedObject.add(dataChild);
+							// A clone copied the material of another node's
+							// occurrence: show the one of this node.
+							if (
+								cloned &&
+								geometryData.effectMaterials.length > 0
+							)
+								this._renderingEngine.geometryLoader.updateGeometryMaterial(
+									geometryData,
+									treeNode,
+								);
 							this._renderingEngine.renderingManager.requestCompile(
 								dataChild,
 							);
