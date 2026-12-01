@@ -10,13 +10,7 @@ import {
 import {openViewer, type SceneVariant} from "../fixtures/probe";
 import {installOutputs} from "../fixtures/sessionOutputs";
 import base from "../playwright.config";
-import {
-	createScene,
-	isSoftwareRenderer,
-	settle,
-	SETTLE_MS,
-	UPDATE,
-} from "./harness";
+import {createScene, isSoftwareRenderer, settle, UPDATE} from "./harness";
 
 /**
  * Leak test (SS-10582). Users change parameters many times in one visit, so
@@ -39,6 +33,13 @@ import {
  * computations: 100 by default, 40 on a software renderer. 100 took 5 minutes
  * on SwiftShader on a fast desktop, and the CI budgets job (20 minutes, about
  * 5.5 of them used by the other budgets) runs on slower machines.
+ *
+ * Each computation runs a short soft-shadow fade (`LEAK_FADE_MS`) instead of
+ * the viewer's 1.5 s one (SS-10699). With shadows and ambient occlusion the
+ * full fade draws 98 frames per computation, and 100 computations did not fit
+ * the time limit while other work ran on the machine. The short fade still
+ * runs every step of the fade, in 11 frames. Every computation must draw as
+ * many frames as computation 10 and then stop drawing.
  */
 
 function computationCount(software: boolean) {
@@ -57,6 +58,19 @@ const HEAP_TOLERANCE = {bytes: 1024 * 1024, share: 0.01};
  * 6 KB per computation at the default count.
  */
 const HEAP_TREND_BYTES = 256 * 1024;
+/**
+ * Soft-shadow fade of the viewport during the run, in ms (the viewer's default
+ * is 1500). Not 0: a fade of 0 draws only the settled frame and skips the
+ * per-frame updates of the fade.
+ */
+const LEAK_FADE_MS = 100;
+/**
+ * Fake time per settle pass of a computation: the beauty delay (50 ms), the
+ * fade (`LEAK_FADE_MS`) and a margin.
+ */
+const LEAK_SETTLE_MS = 500;
+/** Fake time after a computation in which the viewer must not draw. */
+const SETTLED_CHECK_MS = 200;
 
 /**
  * V8 without its optimizing compilers. Over the run they keep compiling more
@@ -93,7 +107,8 @@ async function hoverOnce(page: Page) {
 	await page.clock.runFor(100);
 }
 
-async function compute(page: Page) {
+/** Runs one computation and returns the number of frames it drew. */
+async function compute(page: Page, computation: number) {
 	await page.evaluate((i) => (window as any).__update.prepare(i), OUTPUT);
 	await page.evaluate((i) => (window as any).__update.replace(i), OUTPUT);
 	// Until settled: shader compiles, the beauty render and the blend.
@@ -101,11 +116,24 @@ async function compute(page: Page) {
 		await page.waitForFunction(() =>
 			(window as any).__probe.programsReady(),
 		);
-		await page.clock.runFor(SETTLE_MS);
+		await page.clock.runFor(LEAK_SETTLE_MS);
 	}
+	const frames: number = await page.evaluate(
+		() => (window as any).__probe.frames().length,
+	);
 	// The probe keeps a record of every pass drawn; drop it, it is not the
 	// viewer's memory.
 	await page.evaluate(() => (window as any).__probe.reset());
+	// A computation that still draws has not settled: the next one would
+	// start in the middle of its fade. A program still compiling holds frames
+	// back in real time; wait for it, so the check does not depend on the
+	// speed of the driver.
+	await page.waitForFunction(() => (window as any).__probe.programsReady());
+	await page.clock.runFor(SETTLED_CHECK_MS);
+	expect(
+		await page.evaluate(() => (window as any).__probe.frames().length),
+		`computation ${computation} still draws ${SETTLED_CHECK_MS} ms after its settle time: it did not settle within 2 x ${LEAK_SETTLE_MS} ms`,
+	).toBe(0);
 	// The tree nodes of the replaced output are garbage now. Collect them
 	// before the next computation: the viewer's classes keep their private
 	// fields in WeakMaps (one per field, TypeScript's ES2015 output), and V8
@@ -113,6 +141,7 @@ async function compute(page: Page) {
 	// several computations grows them by megabytes that no reading can tell
 	// apart from a leak (SS-10613).
 	await collectGarbage(page);
+	return frames;
 }
 
 async function snapshot(page: Page) {
@@ -170,13 +199,40 @@ for (const variant of VARIANTS) {
 		});
 		await settle(page);
 		await hoverOnce(page);
+		// After `settle`: the settings the viewer loads with the scene set the
+		// fade back to its default.
+		await page.evaluate((ms) => {
+			(window as any).__probe.viewport.beautyRenderBlendingDuration = ms;
+		}, LEAK_FADE_MS);
 
 		const midpoint = Math.round((CHECKPOINT + COMPUTATIONS) / 2);
 		let warm: Awaited<ReturnType<typeof snapshot>> | undefined;
 		let mid: Awaited<ReturnType<typeof snapshot>> | undefined;
+		let warmFrames = 0;
 		for (let computation = 1; computation <= COMPUTATIONS; computation++) {
-			await compute(page);
-			if (computation === CHECKPOINT) warm = await snapshot(page);
+			const frames = await compute(page, computation);
+			if (computation === CHECKPOINT) {
+				warmFrames = frames;
+				warm = await snapshot(page);
+				const line = `${variant.id}: ${frames} frames per computation`;
+				console.log(line);
+				test.info().annotations.push({
+					type: "frames",
+					description: line,
+				});
+				// With shadows and ambient occlusion the fade draws more than
+				// the settled frame; without them nothing fades.
+				if (variant.shadows || variant.ssao)
+					expect(
+						frames,
+						"the fade drew no frames after the settled one",
+					).toBeGreaterThan(1);
+			}
+			if (computation > CHECKPOINT)
+				expect(
+					frames,
+					`computation ${computation} drew another number of frames than computation ${CHECKPOINT}`,
+				).toBe(warmFrames);
 			if (computation === midpoint) mid = await snapshot(page);
 		}
 		const last = await snapshot(page);
