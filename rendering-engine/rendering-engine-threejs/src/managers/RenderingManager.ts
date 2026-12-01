@@ -2446,6 +2446,10 @@ export class RenderingManager implements IManager {
 		// settled look, and the countdown only sends the event. Changes in a
 		// row (a drag) restart it, so the event comes once at their end.
 		if (!this.stillFramesChange()) this.startBeautyRendering();
+		// SS-10687: this call asks for a frame. When nothing fades, the beauty
+		// rendering has started above, and its first tick must draw (the
+		// settled look); the first tick of a real fade does not.
+		this._beautyFadeLastStep = -1;
 		this.startBeautyRenderCountdown();
 	}
 
