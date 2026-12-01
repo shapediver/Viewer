@@ -101,6 +101,13 @@ export const JewelryDefaults: () => ISettings = () => {
 						// refined hit: in gaps and grooves the refined hit lands on
 						// the nearby dark walls (SS-10692)
 						refineHits: false,
+						// marched on the screen over a ray of one scene radius,
+						// with a depth tolerance of an eighth of the ray: on
+						// close-ups the prongs reflect in the gallery as wide
+						// bands, not as thin lines (SS-10730)
+						tracer: "screen",
+						distance: 5,
+						thickness: 0.625,
 						enableOnMobile: false,
 					},
 					type: "ssr",
