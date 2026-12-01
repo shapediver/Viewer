@@ -297,6 +297,9 @@ const VIEWPORT_SETTERS: {
 	viewport.contactShadowBlur = 3.5;
 	viewport.contactShadowDarkness = 1.5;
 	viewport.contactShadowOpacity = 0.6;
+	// No soft shadow fades in here, so the still image is refined right after
+	// the camera stops instead of after the fade time.
+	viewport.beautyRenderBlendingDuration = 0;
 	// all rendering options: the values of the preset and the URL parameters
 	apply(
 		CONTROLS.map((c) => c.id),
@@ -305,6 +308,8 @@ const VIEWPORT_SETTERS: {
 
 	if (viewport.camera?.type === SDV.CAMERA_TYPE.PERSPECTIVE)
 		(<SDV.IPerspectiveCameraApi>viewport.camera).fov = 25;
+	// the ring turns as far per mouse movement as in the reference
+	if (viewport.camera) viewport.camera.rotationSpeed = 2;
 
 	// Comparison shots, selected with `?shot=<name>` or the camera buttons of
 	// the panel. They are defined relative to the bounding box of the ring
