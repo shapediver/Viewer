@@ -23,6 +23,11 @@ export class SessionOutputData
 
 	// #region Public Getters And Setters (2)
 
+	/** @internal Output information is not drawn by WebGL: no change kind. */
+	public get changeKind(): undefined {
+		return undefined;
+	}
+
 	public get responseOutput(): ResOutput {
 		return this.#responseOutput;
 	}

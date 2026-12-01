@@ -210,8 +210,11 @@ export interface IPostProcessingApi {
 	 * Returns `undefined` if no effect is built for the token: the effect is
 	 * skipped on this device (for example screen-space reflections on mobile
 	 * without `enableOnMobile`, or HBAO and SSAO on WebGL 1), the post-processing
-	 * passes are not built (before the scene has content, or on mobile with
-	 * `enablePostProcessingOnMobile` set to false), or the token is unknown.
+	 * passes are not built (before the scene has content, on mobile with
+	 * `enablePostProcessingOnMobile` set to false, or with
+	 * {@link manualPostProcessing}), or the token is unknown. This also holds
+	 * when the switch is changed at runtime: the effects built before are
+	 * disposed, and built again when the post-processing is turned back on.
 	 *
 	 * Note: The post-processing API is still WIP. Breaking changes are to be expected.
 	 *
