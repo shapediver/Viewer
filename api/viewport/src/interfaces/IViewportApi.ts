@@ -456,6 +456,14 @@ export interface IViewportApi {
 	 */
 	readonly sceneState: ISceneState;
 	/**
+	 * How the shadow of a light is filtered. (default: "smooth")
+	 * "smooth": the shadow edge is smoothed (3×3 filter, 16 shadow-map reads per pixel).
+	 * "hard": one shadow-map read per pixel, like plain three.js. The shadow edge is aliased, and
+	 * {@link softShadows} has no effect. The shader programs are smaller and faster to compile.
+	 * Changing it rebuilds the shader programs once. No effect when {@link shadows} is off.
+	 */
+	shadowFilter: "smooth" | "hard";
+	/**
 	 * Option to enable / disable rendering of shadows. (default: true)
 	 */
 	shadows: boolean;

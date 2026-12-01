@@ -54,6 +54,11 @@ export class GroundPlane implements IEnvironmentGeometry {
 		this.assignGroundPlaneColor(value);
 	}
 
+	/** The object that holds the ground plane. */
+	public get object(): SDObject {
+		return this._groundPlaneObject;
+	}
+
 	public get visible(): boolean {
 		return this._groundPlane.visible;
 	}

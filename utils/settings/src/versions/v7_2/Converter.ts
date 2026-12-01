@@ -62,6 +62,8 @@ export const OLD_LOOK_V7_2 = {
 	ambientOcclusionWhileMoving: true,
 	/** `rendering.softShadowsWhileMoving` */
 	softShadowsWhileMoving: true,
+	/** `rendering.shadowFilter` */
+	shadowFilter: "smooth",
 	/** `rendering.maximumRenderingSize` */
 	maximumRenderingSize: {width: 1920, height: 1080},
 	/** `rendering.maximumRenderingSizeMobile` */
@@ -132,6 +134,8 @@ export const convertFromPrevious = (
 			softShadowsWhileMoving:
 				oldRendering.softShadowsWhileMoving ??
 				OLD_LOOK_V7_2.softShadowsWhileMoving,
+			shadowFilter:
+				oldRendering.shadowFilter ?? OLD_LOOK_V7_2.shadowFilter,
 			maximumRenderingSize: oldRendering.maximumRenderingSize ?? {
 				...OLD_LOOK_V7_2.maximumRenderingSize,
 			},
@@ -215,7 +219,7 @@ export const convertToPrevious = (
 	//   material.gemTracing, material.gemNormalMapResolution
 	// - rendering.accumulationFrames, rendering.accumulationFramesMobile, rendering.accumulationMode
 	// - rendering.maximumRenderingSize, rendering.maximumRenderingSizeMobile
-	// - rendering.ambientOcclusionWhileMoving, rendering.softShadowsWhileMoving
+	// - rendering.ambientOcclusionWhileMoving, rendering.softShadowsWhileMoving, rendering.shadowFilter
 	// - bloom properties: backgroundBloom, highlightsOnly, highlightLimit, filter (mipmapBlur is required in 7.1)
 	// - HBAO/SSAO properties: mode, specularOcclusion, algorithm (SSAO), excludeGems
 	// - the SSR effect
@@ -272,6 +276,7 @@ export const convertToPrevious = (
 	delete rendering.accumulationMode;
 	delete rendering.ambientOcclusionWhileMoving;
 	delete rendering.softShadowsWhileMoving;
+	delete rendering.shadowFilter;
 	delete rendering.maximumRenderingSize;
 	delete rendering.maximumRenderingSizeMobile;
 

@@ -265,14 +265,20 @@ export class GeometryData
 		material: IMaterialAbstractData | null = null,
 		morphWeights: number[] = [],
 		attributeMaterial: IMaterialAbstractData | null = null,
-		castShadow: boolean = true,
+		castShadow?: boolean,
 		receiveShadow: boolean = true,
 		id?: string,
 		version?: string,
 	) {
 		super(id, version);
 		this._primitive = primitive;
-		this._castShadow = castShadow;
+		// SS-10683: a line or a point casts a one-pixel shadow at most, so only
+		// triangles cast by default
+		this._castShadow =
+			castShadow ??
+			(mode === PRIMITIVE_MODE.TRIANGLES ||
+				mode === PRIMITIVE_MODE.TRIANGLE_STRIP ||
+				mode === PRIMITIVE_MODE.TRIANGLE_FAN);
 		this._boundingBox = this.primitive.boundingBox.clone();
 		this._morphWeights = morphWeights;
 		this._receiveShadow = receiveShadow;

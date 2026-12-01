@@ -133,6 +133,12 @@
 
 > Option to enable / disable rendering of shadows. (default: true)
 
+### shadowFilter
+
+> How the shadow of a light is filtered. (default: "smooth")
+>
+> "smooth" smooths the shadow edge (16 shadow-map reads per pixel). "hard" reads the shadow map once per pixel: the edge is aliased, `softShadows` has no effect, and the shader programs are smaller and faster to compile.
+
 ### show
 
 > Option to show / hide the viewport.

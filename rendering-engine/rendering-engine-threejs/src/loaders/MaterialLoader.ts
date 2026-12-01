@@ -255,6 +255,10 @@ export class MaterialLoader implements ILoader {
 
 	// #endregion Properties (16)
 
+	/** The shadow lookup (SS-10683, SS-10690) the cached materials were set up for. */
+	private _softShadowsApplied = true;
+	private _hardShadowsApplied = false;
+
 	// #region Constructors (1)
 
 	constructor(private readonly _renderingEngine: RenderingEngine) {}
@@ -823,6 +827,61 @@ reflectedLight.indirectSpecular = mix( reflectedLight.indirectSpecular, saturate
 			);
 	}
 
+	/**
+	 * Puts the PCSS kernel into the program of the material (SDV_SOFT_SHADOWS)
+	 * only while softShadows is on and the shadow filter is "smooth"
+	 * (SS-10683), and the one-read lookup (SDV_HARD_SHADOWS) while the shadow
+	 * filter is "hard" (SS-10690). The defines are part of the program key,
+	 * so every state has its own programs.
+	 */
+	private assignSoftShadowsToMaterial(
+		material: THREE.Material,
+		bump = false,
+	): void {
+		const materialWithDefines = material as THREE.Material & {
+			defines?: {[key: string]: string};
+		};
+		const enabled = this._renderingEngine.pcssShadows;
+		const hard = this._renderingEngine.shadowFilter === "hard";
+		const present =
+			materialWithDefines.defines !== undefined &&
+			"SDV_SOFT_SHADOWS" in materialWithDefines.defines;
+		const hardPresent =
+			materialWithDefines.defines !== undefined &&
+			"SDV_HARD_SHADOWS" in materialWithDefines.defines;
+		if (enabled === present && hard === hardPresent) return;
+		materialWithDefines.defines ??= {};
+		if (enabled) materialWithDefines.defines["SDV_SOFT_SHADOWS"] = "";
+		else delete materialWithDefines.defines["SDV_SOFT_SHADOWS"];
+		if (hard) materialWithDefines.defines["SDV_HARD_SHADOWS"] = "";
+		else delete materialWithDefines.defines["SDV_HARD_SHADOWS"];
+		// a material that was not compiled yet needs no new version
+		if (bump) material.needsUpdate = true;
+	}
+
+	/**
+	 * Applies the softShadows setting to every cached material.
+	 *
+	 * @returns whether a program has to be rebuilt
+	 */
+	public applySoftShadows(): boolean {
+		const soft = this._renderingEngine.pcssShadows;
+		const hard = this._renderingEngine.shadowFilter === "hard";
+		if (
+			this._softShadowsApplied === soft &&
+			this._hardShadowsApplied === hard
+		)
+			return false;
+		this._softShadowsApplied = soft;
+		this._hardShadowsApplied = hard;
+		for (const cacheKey in this._materialCache)
+			this.assignSoftShadowsToMaterial(
+				this._materialCache[cacheKey].material,
+				true,
+			);
+		return true;
+	}
+
 	private assignScreenAOToMaterial(material: THREE.Material): void {
 		this.assignScreenSSRToMaterial(material);
 		const eligible =
@@ -989,6 +1048,7 @@ uniform vec3 sdvScreenAOColor;
 				// copy replaced userData, which held the exclusion flag
 				this.markScreenSSRExclusion(material, null);
 				this.assignScreenAOToMaterial(material);
+				this.assignSoftShadowsToMaterial(material);
 				material.needsUpdate = true;
 				material.userData.SDid = SDid;
 				material.userData.SDversion = SDversion;
@@ -1873,6 +1933,7 @@ uniform vec3 sdvScreenAOColor;
 		this.assignGemLightSettingsToMaterial(material);
 		this.markScreenSSRExclusion(material, materialData);
 		this.assignScreenAOToMaterial(material);
+		this.assignSoftShadowsToMaterial(material);
 
 		if (
 			materialData instanceof MaterialStandardData ||
@@ -3190,6 +3251,7 @@ uniform vec3 sdvScreenAOColor;
 			material.needsUpdate = true;
 		}
 		this.assignScreenAOToMaterial(material);
+		this.assignSoftShadowsToMaterial(material);
 		if (
 			(material instanceof THREE.MeshPhysicalMaterial ||
 				material instanceof THREE.MeshStandardMaterial) &&

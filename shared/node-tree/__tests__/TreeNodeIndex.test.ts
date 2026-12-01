@@ -1,4 +1,10 @@
-import {type ITreeNode, Tree, TreeNode, TreeNodeIndex} from "../src";
+import {
+	currentEditCount,
+	type ITreeNode,
+	Tree,
+	TreeNode,
+	TreeNodeIndex,
+} from "../src";
 
 describe("tree node index - test", () => {
 	let tree: Tree;
@@ -232,5 +238,21 @@ describe("tree node index - test", () => {
 		index.refresh(root);
 		expect(computed).toBeGreaterThan(first);
 		expect(names(index)).toEqual(["x1", "x2"]);
+	});
+
+	test("the properties the indexes read count as an edit (SS-10649)", () => {
+		const node = new TreeNode("x1");
+		tree.addNode(node, root);
+		const count = () => currentEditCount();
+		for (const edit of [
+			() => (node.intersectionTest = false),
+			() => (node.excludeViewports = ["a"]),
+			() => (node.restrictViewports = ["b"]),
+			() => (node.visible = false),
+		]) {
+			const before = count();
+			edit();
+			expect(count()).toBeGreaterThan(before);
+		}
 	});
 });
