@@ -186,6 +186,8 @@ export class RenderingManager implements IManager {
 	private _stillReflectionFrames?: number;
 	/** SS-10738: the reflections those still frames were drawn with. */
 	private _stillReflectionEffect?: SSREffect;
+	/** SS-10738: the still frame drawn last updated the shadow map. */
+	private _stillShadowMapUpdated = false;
 	/** lightSizeUV and blending of the last fade frame */
 	private _beautyShadowState?: [number, number];
 	private _updateShadowMapInNextRender: boolean = false;
@@ -1870,15 +1872,17 @@ export class RenderingManager implements IManager {
 					// to load). A fixed number of frames with the same noise
 					// follows, then the last one stays: the image does not
 					// depend on how many frames the device draws.
-					// A shadow map that updates on every frame does not
-					// count as a change, the still phase would never end.
+					// A shadow map that updates on every frame (continuous
+					// updates, turntable or object controls) counts as a
+					// change only once, or the still phase would never end.
 					const changed =
 						this._stillReflectionFrames === undefined ||
 						reflections !== this._stillReflectionEffect ||
 						shadowStateChanged ||
 						resized ||
-						(updateShadowMap && !this._continuousShadowMapUpdate);
+						(updateShadowMap && !this._stillShadowMapUpdated);
 					this._stillReflectionEffect = reflections;
+					this._stillShadowMapUpdated = updateShadowMap;
 					if (changed) {
 						this._stillReflectionFrames = -1;
 					} else if (this._stillReflectionFrames! < 0) {
