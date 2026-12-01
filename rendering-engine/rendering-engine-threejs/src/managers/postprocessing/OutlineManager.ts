@@ -72,8 +72,13 @@ export class OutlineManager {
 	 * building new ones (post-processing turned off). Selection changes made
 	 * from then on are kept and applied to the effects that are built next;
 	 * they must not write selection layers through the disposed effects.
+	 * Instanced nodes leave the effect meshes until then.
 	 */
 	public detachEffects(): void {
+		this._instancedOutlineNodes.forEach((node) =>
+			this._removeInstancedEffects(node),
+		);
+		this._instancedOutlineNodes.clear();
 		this._outlineEffect = undefined;
 		this._perNodeEffects = new Map();
 	}

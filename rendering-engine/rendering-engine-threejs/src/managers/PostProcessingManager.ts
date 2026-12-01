@@ -657,6 +657,8 @@ export class PostProcessingManager implements IManager {
 			this.disposeEffects();
 			for (const token in this._outlineManagers)
 				this._outlineManagers[token].detachEffects();
+			for (const token in this._selectiveBloomManagers)
+				this._selectiveBloomManagers[token].detachEffect();
 			this._effectPasses = [];
 			if (this._continuousRenderingToken !== undefined) {
 				this._renderingEngine.removeFlag(
