@@ -59,6 +59,10 @@ const readOptions = () => {
 			compositing: p.compositing ?? "radiance",
 			// the color behind the surface instead of the refined hit (SS-10692)
 			refineHits: p.refineHits ?? true,
+			// marched on the screen, with a longer ray (SS-10730)
+			tracer: p.tracer ?? "view",
+			distance: p.distance ?? 2,
+			thickness: p.thickness ?? 0.2,
 		})),
 	};
 };
@@ -223,6 +227,9 @@ test.describe("Default settings", () => {
 					enableOnMobile: false,
 					compositing: "specular",
 					refineHits: false,
+					tracer: "screen",
+					distance: 5,
+					thickness: 0.625,
 				},
 			],
 		});

@@ -26,6 +26,9 @@ export interface IScreenSSRUniforms {
 	sdvSSRNoise: {value: number};
 }
 
+/** The noise offset moves by the golden ratio from frame to frame. */
+const NOISE_STEP = 0.618034;
+
 export interface ISSREffectOptions {
 	intensity: number;
 	maxRoughness: number;
@@ -45,6 +48,12 @@ export interface ISSREffectOptions {
 	 * color is taken at the first step behind the surface (see MaterialLoader).
 	 */
 	refineHits: boolean;
+	/**
+	 * "view": the ray is marched in even steps in space. "screen": in even
+	 * steps on the screen, maxDistance is the length of the ray and thickness
+	 * the depth tolerance of a hit (see MaterialLoader).
+	 */
+	tracer: "view" | "screen";
 }
 
 /**
@@ -121,6 +130,20 @@ export class SSREffect extends Effect {
 		return state;
 	}
 
+	/**
+	 * Puts the sequence of the per pixel noise at the frame `index` (from 0)
+	 * of a still image. Called before each frame that is averaged, so that
+	 * the frames of a still image use the same noise offsets on every load,
+	 * however many frames were drawn before (SS-10610).
+	 */
+	public static setNoiseFrame(
+		uniforms: IScreenSSRUniforms,
+		index: number,
+	): void {
+		// prepare advances the offset before the frame is drawn
+		uniforms.sdvSSRNoise.value = (index * NOISE_STEP) % 1;
+	}
+
 	public dispose(): void {
 		this._colorTarget?.dispose();
 		this._colorTarget = undefined;
@@ -167,9 +190,12 @@ export class SSREffect extends Effect {
 		uniforms.sdvSSRValid.value = valid ? 1 : 0;
 		this._lastFrameValid = valid;
 		this._prepared = valid ? "valid" : "invalid";
-		// a golden ratio sequence, so accumulated frames sample other steps
-		uniforms.sdvSSRNoise.value =
-			(uniforms.sdvSSRNoise.value + 0.618034) % 1;
+		// a golden ratio sequence, so accumulated frames sample other steps.
+		// A frame without a previous frame traces nothing and is drawn
+		// again: it must not use up an offset.
+		if (valid)
+			uniforms.sdvSSRNoise.value =
+				(uniforms.sdvSSRNoise.value + NOISE_STEP) % 1;
 	}
 
 	/** Keeps the scene color, the depth and the camera of this frame. */

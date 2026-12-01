@@ -34,6 +34,7 @@ import {RenderingEngine} from "../RenderingEngine";
 import {inverseToneMapping} from "./postprocessing/effects/tone-mapping/inverseToneMapping";
 import {ToneMappingEffect} from "./postprocessing/effects/tone-mapping/ToneMappingEffect";
 import {SSAARenderPass} from "./postprocessing/SSAARenderPass";
+import {SSREffect} from "./postprocessing/ssr/SSREffect";
 import {StillFrameAccumulator} from "./postprocessing/StillFrameAccumulator";
 import {updateMorphWeights} from "./sceneTree/SceenTreeManagerUtils";
 import {SceneTreeManager} from "./SceneTreeManager";
@@ -176,6 +177,8 @@ export class RenderingManager implements IManager {
 	private _backgroundInHdr?: {key: string; color: THREE.Color};
 	// whether the current mean is averaged by the post-processing in HDR
 	private _accumulatedInHdr = false;
+	/** SS-10610: the frame drawn last was the first frame of a mean. */
+	private _previousFrameStartedMean = false;
 	/** lightSizeUV and blending of the last fade frame */
 	private _beautyShadowState?: [number, number];
 	private _updateShadowMapInNextRender: boolean = false;
@@ -1834,6 +1837,20 @@ export class RenderingManager implements IManager {
 					accumulator.restart();
 				this._accumulatedInHdr = hdr;
 				if (accumulator.count < frames) {
+					// SS-10610: the reflection noise follows the frame's place
+					// in the mean, so the mean is the same on every load
+					SSREffect.setNoiseFrame(
+						this._renderingEngine.materialLoader.screenSSRUniforms,
+						accumulator.count,
+					);
+					// and the first frame must not reflect a frame drawn
+					// before the mean, whose noise differs from load to load.
+					// Not when the frame before started a mean too (a shadow
+					// map that updates on every frame restarts it each time).
+					const startsMean = accumulator.count === 0;
+					if (startsMean && !this._previousFrameStartedMean)
+						postProcessingManager.invalidateHistory();
+					this._previousFrameStartedMean = startsMean;
 					accumulator.beginFrame(camera);
 					if (hdr)
 						postProcessingManager.beginHdrAccumulation(
@@ -1857,6 +1874,7 @@ export class RenderingManager implements IManager {
 				accumulationConverged = accumulator.count >= frames;
 			} else {
 				this._accumulator?.reset();
+				this._previousFrameStartedMean = false;
 				draw();
 			}
 
@@ -1888,6 +1906,7 @@ export class RenderingManager implements IManager {
 			}
 		} else {
 			draw();
+			if (options.trackBeauty) this._previousFrameStartedMean = false;
 			// the canvas no longer shows the accumulated frames
 			if (options.trackBeauty) this._accumulator?.restart();
 
