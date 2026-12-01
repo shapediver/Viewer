@@ -788,6 +788,15 @@ void main() {
 					if(dot(refracted, refracted) == 0.0) {
 						refracted = newDirection;
 						probability = 0.0;
+						#ifdef GEM_LOSSY_INTERNAL_LIGHT
+							// The weights above test total reflection with the ratio of
+							// the facet's side. Where the exit search returns a normal that
+							// faces the ray, that test passes although no ray leaves. The
+							// missing leaving ray decides: total internal reflection, all
+							// light is carried on and counted after the last bounce.
+							cos_theta_2 = -1.0;
+							carriedProbability = 1.0;
+						#endif
 					}
 				#endif
 				vec3 exitBounceLight = calculateBounceLight(newPosition, newNormal*-1.0, reflect(refracted, newNormal), material, i);
