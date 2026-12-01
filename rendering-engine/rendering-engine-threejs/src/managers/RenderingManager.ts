@@ -48,6 +48,13 @@ const COMPILE_SET_PRUNE = 1024;
  */
 const CONTEXT_RESTORE_MAP_WAIT = 5000;
 
+/**
+ * SS-10738: the frames drawn on a still camera with screen space reflections
+ * and without accumulation. Each reflects the one before, so the last one
+ * shows this many reflections of reflections.
+ */
+const STILL_REFLECTION_FRAMES = 8;
+
 /** The part of a three.js WebGLProgram that the compile gate reads. */
 interface IProgramStatus {
 	isReady(): boolean;
@@ -171,6 +178,14 @@ export class RenderingManager implements IManager {
 	private _accumulatedInHdr = false;
 	/** SS-10610: the frame drawn last was the first frame of a mean. */
 	private _previousFrameStartedMean = false;
+	/**
+	 * SS-10738: the still frames with reflections drawn without a mean since
+	 * the last change, -1 right after a change, undefined when the frame drawn
+	 * last was not one.
+	 */
+	private _stillReflectionFrames?: number;
+	/** SS-10738: the reflections those still frames were drawn with. */
+	private _stillReflectionEffect?: SSREffect;
 	/** lightSizeUV and blending of the last fade frame */
 	private _beautyShadowState?: [number, number];
 	private _updateShadowMapInNextRender: boolean = false;
@@ -1818,6 +1833,7 @@ export class RenderingManager implements IManager {
 					if (startsMean && !this._previousFrameStartedMean)
 						postProcessingManager.invalidateHistory();
 					this._previousFrameStartedMean = startsMean;
+					this._stillReflectionFrames = undefined;
 					accumulator.beginFrame(camera);
 					if (hdr)
 						postProcessingManager.beginHdrAccumulation(
@@ -1842,7 +1858,51 @@ export class RenderingManager implements IManager {
 			} else {
 				this._accumulator?.reset();
 				this._previousFrameStartedMean = false;
-				draw();
+				const reflections = renderPostProcessing
+					? this.reflectionsEffect()
+					: undefined;
+				if (reflections) {
+					// SS-10738: each frame reflects the one before. After
+					// the last change of the image (the still phase starts,
+					// the soft shadows fade, a resize, a new shadow map, new
+					// reflection passes), the first frame reflects nothing
+					// drawn before (drawn with a noise that differs from load
+					// to load). A fixed number of frames with the same noise
+					// follows, then the last one stays: the image does not
+					// depend on how many frames the device draws.
+					// A shadow map that updates on every frame does not
+					// count as a change, the still phase would never end.
+					const changed =
+						this._stillReflectionFrames === undefined ||
+						reflections !== this._stillReflectionEffect ||
+						shadowStateChanged ||
+						resized ||
+						(updateShadowMap && !this._continuousShadowMapUpdate);
+					this._stillReflectionEffect = reflections;
+					if (changed) {
+						this._stillReflectionFrames = -1;
+					} else if (this._stillReflectionFrames! < 0) {
+						this._renderingEngine.postProcessingManager.invalidateHistory();
+						this._stillReflectionFrames = 0;
+					}
+					const count = this._stillReflectionFrames!;
+					if (count < STILL_REFLECTION_FRAMES) {
+						SSREffect.setNoiseFrame(
+							this._renderingEngine.materialLoader
+								.screenSSRUniforms,
+							0,
+						);
+						draw();
+						if (count >= 0) this._stillReflectionFrames = count + 1;
+					}
+					// otherwise the last still frame is already on the canvas
+					accumulationConverged =
+						this._stillReflectionFrames! >= STILL_REFLECTION_FRAMES;
+				} else {
+					this._stillReflectionFrames = undefined;
+					this._stillReflectionEffect = undefined;
+					draw();
+				}
 			}
 
 			// if the duration was long enough and the frames are accumulated, disable the beauty rendering
@@ -1875,7 +1935,10 @@ export class RenderingManager implements IManager {
 			}
 		} else {
 			draw();
-			if (options.trackBeauty) this._previousFrameStartedMean = false;
+			if (options.trackBeauty) {
+				this._previousFrameStartedMean = false;
+				this._stillReflectionFrames = undefined;
+			}
 			// the canvas no longer shows the accumulated frames
 			if (options.trackBeauty) this._accumulator?.restart();
 
@@ -2367,6 +2430,19 @@ export class RenderingManager implements IManager {
 		this._beautyShadowState = [lightSizeUV, blending];
 	}
 
+	/**
+	 * The screen space reflections of the post-processing, undefined without
+	 * them or with manual post-processing (its passes may change per frame).
+	 */
+	private reflectionsEffect(): SSREffect | undefined {
+		const postProcessingManager =
+			this._renderingEngine.postProcessingManager;
+		if (postProcessingManager.manualPostProcessing) return undefined;
+		return postProcessingManager.effects.find(
+			(e) => e.effect instanceof SSREffect,
+		)?.effect as SSREffect | undefined;
+	}
+
 	/** The number of frames to accumulate on this device, 0 when off. */
 	private accumulationFrames(): number {
 		const frames = this._systemInfo.isMobile
@@ -2419,6 +2495,7 @@ export class RenderingManager implements IManager {
 		this._activeRendering = true;
 		// something changed, the accumulated frames are outdated
 		this._accumulator?.restart();
+		this._stillReflectionFrames = undefined;
 		// and so is the previous frame the reflections read
 		this._renderingEngine.postProcessingManager.invalidateHistory();
 		this.stopBeautyRenderCountdown();
@@ -2498,6 +2575,7 @@ export class RenderingManager implements IManager {
 	private startRendering() {
 		this._activeRendering = true;
 		this._accumulator?.restart();
+		this._stillReflectionFrames = undefined;
 		this.stopBeautyRenderCountdown();
 	}
 
