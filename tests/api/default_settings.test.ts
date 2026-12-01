@@ -33,6 +33,7 @@ const readOptions = () => {
 		gemDispersionMode: viewport.gemDispersionMode,
 		gemInternalLight: viewport.gemInternalLight,
 		gemLighting: viewport.gemLighting,
+		gemSceneRefraction: viewport.gemSceneRefraction,
 		gemEnvironmentMapIntensity: viewport.gemEnvironmentMapIntensity,
 		gemClampColor: viewport.gemClampColor,
 		gemTracing: viewport.gemTracing,
@@ -88,6 +89,7 @@ const OLD_LOOK = {
 	gemDispersionMode: "path",
 	gemInternalLight: "legacy",
 	gemLighting: "all",
+	gemSceneRefraction: false,
 	gemEnvironmentMapIntensity: 1,
 	gemClampColor: true,
 	gemTracing: "sphere",
@@ -129,6 +131,8 @@ const NEW_LOOK = {
 	// only the jewelry preset uses the lossy inner light model (SS-10705)
 	gemInternalLight: "legacy",
 	gemLighting: "environment",
+	// showing the scene behind a stone is an option (SS-10512)
+	gemSceneRefraction: false,
 	gemEnvironmentMapIntensity: 1.2,
 	gemClampColor: false,
 	gemTracing: "facets",
