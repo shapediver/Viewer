@@ -156,6 +156,8 @@ const VIEWPORT_SETTERS: {
 		(v.gemInternalLight = value as SDV.IViewportApi["gemInternalLight"]),
 	gemLighting: (v, value) =>
 		(v.gemLighting = value as SDV.IViewportApi["gemLighting"]),
+	// SS-10512: the opaque scene behind the stones, refracted in screen space
+	gemSceneRefraction: (v, value) => (v.gemSceneRefraction = value as boolean),
 	gemIntensity: (v, value) =>
 		(v.gemEnvironmentMapIntensity = value as number),
 	gemClampColor: (v, value) => (v.gemClampColor = value as boolean),
