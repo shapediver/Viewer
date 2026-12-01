@@ -58,7 +58,7 @@ export interface IPostProcessingApi {
 	 * Noise that changes per frame (screen-space reflections, ambient occlusion) and edge crawl are averaged over time; the image is slightly softer in motion.
 	 * After the camera stops, the first frames of the HDR mean of the still frames (`IViewportApi.accumulationMode` "hdr") are cross-faded from the filtered image; the settled image is not changed.
 	 * Frames in which the scene itself moves (animations, object rotation) are not filtered.
-	 * Needs post-processing.
+	 * Needs post-processing. With `antiAliasingTechnique` "ssaa" it only takes effect when a screen-space reflection or a background-masked bloom is on.
 	 *
 	 * Note: The post-processing API is still WIP. Breaking changes are to be expected.
 	 */
