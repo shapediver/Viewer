@@ -34,6 +34,7 @@ import {RenderingEngine} from "../RenderingEngine";
 import {inverseToneMapping} from "./postprocessing/effects/tone-mapping/inverseToneMapping";
 import {ToneMappingEffect} from "./postprocessing/effects/tone-mapping/ToneMappingEffect";
 import {SSAARenderPass} from "./postprocessing/SSAARenderPass";
+import {SSREffect} from "./postprocessing/ssr/SSREffect";
 import {StillFrameAccumulator} from "./postprocessing/StillFrameAccumulator";
 import {updateMorphWeights} from "./sceneTree/SceenTreeManagerUtils";
 import {SceneTreeManager} from "./SceneTreeManager";
@@ -1801,6 +1802,16 @@ export class RenderingManager implements IManager {
 					accumulator.restart();
 				this._accumulatedInHdr = hdr;
 				if (accumulator.count < frames) {
+					// SS-10610: the reflection noise follows the frame's place
+					// in the mean, so the mean is the same on every load
+					SSREffect.setNoiseFrame(
+						this._renderingEngine.materialLoader.screenSSRUniforms,
+						accumulator.count,
+					);
+					// and the first frame must not reflect a frame drawn
+					// before the mean, whose noise differs from load to load
+					if (accumulator.count === 0)
+						postProcessingManager.invalidateHistory();
 					accumulator.beginFrame(camera);
 					if (hdr)
 						postProcessingManager.beginHdrAccumulation(
