@@ -16,7 +16,11 @@ import {
 export class InteractionEffectUtils implements IInteractionEffectUtils {
 	readonly #uuidGenerator: UuidGenerator = UuidGenerator.instance;
 
-	readonly #materialEffectGeometries = new Map<string, Set<GeometryData>>();
+	/** The occurrences (node and its geometry data) an effect token was applied to. */
+	readonly #materialEffectGeometries = new Map<
+		string,
+		{node: ITreeNode; geometry: GeometryData}[]
+	>();
 	#viewport?: IViewportApi;
 
 	public get viewport(): IViewportApi | undefined {
@@ -42,18 +46,28 @@ export class InteractionEffectUtils implements IInteractionEffectUtils {
 		if (!effect) return token;
 
 		if (isMaterialData(effect)) {
-			const affectedGeometries = new Set<GeometryData>();
+			// The effect belongs to the occurrence of a geometry under its
+			// node: a mesh that several nodes share is highlighted under the
+			// given node only.
+			const affectedGeometries: {
+				node: ITreeNode;
+				geometry: GeometryData;
+			}[] = [];
 			const applyEffect = (node: ITreeNode) => {
+				const seen = new Set<GeometryData>();
 				for (let i = 0; i < node.data.length; i++) {
 					if (node.data[i] instanceof GeometryData) {
 						const geometryData = <GeometryData>node.data[i];
-						if (affectedGeometries.has(geometryData)) continue;
-						affectedGeometries.add(geometryData);
+						if (seen.has(geometryData)) continue;
+						seen.add(geometryData);
+						affectedGeometries.push({node, geometry: geometryData});
 						geometryData.effectMaterials.push({
 							material: effect,
 							token,
+							nodeId: node.id,
+							node,
 						});
-						this.#viewport?.updateGeometryData(geometryData);
+						this.#viewport?.updateGeometryData(geometryData, node);
 					}
 				}
 
@@ -64,17 +78,19 @@ export class InteractionEffectUtils implements IInteractionEffectUtils {
 			applyEffect(node);
 			this.#materialEffectGeometries.set(token, affectedGeometries);
 		} else if (isPulseEffect(effect)) {
-			const affectedGeometries = new Set<GeometryData>();
+			const affectedGeometries: {
+				node: ITreeNode;
+				geometry: GeometryData;
+			}[] = [];
+			const pulsed = new Set<GeometryData>();
 			const applyEffect = (node: ITreeNode) => {
 				for (const data of node.data) {
-					if (
-						!(data instanceof GeometryData) ||
-						affectedGeometries.has(data)
-					)
+					if (!(data instanceof GeometryData) || pulsed.has(data))
 						continue;
-					affectedGeometries.add(data);
+					pulsed.add(data);
+					affectedGeometries.push({node, geometry: data});
 					data.effectPulses.push({effect, token});
-					this.#viewport?.updateGeometryData(data);
+					this.#viewport?.updateGeometryData(data, node);
 				}
 				for (const child of node.children) applyEffect(child);
 			};
@@ -108,14 +124,21 @@ export class InteractionEffectUtils implements IInteractionEffectUtils {
 		const geometries =
 			this.#materialEffectGeometries.get(token) ??
 			this.gatherGeometries(Tree.instance.root);
-		geometries.forEach((geometryData) => {
+		geometries.forEach(({node: effectNode, geometry: geometryData}) => {
 			let removed = false;
 			for (
 				let index = geometryData.effectMaterials.length - 1;
 				index >= 0;
 				index--
 			) {
-				if (geometryData.effectMaterials[index].token !== token)
+				const entry = geometryData.effectMaterials[index];
+				if (entry.token !== token) continue;
+				// A geometry shared by several nodes holds one entry per
+				// node: leave the ones of the other nodes for their own turn.
+				if (
+					entry.nodeId !== undefined &&
+					entry.nodeId !== effectNode.id
+				)
 					continue;
 				geometryData.effectMaterials.splice(index, 1);
 				removed = true;
@@ -129,7 +152,8 @@ export class InteractionEffectUtils implements IInteractionEffectUtils {
 				geometryData.effectPulses.splice(index, 1);
 				removed = true;
 			}
-			if (removed) this.#viewport?.updateGeometryData(geometryData);
+			if (removed)
+				this.#viewport?.updateGeometryData(geometryData, effectNode);
 		});
 		this.#materialEffectGeometries.delete(token);
 
@@ -145,10 +169,14 @@ export class InteractionEffectUtils implements IInteractionEffectUtils {
 		}
 	}
 
-	private gatherGeometries(node: ITreeNode): Set<GeometryData> {
-		const geometries = new Set<GeometryData>();
-		node.traverseData((data) => {
-			if (data instanceof GeometryData) geometries.add(data);
+	private gatherGeometries(
+		root: ITreeNode,
+	): {node: ITreeNode; geometry: GeometryData}[] {
+		const geometries: {node: ITreeNode; geometry: GeometryData}[] = [];
+		root.traverse((node) => {
+			for (const data of node.data)
+				if (data instanceof GeometryData)
+					geometries.push({node, geometry: data});
 		});
 		return geometries;
 	}

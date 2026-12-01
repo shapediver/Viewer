@@ -807,11 +807,7 @@ export class DragManager extends AbstractInteractionManager {
 		this.#interactionEffectToken = token;
 		this.#groupInteractionEffectToken = groupTokens;
 
-		InteractionManagerUtils.updateViewport(
-			this.viewport,
-			node,
-			this.#groupedNodes,
-		);
+		InteractionManagerUtils.updateViewport(this.viewport);
 
 		return {
 			node,
@@ -902,11 +898,7 @@ export class DragManager extends AbstractInteractionManager {
 		this.#interactionEffectToken = undefined;
 		this.#groupInteractionEffectToken = undefined;
 
-		InteractionManagerUtils.updateViewport(
-			this.viewport,
-			this.#draggedNode.node,
-			this.#groupedNodes,
-		);
+		InteractionManagerUtils.updateViewport(this.viewport);
 
 		this.#intersection = null;
 		this.#draggedNode = undefined;

@@ -6,6 +6,7 @@ import {
 	type IMaterialAbstractData,
 	type IPrimitiveData,
 	type IPulseEffectDefinition,
+	type ITreeNode,
 	PRIMITIVE_MODE,
 } from "@shapediver/viewer.shared.types";
 import {mat4, quat, vec3} from "gl-matrix";
@@ -233,6 +234,8 @@ export class GeometryData
 	private _effectMaterials: {
 		material: IMaterialAbstractData;
 		token: string;
+		nodeId?: string;
+		node?: ITreeNode;
 	}[] = [];
 	private _effectPulses: {effect: IPulseEffectDefinition; token: string}[] =
 		[];
@@ -309,8 +312,26 @@ export class GeometryData
 	public get effectMaterials(): {
 		material: IMaterialAbstractData;
 		token: string;
+		nodeId?: string;
+		node?: ITreeNode;
 	}[] {
 		return this._effectMaterials;
+	}
+
+	/**
+	 * The effect material shown by the occurrence under the given node: the
+	 * last entry for that node, or the last entry without a node (an entry
+	 * pushed directly applies to every occurrence).
+	 */
+	public effectMaterialFor(
+		nodeId?: string,
+	): IMaterialAbstractData | undefined {
+		for (let i = this._effectMaterials.length - 1; i >= 0; i--) {
+			const entry = this._effectMaterials[i];
+			if (entry.nodeId === undefined || entry.nodeId === nodeId)
+				return entry.material;
+		}
+		return undefined;
 	}
 
 	public get effectPulses(): {

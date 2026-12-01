@@ -209,6 +209,7 @@ export class ContactShadow implements IEnvironmentGeometry {
 			const skip =
 				!drawn.has(object) ||
 				object instanceof THREE.Line ||
+				(object as {isLine?: boolean}).isLine === true ||
 				object instanceof THREE.Points;
 			if (!skip && !(object instanceof THREE.Mesh)) return;
 			swapped.set(object, withMaterial.material);
@@ -285,6 +286,7 @@ export class ContactShadow implements IEnvironmentGeometry {
 				object instanceof THREE.Line ||
 				object instanceof THREE.LineLoop ||
 				object instanceof THREE.LineSegments ||
+				(object as {isLine?: boolean}).isLine === true ||
 				object instanceof THREE.Points
 			) {
 				excludedObjects.push(object);

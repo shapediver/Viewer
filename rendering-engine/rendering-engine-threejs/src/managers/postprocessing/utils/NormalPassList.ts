@@ -87,7 +87,9 @@ function isLineOrPoints(object: Object3D): boolean {
 		object instanceof Line ||
 		object instanceof LineLoop ||
 		object instanceof LineSegments ||
-		object instanceof Points
+		object instanceof Points ||
+		// A batch of line objects (SS-10561) is a mesh class with `isLine`.
+		(object as {isLine?: boolean}).isLine === true
 	);
 }
 

@@ -1000,6 +1000,21 @@ export class ViewportApi implements IViewportApi {
 
 	/**
 	 * @internal
+	 * Draw static batches as ranges of neighbouring visible members (SS-10682).
+	 * On by default; off draws one sub-draw per member and sorts blended
+	 * batches per member, as before. For tests that compare both. Not part
+	 * of the public API and subject to change without notice.
+	 */
+	public get batchDrawRanges(): boolean {
+		return this.#renderingEngine.batchDrawRanges;
+	}
+
+	public set batchDrawRanges(value: boolean) {
+		this.#renderingEngine.batchDrawRanges = value;
+	}
+
+	/**
+	 * @internal
 	 * GPU instancing for this viewport. On by default. Turning it back on scans
 	 * already-loaded geometry so a later conversion can batch it. Not part of
 	 * the public API and subject to change without notice.
@@ -2282,14 +2297,30 @@ export class ViewportApi implements IViewportApi {
 		this.#renderingEngine.updateEnvironmentGeometry();
 	}
 
-	public updateGeometryData(geometryData: IGeometryData): void {
+	public updateGeometryData(
+		geometryData: IGeometryData,
+		node?: ITreeNode,
+	): void {
 		// The nodes that hold the data record a material change, without a
 		// new version: the material is swapped here, not converted again.
 		(geometryData as GeometryData).noteParentsChange?.("material");
 		this.#renderingEngine.sceneTreeManager.recordChannel("material");
+		const geometry = geometryData as GeometryData;
 		this.#renderingEngine.geometryLoader.updateGeometryMaterial(
-			geometryData as GeometryData,
+			geometry,
+			node,
 		);
+		if (node) return;
+		// Without a node every occurrence was reset to the effects that apply
+		// to all of them: show the per-node effects again.
+		const effectNodes = new Set<ITreeNode>();
+		for (const entry of geometry.effectMaterials)
+			if (entry.node) effectNodes.add(entry.node);
+		for (const effectNode of effectNodes)
+			this.#renderingEngine.geometryLoader.updateGeometryMaterial(
+				geometry,
+				effectNode,
+			);
 	}
 
 	public updateNode(node: ITreeNode): void {
