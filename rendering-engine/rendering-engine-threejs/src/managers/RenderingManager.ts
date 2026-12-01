@@ -1480,6 +1480,8 @@ export class RenderingManager implements IManager {
 			if (this._hideLogo === true && this._hidden === true) {
 				this.toggleLogo(false);
 				this._hideLogo = false;
+				// SS-10687: the first visible frame must be drawn
+				this._beautyFadeLastStep = -1;
 
 				if (this._hidden === true)
 					this._eventEngine.emitEvent(
@@ -1490,8 +1492,10 @@ export class RenderingManager implements IManager {
 				this._hidden = false;
 			} else {
 				this._hideLogo = true;
-				if (this._hidden === true)
+				if (this._hidden === true) {
 					this._renderingEngine.postProcessingManager.changeEffectPass();
+					this._beautyFadeLastStep = -1;
+				}
 			}
 		}
 
@@ -2314,7 +2318,11 @@ export class RenderingManager implements IManager {
 		this._compilingPrograms = null;
 		// Frames were skipped. Draw the next one; render() would also restart
 		// the beauty countdown that may already have run out meanwhile.
-		if (this._compileSkippedFrame) this._activeRendering = true;
+		if (this._compileSkippedFrame) {
+			this._activeRendering = true;
+			// SS-10687: draw it even when the fade is still at its last step
+			this._beautyFadeLastStep = -1;
+		}
 		this._compileSkippedFrame = false;
 		return true;
 	}
