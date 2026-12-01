@@ -19,9 +19,9 @@ export const JewelryDefaults: () => ISettings = () => {
 		environment: {
 			clearAlpha: 1.0,
 			clearColor: "rgb(66, 66, 66)",
-			// a generated studio with tube lights, dark panels and bright
-			// spots: strong light and dark bands on polished metal and
-			// sparkle in the stones (SS-10473)
+			// a white studio with tube lights and a chandelier overhead,
+			// built from christmas_photo_studio: light and dark bands on
+			// polished metal and sparkle in the stones (SS-10473)
 			map: "jewelry_high_contrast",
 			mapAsBackground: false,
 			mapResolution: "1024",

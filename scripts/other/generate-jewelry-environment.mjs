@@ -1,25 +1,28 @@
 /* eslint-disable no-undef */
 /**
- * Generates the high-contrast jewelry environment map (SS-10473).
+ * Builds the high-contrast jewelry environment map (SS-10473).
  *
  *   node scripts/other/generate-jewelry-environment.mjs [--out jewelry_high_contrast.hdr]
- *                                                       [--width 1024] [--scene scene.json]
+ *                                                       [--source <file or url>]
  *
- * The map is a synthetic photo studio, drawn by this script, so the file can
- * be redistributed:
- * - a light grey room that is darker towards the horizon,
- * - straight tube lights on the ceiling and the floor: long, very bright
- *   lines that polished metal mirrors as sharp light bands,
- * - dark panels on the walls that metal mirrors as dark bands,
- * - small, very bright spots that make the sparkle of gem stones,
- * - soft boxes on the walls for a broad fill.
- * The floor mirrors the ceiling, so that the underside of a ring and stones
- * seen from above get the same light. The numbers were tuned on the ring of
- * `examples/jewelry-ring` with the `jewelry` settings preset.
+ * The source is the "christmas_photo_studio" map that the viewer already
+ * hosts (`ENVIRONMENT_MAP.CHRISTMAS_PHOTO_STUDIO`, "Christmas Photo Studio 04"
+ * by Poly Haven, CC0), so the result can be redistributed. The script turns it
+ * into a jewelry studio:
+ * - the floor is replaced by the mirrored ceiling, so that the underside of a
+ *   ring and stones seen from above get the tube lights too,
+ * - the ceiling is lifted towards the zenith (as if the camera stood lower in
+ *   the room), so that the tube lights and the chandelier sit above the
+ *   jewelry, where polished metal and the crown of a stone mirror them,
+ * - most of the colour is removed and the white balance is a little cool, so
+ *   that metal keeps its own colour and stones look white,
+ * - the brightness is scaled.
+ * The numbers were tuned on the ring of `examples/jewelry-ring` with the
+ * `jewelry` settings preset.
  *
  * The output is an equirectangular Radiance `.hdr` (RGBE, run-length
- * encoded). The first row is straight up, the centre column is azimuth 0.
- * Upload the file as `jewelry_high_contrast.hdr` to
+ * encoded), 1024 x 512. The first row is straight up, the centre column is
+ * azimuth 0. Upload the file as `jewelry_high_contrast.hdr` to
  * `https://viewer.shapediver.com/v3/envmaps/custom/` after changing it.
  */
 import {readFileSync, writeFileSync} from "node:fs";
@@ -31,208 +34,108 @@ const option = (name, fallback) => {
 	return index === -1 ? fallback : args[index + 1];
 };
 const out = resolve(option("out", "jewelry_high_contrast.hdr"));
-const width = Number(option("width", "1024"));
-const height = width / 2;
+const source = option(
+	"source",
+	"https://viewer.shapediver.com/v3/envmaps/1k/christmas_photo_studio_1k.hdr",
+);
 
-const grey = (value) => [value, value, value];
+const WIDTH = 1024;
+const HEIGHT = 512;
+// the ceiling at elevation e (degrees) is taken from 90 * (e / 90)^LIFT of the source
+const LIFT = 1.7;
+// the share of the source's colour that is kept
+const SATURATION = 0.25;
+// brightness factor
+const SCALE = 1.06;
+// linear factors per channel: a slightly cool white balance
+const WHITE_BALANCE = [0.92, 0.97, 1.03];
 
-/**
- * The room without lights, as linear radiance by elevation (degrees, 90 is
- * straight up). Values between the stops are interpolated.
- */
-const ROOM = [
-	{elevation: -90, color: grey(0.3)},
-	{elevation: -30, color: grey(0.34)},
-	{elevation: 0, color: grey(0.2)},
-	{elevation: 30, color: grey(0.34)},
-	{elevation: 90, color: grey(0.3)},
-];
-
-// four corners of a square around the zenith, at the given elevation
-const square = (elevation, rotation) =>
-	[0, 1, 2, 3].map((i) => [rotation + i * 90, elevation]);
-// two tubes along each side of the square, with a gap of `gap` (a share of
-// the side) in the middle
-const tubes = (elevation, rotation, gap, thickness, intensity) =>
-	square(elevation, rotation).flatMap((corner, i, corners) => {
-		const next = corners[(i + 1) % 4];
-		return [
-			[corner, next],
-			[next, corner],
-		].map(([from, toward]) => ({
-			arc: {from, toward, fraction: (1 - gap) / 2},
-			thickness,
-			soft: thickness / 2,
-			color: grey(intensity),
-		}));
-	});
-
-/**
- * The lights, drawn over the room in order. Angles in degrees.
- * - `arc`: a straight tube between the directions `from` and `toward` (only
- *   `fraction` of the way), `thickness` its full angular width.
- * - `radius`: a round light around `azimuth` / `elevation`.
- * - `width` / `height`: a rectangle around `azimuth` / `elevation`.
- * `soft` is the width of the edge falloff, `color` linear radiance.
- * Lights with `mirror: false` are not mirrored to the floor.
- */
-const LIGHTS = [
-	// dark panels on the walls: dark bands on polished metal
-	...[-115, -25, 65, 155].map((azimuth, i) => ({
-		azimuth,
-		elevation: 0,
-		width: i % 2 ? 18 : 28,
-		height: 64,
-		soft: 3,
-		color: grey(0.02),
-		mirror: false,
-	})),
-	// soft boxes on the walls between the dark panels: a broad fill
-	...[-70, 20, 110, -160].map((azimuth, i) => ({
-		azimuth,
-		elevation: 22,
-		width: i % 2 ? 14 : 20,
-		height: 26,
-		soft: 6,
-		color: grey(1.2),
-	})),
-	// an outer square of tube lights, low on the ceiling
-	...tubes(42, 0, 0.08, 1.5, 13),
-	// an inner square, turned by 45 degrees, close to the zenith
-	...tubes(66, 45, 0.12, 1.5, 20),
-	// a ring of small, very bright spots around the zenith: gem sparkle
-	...[0, 1, 2, 3, 4, 5, 6, 7].map((i) => ({
-		azimuth: i * 45 + 10,
-		elevation: i % 2 ? 68 : 74,
-		radius: 0.7,
-		soft: 0.4,
-		color: grey(200),
-	})),
-	// smaller spots on the walls, between the tubes and the soft boxes
-	...[0, 1, 2, 3, 4, 5].map((i) => ({
-		azimuth: i * 60 - 35,
-		elevation: i % 2 ? 30 : 36,
-		radius: 0.6,
-		soft: 0.3,
-		color: grey(90),
-	})),
-];
-
-// `--scene <file.json>` draws another `{room, lights}` without editing this file
-const scene = option("scene")
-	? JSON.parse(readFileSync(resolve(option("scene")), "utf8"))
-	: {};
-const roomStops = scene.room ?? ROOM;
-const lights = scene.lights ?? LIGHTS;
-
-const RADIANS = Math.PI / 180;
-const smoothstep = (edge0, edge1, x) => {
-	const t = Math.min(1, Math.max(0, (x - edge0) / (edge1 - edge0)));
-	return t * t * (3 - 2 * t);
-};
-// 1 inside, 0 outside, with a falloff of `soft` centred on the edge
-const edge = (distance, size, soft) =>
-	1 - smoothstep(size - soft / 2, size + soft / 2, distance);
-const direction = (azimuth, elevation) => [
-	Math.cos(elevation * RADIANS) * Math.sin(azimuth * RADIANS),
-	Math.sin(elevation * RADIANS),
-	Math.cos(elevation * RADIANS) * Math.cos(azimuth * RADIANS),
-];
-const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const cross = (a, b) => [
-	a[1] * b[2] - a[2] * b[1],
-	a[2] * b[0] - a[0] * b[2],
-	a[0] * b[1] - a[1] * b[0],
-];
-const normalize = (a) => {
-	const l = Math.hypot(...a);
-	return a.map((c) => c / l);
-};
-const angle = (a, b) =>
-	Math.acos(Math.min(1, Math.max(-1, dot(a, b)))) / RADIANS;
-
-const room = (elevation) => {
-	for (let i = 1; i < roomStops.length; i++) {
-		if (elevation > roomStops[i].elevation) continue;
-		const a = roomStops[i - 1];
-		const b = roomStops[i];
-		const t = smoothstep(a.elevation, b.elevation, elevation);
-		return a.color.map((c, k) => c + (b.color[k] - c) * t);
+/** Reads a Radiance .hdr (flat or run-length encoded RGBE) as linear RGB. */
+const readHdr = (bytes) => {
+	let p = 0;
+	const line = () => {
+		let s = "";
+		while (bytes[p] !== 10) s += String.fromCharCode(bytes[p++]);
+		p++;
+		return s;
+	};
+	while (line() !== "");
+	const size = line().split(" ");
+	const height = Number(size[1]);
+	const width = Number(size[3]);
+	const pixels = new Float32Array(width * height * 3);
+	const scanline = new Uint8Array(width * 4);
+	for (let y = 0; y < height; y++) {
+		if (bytes[p] === 2 && bytes[p + 1] === 2) {
+			p += 4;
+			for (let c = 0; c < 4; c++) {
+				let x = 0;
+				while (x < width) {
+					let count = bytes[p++];
+					if (count > 128) {
+						count -= 128;
+						const value = bytes[p++];
+						while (count--) scanline[x++ * 4 + c] = value;
+					} else {
+						while (count--) scanline[x++ * 4 + c] = bytes[p++];
+					}
+				}
+			}
+		} else {
+			for (let i = 0; i < width * 4; i++) scanline[i] = bytes[p++];
+		}
+		for (let x = 0; x < width; x++) {
+			const e = scanline[x * 4 + 3];
+			const f = e ? Math.pow(2, e - 136) : 0;
+			for (let c = 0; c < 3; c++)
+				pixels[(y * width + x) * 3 + c] = scanline[x * 4 + c] * f;
+		}
 	}
-	return roomStops[roomStops.length - 1].color.slice();
+	return {width, height, pixels};
 };
 
-// a tube is the part of the great circle from `from` toward `toward`: the
-// picture of a straight line in the room
-const prepare = (light) => {
-	if (!light.arc) return light;
-	const a = direction(...light.arc.from);
-	const b = direction(...light.arc.toward);
-	const normal = normalize(cross(a, b));
-	const length = angle(a, b) * (light.arc.fraction ?? 1);
-	return {...light, tube: {a, normal, length, binormal: cross(normal, a)}};
-};
+const input = source.startsWith("http")
+	? new Uint8Array(await (await fetch(source)).arrayBuffer())
+	: readFileSync(resolve(source));
+const map = readHdr(input);
 
-const lightWeight = (light, d, azimuth, elevation) => {
-	if (light.tube) {
-		const {a, normal, length, binormal} = light.tube;
-		// distance to the great circle, and the position along it
-		const off = Math.asin(Math.min(1, Math.abs(dot(d, normal)))) / RADIANS;
-		if (off > (light.thickness + light.soft) / 2) return 0;
-		const along = Math.atan2(dot(d, binormal), dot(d, a)) / RADIANS;
-		const outside = along < 0 ? -along : Math.max(0, along - length);
-		return (
-			edge(off, light.thickness / 2, light.soft) *
-			// full inside the tube, fading out within `soft` past its ends
-			edge(outside, light.soft / 2, light.soft)
-		);
-	}
-	if (light.radius !== undefined)
-		return edge(
-			angle(d, direction(light.azimuth, light.elevation)),
-			light.radius,
-			light.soft,
-		);
-	let dAzimuth = Math.abs(azimuth - light.azimuth) % 360;
-	if (dAzimuth > 180) dAzimuth = 360 - dAzimuth;
-	const dElevation = Math.abs(elevation - light.elevation);
+// bilinear sample of the source, azimuth -180..180, elevation -90..90
+const sample = (azimuth, elevation, channel) => {
+	const fx =
+		(((((azimuth + 180) / 360) * map.width - 0.5) % map.width) +
+			map.width) %
+		map.width;
+	const fy = Math.min(
+		map.height - 1,
+		Math.max(0, ((90 - elevation) / 180) * map.height - 0.5),
+	);
+	const x0 = Math.floor(fx);
+	const y0 = Math.floor(fy);
+	const x1 = (x0 + 1) % map.width;
+	const y1 = Math.min(map.height - 1, y0 + 1);
+	const tx = fx - x0;
+	const ty = fy - y0;
+	const at = (x, y) => map.pixels[(y * map.width + x) * 3 + channel];
 	return (
-		edge(dAzimuth, light.width / 2, light.soft) *
-		edge(dElevation, light.height / 2, light.soft)
+		(at(x0, y0) * (1 - tx) + at(x1, y0) * tx) * (1 - ty) +
+		(at(x0, y1) * (1 - tx) + at(x1, y1) * tx) * ty
 	);
 };
 
-const prepared = lights.map(prepare);
-const pixels = new Float32Array(width * height * 3);
-let energy = 0;
-let solidAngle = 0;
-for (let y = 0; y < height; y++) {
-	const rowElevation = 90 - ((y + 0.5) / height) * 180;
+const pixels = new Float32Array(WIDTH * HEIGHT * 3);
+for (let y = 0; y < HEIGHT; y++) {
 	// the floor mirrors the ceiling
-	const elevation = Math.abs(rowElevation);
-	const base = room(rowElevation);
-	for (let x = 0; x < width; x++) {
-		const azimuth = ((x + 0.5) / width) * 360 - 180;
-		const color = base.slice();
-		for (const light of prepared) {
-			const mirrored = light.mirror !== false;
-			const e = mirrored ? elevation : rowElevation;
-			const weight = lightWeight(
-				light,
-				direction(azimuth, e),
-				azimuth,
-				e,
-			);
-			if (weight === 0) continue;
-			// a light covers the room behind it
-			for (let k = 0; k < 3; k++)
-				color[k] += (light.color[k] - color[k]) * weight;
-		}
-		pixels.set(color, (y * width + x) * 3);
-		const w = Math.cos(rowElevation * RADIANS);
-		energy +=
-			(0.2126 * color[0] + 0.7152 * color[1] + 0.0722 * color[2]) * w;
-		solidAngle += w;
+	let elevation = Math.abs(90 - ((y + 0.5) / HEIGHT) * 180);
+	elevation = 90 * Math.pow(elevation / 90, LIFT);
+	for (let x = 0; x < WIDTH; x++) {
+		const azimuth = ((x + 0.5) / WIDTH) * 360 - 180;
+		const color = [0, 1, 2].map(
+			(c) => sample(azimuth, elevation, c) * SCALE,
+		);
+		const luma = 0.2126 * color[0] + 0.7152 * color[1] + 0.0722 * color[2];
+		for (let c = 0; c < 3; c++)
+			pixels[(y * WIDTH + x) * 3 + c] =
+				(luma + (color[c] - luma) * SATURATION) * WHITE_BALANCE[c];
 	}
 }
 
@@ -280,18 +183,29 @@ const encodeChannel = (data, output) => {
 	}
 };
 
-const header = `#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y ${height} +X ${width}\n`;
+const header = `#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y ${HEIGHT} +X ${WIDTH}\n`;
 const body = [];
-const scanline = new Uint8Array(width * 4);
-const channel = new Uint8Array(width);
-for (let y = 0; y < height; y++) {
-	for (let x = 0; x < width; x++) {
-		const p = (y * width + x) * 3;
+const scanline = new Uint8Array(WIDTH * 4);
+const channel = new Uint8Array(WIDTH);
+let energy = 0;
+let solidAngle = 0;
+for (let y = 0; y < HEIGHT; y++) {
+	const weight = Math.cos(
+		(90 - ((y + 0.5) / HEIGHT) * 180) * (Math.PI / 180),
+	);
+	for (let x = 0; x < WIDTH; x++) {
+		const p = (y * WIDTH + x) * 3;
 		toRgbe(pixels[p], pixels[p + 1], pixels[p + 2], scanline, x * 4);
+		energy +=
+			(0.2126 * pixels[p] +
+				0.7152 * pixels[p + 1] +
+				0.0722 * pixels[p + 2]) *
+			weight;
+		solidAngle += weight;
 	}
-	body.push(2, 2, width >> 8, width & 255);
+	body.push(2, 2, WIDTH >> 8, WIDTH & 255);
 	for (let k = 0; k < 4; k++) {
-		for (let x = 0; x < width; x++) channel[x] = scanline[x * 4 + k];
+		for (let x = 0; x < WIDTH; x++) channel[x] = scanline[x * 4 + k];
 		encodeChannel(channel, body);
 	}
 }
@@ -301,5 +215,5 @@ writeFileSync(
 	Buffer.concat([Buffer.from(header, "ascii"), Buffer.from(body)]),
 );
 console.log(
-	`saved ${out} (${width} x ${height}, mean radiance ${(energy / solidAngle).toFixed(3)})`,
+	`saved ${out} (${WIDTH} x ${HEIGHT}, mean radiance ${(energy / solidAngle).toFixed(3)})`,
 );
