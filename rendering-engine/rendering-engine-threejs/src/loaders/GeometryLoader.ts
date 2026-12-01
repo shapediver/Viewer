@@ -294,7 +294,10 @@ export class GeometryLoader implements ILoader {
 		instanceData?: InstanceData,
 	): GeometryType {
 		let incomingMaterialData: IMaterialAbstractData | null;
-		const effectMaterial = geometry.effectMaterialFor(parentNode.id);
+		const effectMaterial =
+			geometry.effectMaterials.length > 0
+				? geometry.effectMaterialFor(parentNode.id)
+				: undefined;
 		if (effectMaterial) {
 			incomingMaterialData = effectMaterial;
 		} else if (this._renderingEngine.type === RENDERER_TYPE.ATTRIBUTES) {
