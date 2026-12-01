@@ -7,10 +7,10 @@
 	"settled.gpu.renderTargetTextures": 0,
 	"settled.gpu.renderbufferBytes": 0,
 	"settled.gpu.renderbuffers": 0,
-	"settled.gpu.textureBytes": 227916,
-	"settled.gpu.textures": 10,
-	"settled.gpu.totalBytes": 236364,
+	"settled.gpu.textureBytes": 228016,
+	"settled.gpu.textures": 12,
+	"settled.gpu.totalBytes": 236464,
 	"settled.gpu.unknownFormats": 0,
 	"settled.three.geometries": 4,
-	"settled.three.textures": 6
+	"settled.three.textures": 8
 }

@@ -1358,6 +1358,24 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 		this._renderingManager.render();
 	}
 
+	/**
+	 * Draw static batches as ranges of neighbouring visible members, with a
+	 * draw list that is built only when membership or visibility changes
+	 * (SS-10682). Default true; false restores the per-member list, with
+	 * blended batches sorted and culled per member (tests compare both).
+	 *
+	 * @internal
+	 */
+	public get batchDrawRanges(): boolean {
+		return this._materialBatchManager.drawRanges;
+	}
+
+	public set batchDrawRanges(value: boolean) {
+		if (this._materialBatchManager.drawRanges === value) return;
+		this._materialBatchManager.setDrawRanges(value);
+		this._renderingManager.render();
+	}
+
 	public get shadows(): boolean {
 		return this._shadows;
 	}
