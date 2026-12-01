@@ -169,6 +169,7 @@ export class SDBatchedMesh extends TypedCopyBatchedMesh {
 		maxVertexCount: number,
 		maxIndexCount: number,
 	): void {
+		this.restoreList();
 		super.setGeometrySize(maxVertexCount, maxIndexCount);
 		this.listVersion++;
 		const side = Math.max(1, Math.ceil(Math.sqrt(maxVertexCount)));
@@ -184,6 +185,7 @@ export class SDBatchedMesh extends TypedCopyBatchedMesh {
 	}
 
 	override setInstanceCount(maxInstanceCount: number): void {
+		this.restoreList();
 		super.setInstanceCount(maxInstanceCount);
 		this.listVersion++;
 		this._rangeStarts = new Int32Array(maxInstanceCount);
@@ -199,9 +201,13 @@ export class SDBatchedMesh extends TypedCopyBatchedMesh {
 
 	/** Whether a draw with the batch's own material uses the range list. */
 	public get drawsRanges(): boolean {
+		const material = this.material as THREE.Material & {
+			wireframe?: boolean;
+		};
 		return (
 			this.useRanges &&
-			isBatchRangeMaterial(this.material as THREE.Material)
+			isBatchRangeMaterial(material) &&
+			!material.wireframe
 		);
 	}
 
@@ -218,6 +224,7 @@ export class SDBatchedMesh extends TypedCopyBatchedMesh {
 	}
 
 	override dispose(): this {
+		this.restoreList();
 		super.dispose();
 		this.disposeRangeTextures();
 		return this;

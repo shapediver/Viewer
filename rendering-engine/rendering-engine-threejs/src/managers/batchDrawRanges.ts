@@ -158,8 +158,15 @@ export function isBatchRangeMaterial(material: THREE.Material): boolean {
 
 /** The shader of such a material has the includes the patch needs. */
 export function canPatchBatchMaterial(material: THREE.Material): boolean {
-	return (
-		(material as THREE.Material & {isShaderMaterial?: boolean})
-			.isShaderMaterial !== true
+	const flags = material as THREE.Material &
+		Record<string, boolean | undefined>;
+	// Shader materials and the depth, distance, normal and shadow materials
+	// have no (or other) batching and colour includes.
+	return !(
+		flags.isShaderMaterial ||
+		flags.isMeshDepthMaterial ||
+		flags.isMeshDistanceMaterial ||
+		flags.isMeshNormalMaterial ||
+		flags.isShadowMaterial
 	);
 }
