@@ -71,6 +71,104 @@ const effectsOfJewelryPreset = (page: Page) =>
 		return result;
 	}, boxUrl);
 
+/**
+ * Sets a post-processing switch on the viewport that `effectsOfJewelryPreset`
+ * created and returns, right after, per effect type whether `getEffect`
+ * returns an effect.
+ */
+const effectsAfterSwitch = (
+	page: Page,
+	property: "manualPostProcessing" | "enablePostProcessingOnMobile",
+	value: boolean,
+) =>
+	page.evaluate(
+		({property, value}) => {
+			const SDV: typeof ShapeDiverViewer = (<any>window).SDV;
+			const viewport = SDV.viewports["myViewport"]!;
+			viewport.postProcessing[property] = value;
+			const tokens = viewport.postProcessing.getEffectTokens();
+			const result: Record<string, string> = {};
+			for (const token in tokens)
+				result[tokens[token]] =
+					viewport.postProcessing.getEffect(token) === undefined
+						? "undefined"
+						: "effect";
+			return result;
+		},
+		{property, value},
+	);
+
+test.describe("getEffect after post-processing is turned off at runtime (SS-10731)", () => {
+	test.describe("on a mobile device", () => {
+		// eslint-disable-next-line @typescript-eslint/no-unused-vars
+		const {defaultBrowserType, ...pixel7} = devices["Pixel 7"];
+		test.use(pixel7);
+
+		test.beforeEach(async ({page}) => {
+			await page.goto("test-cdn/index.html");
+		});
+
+		test("enablePostProcessingOnMobile off clears the effects, on builds them again", async ({
+			page,
+		}) => {
+			await effectsOfJewelryPreset(page);
+			expect(
+				await effectsAfterSwitch(
+					page,
+					"enablePostProcessingOnMobile",
+					false,
+				),
+			).toEqual({
+				ssao: "undefined",
+				ssr: "undefined",
+				bloom: "undefined",
+			});
+			expect(
+				await effectsAfterSwitch(
+					page,
+					"enablePostProcessingOnMobile",
+					true,
+				),
+			).toEqual({ssao: "effect", ssr: "undefined", bloom: "effect"});
+		});
+	});
+
+	test.describe("on desktop", () => {
+		test.beforeEach(async ({page}) => {
+			await page.goto("test-cdn/index.html");
+		});
+
+		test("manualPostProcessing on clears the effects, off builds them again", async ({
+			page,
+		}) => {
+			await effectsOfJewelryPreset(page);
+			expect(
+				await effectsAfterSwitch(page, "manualPostProcessing", true),
+			).toEqual({
+				ssao: "undefined",
+				ssr: "undefined",
+				bloom: "undefined",
+			});
+			expect(
+				await effectsAfterSwitch(page, "manualPostProcessing", false),
+			).toEqual({ssao: "effect", ssr: "effect", bloom: "effect"});
+		});
+
+		test("enablePostProcessingOnMobile off keeps the effects on desktop", async ({
+			page,
+		}) => {
+			await effectsOfJewelryPreset(page);
+			expect(
+				await effectsAfterSwitch(
+					page,
+					"enablePostProcessingOnMobile",
+					false,
+				),
+			).toEqual({ssao: "effect", ssr: "effect", bloom: "effect"});
+		});
+	});
+});
+
 test.describe("getEffect for skipped effects (SS-10612)", () => {
 	test.describe("on a mobile device", () => {
 		// the user agent makes the viewer treat the page as mobile
