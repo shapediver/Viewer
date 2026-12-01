@@ -309,8 +309,12 @@ export class PostProcessingManager implements IManager {
 	}
 
 	public set enablePostProcessingOnMobile(value: boolean) {
-		if (this._enablePostProcessingOnMobile !== value) this.recordChange();
+		const changed = this._enablePostProcessingOnMobile !== value;
+		if (changed) this.recordChange();
 		this._enablePostProcessingOnMobile = value;
+		// clears the built effects when turned off, builds them when turned on
+		if (changed && this._systemInfo.isMobile === true)
+			this.changeEffectPass();
 	}
 
 	public get godRaysManagers(): {
@@ -438,9 +442,14 @@ export class PostProcessingManager implements IManager {
 	}
 
 	public set manualPostProcessing(value: boolean) {
-		if (this._manualPostProcessing !== value) this.recordChange();
+		const changed = this._manualPostProcessing !== value;
+		if (changed) this.recordChange();
 		this._manualPostProcessing = value;
 		if (this._composer && this._manualPostProcessing === true) {
+			// the passes built so far are ours, later ones are the user's
+			if (changed)
+				for (let i = 0; i < this._composer.passes.length; i++)
+					this._composer.passes[i].dispose();
 			this._composer.removeAllPasses();
 			this._hdrAccumulationPass?.dispose();
 			this._hdrAccumulationPass = undefined;
@@ -451,6 +460,8 @@ export class PostProcessingManager implements IManager {
 				false,
 			);
 		}
+		// clears the built effects when turned on, builds them when turned off
+		if (changed) this.changeEffectPass();
 	}
 
 	public get outlineManagers(): {
@@ -633,6 +644,28 @@ export class PostProcessingManager implements IManager {
 			this._manualPostProcessing
 		) {
 			// the passes are not built here, the frames are averaged on the canvas
+			// With manual post-processing the passes of the composer are the
+			// user's, the setter removed ours. Otherwise the composer is not
+			// rendered, so the passes built before the switch go as well.
+			if (!this._manualPostProcessing) {
+				for (let i = 0; i < this._composer.passes.length; i++)
+					this._composer.passes[i].dispose();
+				this._composer.removeAllPasses();
+			}
+			// effects built before the switch are no longer part of the
+			// render: getEffect returns undefined for them
+			this.disposeEffects();
+			for (const token in this._outlineManagers)
+				this._outlineManagers[token].detachEffects();
+			for (const token in this._selectiveBloomManagers)
+				this._selectiveBloomManagers[token].detachEffect();
+			this._effectPasses = [];
+			if (this._continuousRenderingToken !== undefined) {
+				this._renderingEngine.removeFlag(
+					this._continuousRenderingToken,
+				);
+				this._continuousRenderingToken = undefined;
+			}
 			this._hdrAccumulationPass = undefined;
 			this._renderingEngine.materialLoader.setScreenSpaceAmbientOcclusion(
 				false,
@@ -657,19 +690,8 @@ export class PostProcessingManager implements IManager {
 			this.addPassToEffectComposer(this._renderPass!);
 		}
 
-		// remove the effects where the tokens are not in the effectDefinitions
-		this._effects.forEach((e) => {
-			// Clear selection layer bits from meshes before disposing,
-			// otherwise stale layer bits remain on meshes and get picked up
-			// when layers are reused by newly created effects.
-			if (e.effect instanceof OutlineEffect) e.effect.selection.clear();
-			e.effect.dispose();
-		});
-		this._effects = [];
-		this._shadingAOEffect?.effect.dispose();
-		this._shadingAOEffect = undefined;
-		this._ssrEffect?.effect.dispose();
-		this._ssrEffect = undefined;
+		// the effects are built again from the effectDefinitions
+		this.disposeEffects();
 
 		for (let i = 0; i < this._effectDefinitions.length; i++) {
 			switch (this._effectDefinitions[i].definition.type) {
@@ -1611,6 +1633,22 @@ export class PostProcessingManager implements IManager {
 			this._renderingEngine.removeFlag(this._continuousRenderingToken);
 			this._continuousRenderingToken = undefined;
 		}
+	}
+
+	/** Disposes the built effects and forgets them. */
+	private disposeEffects(): void {
+		this._effects.forEach((e) => {
+			// Clear selection layer bits from meshes before disposing,
+			// otherwise stale layer bits remain on meshes and get picked up
+			// when layers are reused by newly created effects.
+			if (e.effect instanceof OutlineEffect) e.effect.selection.clear();
+			e.effect.dispose();
+		});
+		this._effects = [];
+		this._shadingAOEffect?.effect.dispose();
+		this._shadingAOEffect = undefined;
+		this._ssrEffect?.effect.dispose();
+		this._ssrEffect = undefined;
 	}
 
 	public getDefaultEffectProperties(type: POST_PROCESSING_EFFECT_TYPE) {

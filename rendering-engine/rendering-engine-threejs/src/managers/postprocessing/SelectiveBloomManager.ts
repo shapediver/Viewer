@@ -6,7 +6,7 @@ import {RenderingEngine} from "../../RenderingEngine";
 export class SelectiveBloomManager {
 	// #region Properties (2)
 
-	private _selectiveBloomEffect!: SelectiveBloomEffect;
+	private _selectiveBloomEffect?: SelectiveBloomEffect;
 	private _selectiveBloomNodes: ITreeNode[] = [];
 	private _instancedBloomNodes = new Set<ITreeNode>();
 
@@ -37,6 +37,20 @@ export class SelectiveBloomManager {
 		this.updateSelectiveBloomEffectObjects();
 	}
 
+	/**
+	 * Called by PostProcessingManager when it disposes the effects without
+	 * building new ones (post-processing turned off). Selection changes made
+	 * from then on are kept and applied to the effect that is built next.
+	 * Instanced nodes leave the effect meshes until then.
+	 */
+	public detachEffect(): void {
+		this._instancedBloomNodes.forEach((node) =>
+			this._removeInstancedEffects(node),
+		);
+		this._instancedBloomNodes.clear();
+		this._selectiveBloomEffect = undefined;
+	}
+
 	public removeSelection(node: ITreeNode): boolean {
 		const index = this._selectiveBloomNodes.indexOf(node);
 		if (index !== -1) this._selectiveBloomNodes.splice(index, 1);
@@ -58,8 +72,9 @@ export class SelectiveBloomManager {
 
 	public updateSelectiveBloomEffectObjects() {
 		this._renderingEngine.materialBatchManager.syncHeldNodes();
-		if (!this._selectiveBloomEffect) return;
-		this._selectiveBloomEffect.selection.clear();
+		const selection = this._selectiveBloomEffect?.selection;
+		if (!selection) return;
+		selection.clear();
 		const selectedNodes = new Set(this._selectiveBloomNodes);
 		this._instancedBloomNodes.forEach((node) => {
 			if (!selectedNodes.has(node)) this._removeInstancedEffects(node);
@@ -86,14 +101,12 @@ export class SelectiveBloomManager {
 						);
 					if (effectMeshes.length > 0) {
 						effectMeshes.forEach((effectMesh) =>
-							this._selectiveBloomEffect.selection.add(
-								effectMesh,
-							),
+							selection.add(effectMesh),
 						);
 						this._instancedBloomNodes.add(instanceNode);
 					}
 				} else if (o instanceof THREE.Mesh) {
-					this._selectiveBloomEffect.selection.add(o);
+					selection.add(o);
 				}
 			});
 		}
