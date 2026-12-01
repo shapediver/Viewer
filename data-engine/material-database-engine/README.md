@@ -40,4 +40,5 @@ The output's data is one object. Each key is a material name, each value is a ma
 ### Which geometry gets a material
 
 - After every output is loaded, each geometry whose material name equals a key gets the material of that key. The geometry first needs a material with that name, for example from the glTF output.
+- App Builder instances: for the geometry of an instance, a key `<instance name>_<material name>` (for example `left_Gold`) is used when there is no key `<material name>`. This lets each instance of the same model get its own material. The instance name is the `name` of the instance in the App output, or `instances[<index>]` without one. Outside App Builder instances, only the material name is used.
 - The definitions are kept for the whole page and replace earlier definitions with the same key. When the `materialDatabase` output itself changes, all geometry in the scene is assigned again.

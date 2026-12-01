@@ -55,11 +55,14 @@ export class MaterialDatabaseEngine {
 				if (data instanceof GeometryData) {
 					const name = data.material?.name;
 					if (name) {
-						// if the material is not found directly, try with original node name as prefix
-						// this is can be used for instances
-						const materialName = this._materialDatabase[name]
-							? name
-							: `${node.originalName}_${name}`;
+						// if the material is not found directly, try with the original name of the given node as prefix
+						// App Builder passes its instance nodes, whose original name is the instance name
+						// the output nodes and the tree root have no original name, they only use the material name
+						const materialName =
+							this._materialDatabase[name] ||
+							node.originalName === undefined
+								? name
+								: `${node.originalName}_${name}`;
 
 						if (this._materialDatabase[materialName]) {
 							if (
