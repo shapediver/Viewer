@@ -113,6 +113,7 @@ export class TemporalAntiAliasingPass extends Pass {
 	private readonly _prevView = new THREE.Matrix4();
 	private readonly _resolveMaterial: THREE.ShaderMaterial;
 	private readonly _unjitteredProjection = new THREE.Matrix4();
+	private readonly _unjitteredProjectionInverse = new THREE.Matrix4();
 
 	private _aspect?: number;
 	private _camera?: THREE.Camera;
@@ -343,12 +344,18 @@ export class TemporalAntiAliasingPass extends Pass {
 				1 / inputBuffer.height,
 			);
 			// the frame was rendered with the jittered projection, the
-			// filtered image belongs to the camera without a jitter
+			// filtered image belongs to the camera without a jitter: the
+			// pixel is unprojected without the jitter, or a still camera
+			// would read the history shifted by the jitter
 			camera.updateMatrixWorld();
 			(uniforms.historyClipFromClip.value as THREE.Matrix4)
 				.multiplyMatrices(this._prevProjection, this._prevView)
 				.multiply(camera.matrixWorld)
-				.multiply(camera.projectionMatrixInverse);
+				.multiply(
+					this._unjitteredProjectionInverse
+						.copy(this._unjitteredProjection)
+						.invert(),
+				);
 			this.fullscreenMaterial = this._resolveMaterial;
 			renderer.setRenderTarget(write);
 			renderer.render(this.scene, this.camera);
