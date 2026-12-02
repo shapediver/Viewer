@@ -39,6 +39,11 @@ const source = option(
 	"https://viewer.shapediver.com/v3/envmaps/1k/christmas_photo_studio_1k.hdr",
 );
 
+// Degrees added to the source azimuth of every column. The map is tuned with
+// the "threejs" orientation, which turns a custom .hdr by a quarter. A map
+// hosted under /v3/envmaps/custom/ is a built-in map and is not turned, so the
+// file carries that quarter turn itself.
+const AZIMUTH = Number(option("azimuth", "-90"));
 const WIDTH = 1024;
 const HEIGHT = 512;
 // the ceiling at elevation e (degrees) is taken from 90 * (e / 90)^LIFT of the source
@@ -128,7 +133,7 @@ for (let y = 0; y < HEIGHT; y++) {
 	let elevation = Math.abs(90 - ((y + 0.5) / HEIGHT) * 180);
 	elevation = 90 * Math.pow(elevation / 90, LIFT);
 	for (let x = 0; x < WIDTH; x++) {
-		const azimuth = ((x + 0.5) / WIDTH) * 360 - 180;
+		const azimuth = ((x + 0.5) / WIDTH) * 360 - 180 + AZIMUTH;
 		const color = [0, 1, 2].map(
 			(c) => sample(azimuth, elevation, c) * SCALE,
 		);
