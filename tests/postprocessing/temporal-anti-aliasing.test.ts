@@ -377,6 +377,117 @@ test.describe("Temporal anti-aliasing while the camera moves", () => {
 		});
 	});
 
+	// SS-10765: the filter averaged in a compressed range, which pulled small
+	// glints far above white below their mean light. Bloom was weaker while
+	// the camera moved and grew back over the cross-fade after a stop. The
+	// filter's blend is drawn here with fixed inputs, so the check does not
+	// depend on how many frames a drag draws.
+	test("the filter blends in linear HDR and keeps the light of highlights", async ({
+		browser,
+	}) => {
+		await withScene(browser, 8, "hdr", async (page) => {
+			await setOption(page, true);
+			const result = await page.evaluate(async (passName) => {
+				const w = <any>window;
+				const composer = w.viewer.postProcessing.effectComposer;
+				const pass = composer.passes.find(
+					(p: any) => p.name === passName,
+				);
+				const renderer = composer.getRenderer();
+				const gl = renderer.getContext();
+				const Target = composer.inputBuffer.constructor;
+				const size = 8;
+				// float targets, so the values above 1 can be read back
+				const target = () =>
+					new Target(size, size, {
+						type: 1015, // THREE.FloatType
+						depthBuffer: false,
+						minFilter: 1003, // THREE.NearestFilter
+						magFilter: 1003,
+					});
+				/** Clears columns of `t`: `value(x)` for column x. */
+				const fill = (t: any, value: (x: number) => number) => {
+					renderer.setRenderTarget(t);
+					gl.enable(gl.SCISSOR_TEST);
+					for (let x = 0; x < size; x++) {
+						const v = value(x);
+						gl.scissor(x, 0, 1, size);
+						gl.clearBufferfv(gl.COLOR, 0, [v, v, v, 1]);
+					}
+					gl.disable(gl.SCISSOR_TEST);
+				};
+				// a frame of stripes far above white (0 and 40), a history of
+				// 20 that lies inside the range of each pixel's neighbours, and
+				// a depth that maps every pixel onto itself
+				// (scaled by 1000: a sun-like glint, far above what the
+				// compressed range can give back exactly)
+				const material = pass._resolveMaterial;
+				const uniforms = material.uniforms;
+				const resolve = (scale: number) => {
+					const frame = target();
+					const history = target();
+					const depth = target();
+					const output = target();
+					fill(frame, (x) => (x % 2 === 0 ? 0 : 40 * scale));
+					fill(history, () => 20 * scale);
+					fill(depth, () => 0.5);
+
+					uniforms.tFrame.value = frame.texture;
+					uniforms.tHistory.value = history.texture;
+					uniforms.tDepth.value = depth.texture;
+					uniforms.texelSize.value.set(1 / size, 1 / size);
+					uniforms.historyClipFromClip.value.identity();
+					const previousMaterial = pass.fullscreenMaterial;
+					pass.fullscreenMaterial = material;
+					renderer.setRenderTarget(output);
+					renderer.render(pass.scene, pass.camera);
+					pass.fullscreenMaterial = previousMaterial;
+
+					const pixels = new Float32Array(size * size * 4);
+					renderer.readRenderTargetPixels(
+						output,
+						0,
+						0,
+						size,
+						size,
+						pixels,
+					);
+					renderer.setRenderTarget(null);
+					[frame, history, depth, output].forEach((t) => t.dispose());
+					// inner pixels, away from the clamped texture border,
+					// in units of the unscaled stripes
+					const at = (x: number, y: number) =>
+						pixels[(y * size + x) * 4] / scale;
+					return {dark: at(2, 3), bright: at(3, 3)};
+				};
+				return {
+					plain: resolve(1),
+					bright: resolve(1000),
+					frameWeight: uniforms.frameWeight.value,
+				};
+			}, PASS);
+			test.info().annotations.push({
+				type: "measured",
+				description: JSON.stringify(result),
+			});
+
+			// mix(history, frame, weight) in linear values: 18 and 22, so the
+			// mean light of the stripes (20) is kept. A blend in the
+			// compressed range gives about 6 and 21, and expanding the
+			// history from that range gives about 9 and 13 at 1000 times.
+			const weight = result.frameWeight;
+			expect(weight).toBeGreaterThan(0);
+			expect(weight).toBeLessThan(1);
+			for (const stripes of [result.plain, result.bright]) {
+				expect(stripes.dark).toBeCloseTo(20 * (1 - weight), 2);
+				expect(stripes.bright).toBeCloseTo(
+					20 * (1 - weight) + 40 * weight,
+					2,
+				);
+			}
+		});
+	});
+
 	test("after a stop the HDR mean is cross-faded in, and the settled image is the one without the option", async ({
 		browser,
 	}) => {
