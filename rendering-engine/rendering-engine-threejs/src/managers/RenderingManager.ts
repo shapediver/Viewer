@@ -61,6 +61,13 @@ const CONTEXT_RESTORE_MAP_WAIT = 5000;
  */
 const STILL_REFLECTION_FRAMES = 8;
 
+/**
+ * SS-10744: with temporal anti-aliasing, the HDR mean of the still frames is
+ * shown alone from this many frames on; before, it is cross-faded from the
+ * filtered image of the moving frames.
+ */
+const TEMPORAL_FADE_FRAMES = 8;
+
 /** The part of a three.js WebGLProgram that the compile gate reads. */
 interface IProgramStatus {
 	isReady(): boolean;
@@ -1844,6 +1851,19 @@ export class RenderingManager implements IManager {
 			}
 		};
 
+		// SS-10744: whether this frame may be filtered over time. Only frames
+		// of the render loop, and only while nothing but the camera moves: the
+		// previous image is found through the depth and the camera alone.
+		const postProcessing = this._renderingEngine.postProcessingManager;
+		const temporal =
+			options.trackBeauty &&
+			renderPostProcessing &&
+			postProcessing.temporalAntiAliasingAvailable &&
+			!matrix &&
+			!updateShadowMap &&
+			!resized &&
+			!this._runningAnimation;
+
 		// animation loop - part 12: actual rendering separation
 		if (options.softShadowRendering === true) {
 			const shadowStateChanged = this.setShaderProperties();
@@ -1892,6 +1912,18 @@ export class RenderingManager implements IManager {
 						postProcessingManager.invalidateHistory();
 					this._previousFrameStartedMean = startsMean;
 					this._stillReflectionFrames = undefined;
+					// SS-10744: the first frames of the HDR mean are shown as
+					// a cross-fade from the filtered image of the moving
+					// frames; the mean itself is not touched. A mean on the
+					// canvas would average the filtered frames: not filtered.
+					const still = hdr && temporal;
+					if (still)
+						postProcessingManager.beginTemporalFrame(
+							camera,
+							"still",
+							Math.min(TEMPORAL_FADE_FRAMES, frames),
+						);
+					else postProcessingManager.resetTemporalHistory();
 					accumulator.beginFrame(camera);
 					if (hdr)
 						postProcessingManager.beginHdrAccumulation(
@@ -1902,6 +1934,8 @@ export class RenderingManager implements IManager {
 					} finally {
 						accumulator.endJitter(camera);
 						if (hdr) postProcessingManager.endHdrAccumulation();
+						if (still)
+							postProcessingManager.endTemporalFrame(camera);
 					}
 					accumulator.endFrame(camera, hdr);
 					// a rebuild of the passes restarts the HDR mean: count
@@ -1916,6 +1950,9 @@ export class RenderingManager implements IManager {
 			} else {
 				this._accumulator?.reset();
 				this._previousFrameStartedMean = false;
+				// SS-10744: without a mean to fade to, the still image is
+				// drawn on its own
+				postProcessing.resetTemporalHistory();
 				const reflections = renderPostProcessing
 					? this.reflectionsEffect()
 					: undefined;
@@ -1992,7 +2029,19 @@ export class RenderingManager implements IManager {
 				);
 			}
 		} else {
-			draw();
+			// SS-10744: a frame of a moving camera is jittered and blended
+			// with the filtered image of the frames before it
+			if (temporal && this.cameraMoving()) {
+				postProcessing.beginTemporalFrame(camera, "moving");
+				try {
+					draw();
+				} finally {
+					postProcessing.endTemporalFrame(camera);
+				}
+			} else {
+				if (options.trackBeauty) postProcessing.resetTemporalHistory();
+				draw();
+			}
 			if (options.trackBeauty) {
 				this._previousFrameStartedMean = false;
 				this._stillReflectionFrames = undefined;
@@ -2572,6 +2621,8 @@ export class RenderingManager implements IManager {
 		this._stillReflectionFrames = undefined;
 		// and so is the previous frame the reflections read
 		this._renderingEngine.postProcessingManager.invalidateHistory();
+		// and the filtered image of the frames before (SS-10744)
+		this._renderingEngine.postProcessingManager.resetTemporalHistory();
 		this.stopBeautyRenderCountdown();
 		// SS-10392: when nothing fades, the next frame is drawn in the
 		// settled look, and the countdown only sends the event. Changes in a

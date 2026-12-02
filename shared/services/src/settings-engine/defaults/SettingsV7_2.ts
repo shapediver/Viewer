@@ -90,6 +90,9 @@ export type ISettingsV7_2 = Omit<
 		hdr: boolean;
 		// not set = true, the SMAA/FXAA pass also runs on the accumulated still image
 		antiAliasingOnAccumulation?: boolean;
+		// not set = false, moving frames are not blended with the previous frame
+		temporalAntiAliasing?: boolean;
+		temporalAntiAliasingMobile?: boolean;
 	};
 	material: ISettings["material"] & {
 		physicalGemDispersion: boolean;

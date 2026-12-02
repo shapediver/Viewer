@@ -365,6 +365,15 @@ export const CONTROLS: readonly IControl[] = [
 		old: true,
 	},
 	{
+		id: "temporalAA",
+		label: "Temporal anti-aliasing",
+		group: "Rendering",
+		kind: "boolean",
+		hint: "blends moving frames with the previous frame",
+		target: "viewport",
+		old: false,
+	},
+	{
 		id: "aaTechnique",
 		label: "Anti-aliasing",
 		group: "Rendering",
@@ -729,6 +738,7 @@ const reference = (): State => {
 		accumulationMobile: rendering.accumulationFramesMobile,
 		accumulationMode: rendering.accumulationMode,
 		aaOnAccumulation: postprocessing.antiAliasingOnAccumulation,
+		temporalAA: postprocessing.temporalAntiAliasing,
 		aaTechnique: postprocessing.antiAliasingTechnique,
 		aaTechniqueMobile: postprocessing.antiAliasingTechniqueMobile,
 		maxRenderingSize: "3840x2160",

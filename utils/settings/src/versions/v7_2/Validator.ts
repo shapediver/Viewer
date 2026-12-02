@@ -151,6 +151,8 @@ export const postProcessingSettingsSchema = z.object({
 	effects: postProcessingSchema,
 	hdr: z.boolean(),
 	antiAliasingOnAccumulation: z.boolean(),
+	temporalAntiAliasing: z.boolean(),
+	temporalAntiAliasingMobile: z.boolean(),
 });
 
 export const environmentSettingsSchemaV7_2 = environmentSettingsSchema.extend({

@@ -174,6 +174,9 @@ const VIEWPORT_SETTERS: {
 	// anti-aliasing pass there)
 	aaOnAccumulation: (v, value) =>
 		(v.postProcessing.antiAliasingOnAccumulation = value as boolean),
+	// moving frames blended with the reprojected previous frame
+	temporalAA: (v, value) =>
+		(v.postProcessing.temporalAntiAliasing = value as boolean),
 	aaTechnique: (v, value) =>
 		(v.postProcessing.antiAliasingTechnique =
 			value as SDV.ANTI_ALIASING_TECHNIQUE),
