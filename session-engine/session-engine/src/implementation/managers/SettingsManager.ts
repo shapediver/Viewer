@@ -273,6 +273,8 @@ export class SettingsManager {
 				ambientOcclusionWhileMoving?: boolean;
 				softShadowsWhileMoving?: boolean;
 				shadowFilter?: "smooth" | "hard";
+				renderScaleWhileMoving?: number;
+				renderScaleFilter?: "bilinear" | "bicubic";
 				maximumRenderingSize?: {width: number; height: number};
 				maximumRenderingSizeMobile?: {width: number; height: number};
 			};
@@ -287,6 +289,9 @@ export class SettingsManager {
 			currentRendering.softShadowsWhileMoving =
 				rendering.softShadowsWhileMoving;
 			currentRendering.shadowFilter = rendering.shadowFilter;
+			currentRendering.renderScaleWhileMoving =
+				rendering.renderScaleWhileMoving;
+			currentRendering.renderScaleFilter = rendering.renderScaleFilter;
 			currentRendering.maximumRenderingSize =
 				rendering.maximumRenderingSize;
 			currentRendering.maximumRenderingSizeMobile =

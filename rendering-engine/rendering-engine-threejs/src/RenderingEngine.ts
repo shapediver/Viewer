@@ -172,6 +172,8 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	private _accumulationFramesMobile: number = 0;
 	private _accumulationMode: "display" | "hdr" = "display";
 	private _ambientOcclusionWhileMoving: boolean = true;
+	private _renderScaleWhileMoving: number = 1;
+	private _renderScaleFilter: "bilinear" | "bicubic" = "bilinear";
 	private _arRotation: vec3 = vec3.create();
 	private _arScale: vec3 = vec3.fromValues(1, 1, 1);
 	private _arTranslation: vec3 = vec3.create();
@@ -411,6 +413,27 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 
 	public set ambientOcclusionWhileMoving(value: boolean) {
 		this._ambientOcclusionWhileMoving = value;
+	}
+
+	/**
+	 * The fraction of the drawing buffer's width and height the frames are
+	 * rendered at while the camera moves (SS-10762). 1: full size.
+	 */
+	public get renderScaleWhileMoving(): number {
+		return this._renderScaleWhileMoving;
+	}
+
+	public set renderScaleWhileMoving(value: number) {
+		this._renderScaleWhileMoving = value;
+	}
+
+	/** How the smaller frames of {@link renderScaleWhileMoving} are enlarged. */
+	public get renderScaleFilter(): "bilinear" | "bicubic" {
+		return this._renderScaleFilter;
+	}
+
+	public set renderScaleFilter(value: "bilinear" | "bicubic") {
+		this._renderScaleFilter = value;
 	}
 
 	public get arRotation(): vec3 {

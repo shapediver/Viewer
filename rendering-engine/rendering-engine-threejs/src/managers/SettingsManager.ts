@@ -571,9 +571,15 @@ export class SettingsManager implements IManager {
 			ambientOcclusionWhileMoving?: boolean;
 			softShadowsWhileMoving?: boolean;
 			shadowFilter?: "smooth" | "hard";
+			renderScaleWhileMoving?: number;
+			renderScaleFilter?: "bilinear" | "bicubic";
 		};
 		renderingAccumulation.ambientOcclusionWhileMoving =
 			this._renderingEngine.ambientOcclusionWhileMoving;
+		renderingAccumulation.renderScaleWhileMoving =
+			this._renderingEngine.renderScaleWhileMoving;
+		renderingAccumulation.renderScaleFilter =
+			this._renderingEngine.renderScaleFilter;
 		renderingAccumulation.softShadowsWhileMoving =
 			this._renderingEngine.softShadowsWhileMoving;
 		renderingAccumulation.shadowFilter = this._renderingEngine.shadowFilter;
@@ -692,10 +698,23 @@ export class SettingsManager implements IManager {
 				ambientOcclusionWhileMoving?: unknown;
 				softShadowsWhileMoving?: unknown;
 				shadowFilter?: unknown;
+				renderScaleWhileMoving?: unknown;
+				renderScaleFilter?: unknown;
 			};
 			// a missing or invalid value is the old look (drawn while moving)
 			this._renderingEngine.ambientOcclusionWhileMoving =
 				rendering.ambientOcclusionWhileMoving !== false;
+			// a missing or invalid value is the old look (full size)
+			this._renderingEngine.renderScaleWhileMoving =
+				typeof rendering.renderScaleWhileMoving === "number" &&
+				rendering.renderScaleWhileMoving >= 0.25 &&
+				rendering.renderScaleWhileMoving <= 1
+					? rendering.renderScaleWhileMoving
+					: 1;
+			this._renderingEngine.renderScaleFilter =
+				rendering.renderScaleFilter === "bicubic"
+					? "bicubic"
+					: "bilinear";
 			this._renderingEngine.softShadowsWhileMoving =
 				rendering.softShadowsWhileMoving !== false;
 			// a missing or invalid value is the old look (smoothed)

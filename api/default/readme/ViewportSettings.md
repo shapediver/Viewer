@@ -35,6 +35,18 @@
 >
 > With false, frames drawn while the camera moves leave the ambient occlusion out. It returns at full strength on the first frame of the beauty rendering after the camera stopped ({@link beautyRenderDelay} after the stop).
 
+### renderScaleWhileMoving
+
+> The fraction of the drawing buffer's width and height that frames are rendered at while the camera moves, 0.25 to 1. (default: 1)
+>
+> Below 1, frames drawn while the camera moves use fewer pixels and are enlarged in the last pass of the post-processing, see {@link renderScaleFilter}. The drawing buffer, the canvas and screenshots stay at full size, and the frames return to full size when the beauty rendering starts after the camera stopped. The temporal anti-aliasing history starts over at each switch. It has no effect without post-processing.
+
+### renderScaleFilter
+
+> How the smaller frames of {@link renderScaleWhileMoving} are enlarged. (default: "bilinear")
+>
+> "bicubic" is sharper and adds one pass at the end of the post-processing.
+
 ### automaticResizing
 
 > Option to enable / disable the automatic resizing of the viewport to changes of the {@link canvas}. (default: true)

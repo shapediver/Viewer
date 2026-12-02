@@ -68,6 +68,10 @@ export const OLD_LOOK_V7_2 = {
 	softShadowsWhileMoving: true,
 	/** `rendering.shadowFilter` */
 	shadowFilter: "smooth",
+	/** `rendering.renderScaleWhileMoving` */
+	renderScaleWhileMoving: 1,
+	/** `rendering.renderScaleFilter` */
+	renderScaleFilter: "bilinear",
 	/** `rendering.maximumRenderingSize` */
 	maximumRenderingSize: {width: 1920, height: 1080},
 	/** `rendering.maximumRenderingSizeMobile` */
@@ -140,6 +144,12 @@ export const convertFromPrevious = (
 				OLD_LOOK_V7_2.softShadowsWhileMoving,
 			shadowFilter:
 				oldRendering.shadowFilter ?? OLD_LOOK_V7_2.shadowFilter,
+			renderScaleWhileMoving:
+				oldRendering.renderScaleWhileMoving ??
+				OLD_LOOK_V7_2.renderScaleWhileMoving,
+			renderScaleFilter:
+				oldRendering.renderScaleFilter ??
+				OLD_LOOK_V7_2.renderScaleFilter,
 			maximumRenderingSize: oldRendering.maximumRenderingSize ?? {
 				...OLD_LOOK_V7_2.maximumRenderingSize,
 			},
@@ -231,6 +241,7 @@ export const convertToPrevious = (
 	// - rendering.accumulationFrames, rendering.accumulationFramesMobile, rendering.accumulationMode
 	// - rendering.maximumRenderingSize, rendering.maximumRenderingSizeMobile
 	// - rendering.ambientOcclusionWhileMoving, rendering.softShadowsWhileMoving, rendering.shadowFilter
+	// - rendering.renderScaleWhileMoving, rendering.renderScaleFilter
 	// - bloom properties: backgroundBloom, highlightsOnly, highlightLimit, filter (mipmapBlur is required in 7.1)
 	// - HBAO/SSAO properties: mode, specularOcclusion, algorithm (SSAO), excludeGems
 	// - the SSR effect
@@ -288,6 +299,8 @@ export const convertToPrevious = (
 	delete rendering.ambientOcclusionWhileMoving;
 	delete rendering.softShadowsWhileMoving;
 	delete rendering.shadowFilter;
+	delete rendering.renderScaleWhileMoving;
+	delete rendering.renderScaleFilter;
 	delete rendering.maximumRenderingSize;
 	delete rendering.maximumRenderingSizeMobile;
 

@@ -160,6 +160,11 @@ export const JewelryDefaults: () => ISettings = () => {
 			// mirror highlights keep their brightness, as in the reference
 			// renderer (SS-10607)
 			accumulationMode: "hdr",
+			// SS-10762: frames drawn while the camera moves use a fraction
+			// of the pixels. PLACEHOLDER until the nightly run measures
+			// 1 / 0.7 / 0.5 at pixel ratio 1 and 2
+			renderScaleWhileMoving: 0.7,
+			renderScaleFilter: "bilinear",
 		},
 		session: {},
 		material: {
