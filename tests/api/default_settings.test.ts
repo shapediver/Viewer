@@ -112,7 +112,7 @@ const NEW_LOOK = {
 	// only the jewelry preset filters moving frames over time (SS-10744)
 	temporalAntiAliasing: false,
 	temporalAntiAliasingMobile: false,
-	// no preset leaves the effects out while the camera moves (SS-10553)
+	// only the jewelry preset leaves the ambient occlusion out while the camera moves (SS-10743)
 	ambientOcclusionWhileMoving: true,
 	softShadowsWhileMoving: true,
 	shadowFilter: "smooth",
@@ -201,6 +201,8 @@ test.describe("Default settings", () => {
 		await applyPreset(page, "jewelry");
 		expect(await page.evaluate(readOptions)).toEqual({
 			...NEW_LOOK,
+			// SS-10743
+			ambientOcclusionWhileMoving: false,
 			environmentMapAnalyticDfg: true,
 			environmentMapFiltering: "gaussian",
 			environmentMapSquaredRoughnessBend: true,

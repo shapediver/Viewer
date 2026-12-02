@@ -156,6 +156,9 @@ export const JewelryDefaults: () => ISettings = () => {
 			// fewer frames on mobile, where each one costs more
 			accumulationFrames: 32,
 			accumulationFramesMobile: 8,
+			// no ambient occlusion while the camera moves: it is about a
+			// quarter of a frame in a close-up (SS-10743)
+			ambientOcclusionWhileMoving: false,
 			// averages the frames before bloom and tone mapping, so small
 			// mirror highlights keep their brightness, as in the reference
 			// renderer (SS-10607)
