@@ -47,6 +47,8 @@ const readOptions = () => {
 		ambientOcclusionWhileMoving: viewport.ambientOcclusionWhileMoving,
 		softShadowsWhileMoving: viewport.softShadowsWhileMoving,
 		shadowFilter: viewport.shadowFilter,
+		renderScaleWhileMoving: viewport.renderScaleWhileMoving,
+		renderScaleFilter: viewport.renderScaleFilter,
 		aoExcludeGems: [...properties("ssao"), ...properties("hbao")].map(
 			(p) => p.excludeGems === true,
 		),
@@ -104,6 +106,8 @@ const OLD_LOOK = {
 	ambientOcclusionWhileMoving: true,
 	softShadowsWhileMoving: true,
 	shadowFilter: "smooth",
+	renderScaleWhileMoving: 1,
+	renderScaleFilter: "bilinear",
 };
 
 const NEW_LOOK = {
@@ -116,6 +120,9 @@ const NEW_LOOK = {
 	ambientOcclusionWhileMoving: true,
 	softShadowsWhileMoving: true,
 	shadowFilter: "smooth",
+	// only the jewelry preset renders the frames of a moving camera smaller (SS-10762)
+	renderScaleWhileMoving: 1,
+	renderScaleFilter: "bilinear",
 	environmentMapPbrMode: "modern",
 	environmentMapOrientation: "threejs",
 	// only the jewelry preset uses the analytic DFG
@@ -223,6 +230,8 @@ test.describe("Default settings", () => {
 			accumulationFrames: 32,
 			accumulationFramesMobile: 8,
 			accumulationMode: "hdr",
+			// a placeholder until the nightly run measured the scales (SS-10762)
+			renderScaleWhileMoving: 0.7,
 			aoExcludeGems: [true],
 			// the bloom algorithm of the reference renderer (SS-10655)
 			bloom: [
@@ -299,6 +308,8 @@ test.describe("Default settings", () => {
 			source.ambientOcclusionWhileMoving = false;
 			source.softShadowsWhileMoving = false;
 			source.shadowFilter = "hard";
+			source.renderScaleWhileMoving = 0.5;
+			source.renderScaleFilter = "bicubic";
 			source.postProcessing.antiAliasingOnAccumulation = false;
 			source.postProcessing.temporalAntiAliasing = true;
 			source.postProcessing.temporalAntiAliasingMobile = true;
@@ -309,6 +320,9 @@ test.describe("Default settings", () => {
 				softShadowsWhileMoving:
 					settings.rendering.softShadowsWhileMoving,
 				shadowFilter: settings.rendering.shadowFilter,
+				renderScaleWhileMoving:
+					settings.rendering.renderScaleWhileMoving,
+				renderScaleFilter: settings.rendering.renderScaleFilter,
 				antiAliasingOnAccumulation:
 					settings.postprocessing.antiAliasingOnAccumulation,
 				temporalAntiAliasing:
@@ -339,6 +353,8 @@ test.describe("Default settings", () => {
 						target.ambientOcclusionWhileMoving,
 					softShadowsWhileMoving: target.softShadowsWhileMoving,
 					shadowFilter: target.shadowFilter,
+					renderScaleWhileMoving: target.renderScaleWhileMoving,
+					renderScaleFilter: target.renderScaleFilter,
 					antiAliasingOnAccumulation:
 						target.postProcessing.antiAliasingOnAccumulation,
 					temporalAntiAliasing:
@@ -352,6 +368,8 @@ test.describe("Default settings", () => {
 			ambientOcclusionWhileMoving: false,
 			softShadowsWhileMoving: false,
 			shadowFilter: "hard",
+			renderScaleWhileMoving: 0.5,
+			renderScaleFilter: "bicubic",
 			antiAliasingOnAccumulation: false,
 			temporalAntiAliasing: true,
 			temporalAntiAliasingMobile: true,

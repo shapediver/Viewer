@@ -85,6 +85,8 @@ describe("settings V7.2", () => {
 			ambientOcclusionWhileMoving: true,
 			softShadowsWhileMoving: true,
 			shadowFilter: "smooth",
+			renderScaleWhileMoving: 1,
+			renderScaleFilter: "bilinear",
 			maximumRenderingSize: {width: 1920, height: 1080},
 			maximumRenderingSizeMobile: {width: 1280, height: 720},
 		});
@@ -253,6 +255,8 @@ describe("settings V7.2", () => {
 			(s) => delete (s.rendering as any).ambientOcclusionWhileMoving,
 			(s) => delete (s.rendering as any).softShadowsWhileMoving,
 			(s) => delete (s.rendering as any).shadowFilter,
+			(s) => delete (s.rendering as any).renderScaleWhileMoving,
+			(s) => delete (s.rendering as any).renderScaleFilter,
 			(s) => delete (s.rendering as any).maximumRenderingSize,
 			(s) => delete (s.rendering as any).maximumRenderingSizeMobile,
 			(s) =>
@@ -319,6 +323,10 @@ describe("settings V7.2", () => {
 			(s) => ((s.rendering as any).softShadowsWhileMoving = 0),
 			(s) => ((s.rendering as any).shadowFilter = "soft"),
 			(s) => ((s.rendering as any).shadowFilter = false),
+			(s) => ((s.rendering as any).renderScaleWhileMoving = 0.1),
+			(s) => ((s.rendering as any).renderScaleWhileMoving = 1.5),
+			(s) => ((s.rendering as any).renderScaleWhileMoving = "0.5"),
+			(s) => ((s.rendering as any).renderScaleFilter = "lanczos"),
 			(s) => ((s.rendering as any).maximumRenderingSize = 1920),
 			(s) => ((s.rendering as any).maximumRenderingSize = {width: 1920}),
 			(s) =>
@@ -387,6 +395,8 @@ describe("settings V7.2", () => {
 		expect(converted.rendering.ambientOcclusionWhileMoving).toBe(true);
 		expect(converted.rendering.softShadowsWhileMoving).toBe(true);
 		expect(converted.rendering.shadowFilter).toBe("smooth");
+		expect(converted.rendering.renderScaleWhileMoving).toBe(1);
+		expect(converted.rendering.renderScaleFilter).toBe("bilinear");
 		expect(converted.rendering.maximumRenderingSize).toStrictEqual({
 			width: 1920,
 			height: 1080,
@@ -446,6 +456,8 @@ describe("settings V7.2", () => {
 		settingsV7_1.rendering.ambientOcclusionWhileMoving = false;
 		settingsV7_1.rendering.softShadowsWhileMoving = false;
 		settingsV7_1.rendering.shadowFilter = "hard";
+		settingsV7_1.rendering.renderScaleWhileMoving = 0.5;
+		settingsV7_1.rendering.renderScaleFilter = "bicubic";
 		settingsV7_1.rendering.accumulationMode = "hdr";
 		settingsV7_1.rendering.maximumRenderingSize = {
 			width: 3840,
@@ -494,6 +506,8 @@ describe("settings V7.2", () => {
 		expect(converted.rendering.ambientOcclusionWhileMoving).toBe(false);
 		expect(converted.rendering.softShadowsWhileMoving).toBe(false);
 		expect(converted.rendering.shadowFilter).toBe("hard");
+		expect(converted.rendering.renderScaleWhileMoving).toBe(0.5);
+		expect(converted.rendering.renderScaleFilter).toBe("bicubic");
 		expect(converted.rendering.maximumRenderingSize).toStrictEqual({
 			width: 3840,
 			height: 2160,
@@ -594,6 +608,10 @@ describe("settings V7.2", () => {
 			"softShadowsWhileMoving",
 		);
 		expect(converted.rendering).not.toHaveProperty("shadowFilter");
+		expect(converted.rendering).not.toHaveProperty(
+			"renderScaleWhileMoving",
+		);
+		expect(converted.rendering).not.toHaveProperty("renderScaleFilter");
 		expect(converted.rendering).not.toHaveProperty("maximumRenderingSize");
 		expect(converted.rendering).not.toHaveProperty(
 			"maximumRenderingSizeMobile",
@@ -725,6 +743,8 @@ describe("settings V7.2", () => {
 		settings.rendering.ambientOcclusionWhileMoving = false;
 		settings.rendering.softShadowsWhileMoving = false;
 		settings.rendering.shadowFilter = "hard";
+		settings.rendering.renderScaleWhileMoving = 0.7;
+		settings.rendering.renderScaleFilter = "bicubic";
 		settings.rendering.maximumRenderingSize = {width: 2560, height: 1440};
 		settings.rendering.maximumRenderingSizeMobile = {
 			width: 960,
@@ -753,6 +773,8 @@ describe("settings V7.2", () => {
 		expect(converted.rendering.ambientOcclusionWhileMoving).toBe(false);
 		expect(converted.rendering.softShadowsWhileMoving).toBe(false);
 		expect(converted.rendering.shadowFilter).toBe("hard");
+		expect(converted.rendering.renderScaleWhileMoving).toBe(0.7);
+		expect(converted.rendering.renderScaleFilter).toBe("bicubic");
 		expect(converted.rendering.maximumRenderingSize).toStrictEqual({
 			width: 2560,
 			height: 1440,
