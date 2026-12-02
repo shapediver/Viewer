@@ -1929,9 +1929,13 @@ export class RenderingManager implements IManager {
 						postProcessingManager.beginHdrAccumulation(
 							accumulator.count === 0,
 						);
+					// SS-10767: a frame of the mean stays on screen, so its
+					// reflections settle before it is drawn
+					postProcessingManager.settleReflections = true;
 					try {
 						draw();
 					} finally {
+						postProcessingManager.settleReflections = false;
 						accumulator.endJitter(camera);
 						if (hdr) postProcessingManager.endHdrAccumulation();
 						if (still)
