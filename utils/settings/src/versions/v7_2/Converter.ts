@@ -12,6 +12,10 @@ export const OLD_LOOK_V7_2 = {
 	hdr: false,
 	/** `postprocessing.antiAliasingOnAccumulation` */
 	antiAliasingOnAccumulation: true,
+	/** `postprocessing.temporalAntiAliasing` */
+	temporalAntiAliasing: false,
+	/** `postprocessing.temporalAntiAliasingMobile` */
+	temporalAntiAliasingMobile: false,
 	/** bloom `properties.backgroundBloom` */
 	backgroundBloom: true,
 	/** bloom `properties.highlightsOnly` */
@@ -202,6 +206,12 @@ export const convertFromPrevious = (
 			antiAliasingOnAccumulation:
 				oldPostprocessing.antiAliasingOnAccumulation ??
 				OLD_LOOK_V7_2.antiAliasingOnAccumulation,
+			temporalAntiAliasing:
+				oldPostprocessing.temporalAntiAliasing ??
+				OLD_LOOK_V7_2.temporalAntiAliasing,
+			temporalAntiAliasingMobile:
+				oldPostprocessing.temporalAntiAliasingMobile ??
+				OLD_LOOK_V7_2.temporalAntiAliasingMobile,
 		},
 	};
 
@@ -215,7 +225,8 @@ export const convertToPrevious = (
 	const newSettings = <ISettingsV7_2>s;
 
 	// Drop every option that does not exist in 7.1. Add new 7.2 options here.
-	// - postprocessing.hdr, postprocessing.antiAliasingOnAccumulation
+	// - postprocessing.hdr, postprocessing.antiAliasingOnAccumulation,
+	//   postprocessing.temporalAntiAliasing, postprocessing.temporalAntiAliasingMobile
 	// - environment.mapPbrMode, environment.mapOrientation, environment.mapAnalyticDfg,
 	//   environment.mapFiltering, environment.mapSquaredRoughnessBend
 	// - material.physicalGemDispersion, material.physicalGemFresnel,
@@ -292,6 +303,8 @@ export const convertToPrevious = (
 	};
 	delete postprocessing.hdr;
 	delete postprocessing.antiAliasingOnAccumulation;
+	delete postprocessing.temporalAntiAliasing;
+	delete postprocessing.temporalAntiAliasingMobile;
 
 	const settings = {
 		...newSettings,

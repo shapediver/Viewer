@@ -57,6 +57,8 @@ describe("settings V7.2", () => {
 		expect(OLD_LOOK_V7_2).toStrictEqual({
 			hdr: false,
 			antiAliasingOnAccumulation: true,
+			temporalAntiAliasing: false,
+			temporalAntiAliasingMobile: false,
 			backgroundBloom: true,
 			highlightsOnly: false,
 			excludeGems: false,
@@ -227,6 +229,8 @@ describe("settings V7.2", () => {
 		const missing: ((s: ISettingsV7_2) => void)[] = [
 			(s) => delete (s.postprocessing as any).hdr,
 			(s) => delete (s.postprocessing as any).antiAliasingOnAccumulation,
+			(s) => delete (s.postprocessing as any).temporalAntiAliasing,
+			(s) => delete (s.postprocessing as any).temporalAntiAliasingMobile,
 			(s) => delete (s.environment as any).mapPbrMode,
 			(s) => delete (s.environment as any).mapOrientation,
 			(s) => delete (s.environment as any).mapAnalyticDfg,
@@ -278,6 +282,9 @@ describe("settings V7.2", () => {
 			(s) => ((s.postprocessing as any).hdr = "true"),
 			(s) =>
 				((s.postprocessing as any).antiAliasingOnAccumulation = "true"),
+			(s) => ((s.postprocessing as any).temporalAntiAliasing = "true"),
+			(s) =>
+				((s.postprocessing as any).temporalAntiAliasingMobile = "true"),
 			(s) => ((s.environment as any).mapPbrMode = "other"),
 			(s) => ((s.environment as any).mapPbrMode = true),
 			(s) => ((s.environment as any).mapOrientation = "other"),
@@ -359,6 +366,8 @@ describe("settings V7.2", () => {
 		expect(converted.settings_version).toBe("7.2");
 		expect(converted.postprocessing.hdr).toBe(false);
 		expect(converted.postprocessing.antiAliasingOnAccumulation).toBe(true);
+		expect(converted.postprocessing.temporalAntiAliasing).toBe(false);
+		expect(converted.postprocessing.temporalAntiAliasingMobile).toBe(false);
 		expect(converted.environment.mapPbrMode).toBe("legacy");
 		expect(converted.environment.mapOrientation).toBe("legacy");
 		expect(converted.environment.mapAnalyticDfg).toBe(false);
@@ -420,6 +429,8 @@ describe("settings V7.2", () => {
 		const settingsV7_1: any = createSettingsV7_1();
 		settingsV7_1.postprocessing.hdr = true;
 		settingsV7_1.postprocessing.antiAliasingOnAccumulation = false;
+		settingsV7_1.postprocessing.temporalAntiAliasing = true;
+		settingsV7_1.postprocessing.temporalAntiAliasingMobile = true;
 		settingsV7_1.environment.mapPbrMode = "modern";
 		settingsV7_1.environment.mapAnalyticDfg = true;
 		settingsV7_1.environment.mapFiltering = "gaussian";
@@ -464,6 +475,8 @@ describe("settings V7.2", () => {
 
 		expect(converted.postprocessing.hdr).toBe(true);
 		expect(converted.postprocessing.antiAliasingOnAccumulation).toBe(false);
+		expect(converted.postprocessing.temporalAntiAliasing).toBe(true);
+		expect(converted.postprocessing.temporalAntiAliasingMobile).toBe(true);
 		expect(converted.environment.mapPbrMode).toBe("modern");
 		expect(converted.environment.mapOrientation).toBe("legacy");
 		expect(converted.environment.mapAnalyticDfg).toBe(true);
@@ -546,6 +559,12 @@ describe("settings V7.2", () => {
 		expect(converted.postprocessing).not.toHaveProperty("hdr");
 		expect(converted.postprocessing).not.toHaveProperty(
 			"antiAliasingOnAccumulation",
+		);
+		expect(converted.postprocessing).not.toHaveProperty(
+			"temporalAntiAliasing",
+		);
+		expect(converted.postprocessing).not.toHaveProperty(
+			"temporalAntiAliasingMobile",
 		);
 		expect(converted.environment).not.toHaveProperty("mapPbrMode");
 		expect(converted.environment).not.toHaveProperty("mapOrientation");
@@ -700,6 +719,8 @@ describe("settings V7.2", () => {
 		const settings = createSettingsV7_2();
 		settings.postprocessing.hdr = true;
 		settings.postprocessing.antiAliasingOnAccumulation = false;
+		settings.postprocessing.temporalAntiAliasing = true;
+		settings.postprocessing.temporalAntiAliasingMobile = true;
 		settings.rendering.toneMapping = "AgX";
 		settings.environment.mapPbrMode = "modern";
 		settings.environment.mapOrientation = "threejs";
@@ -727,6 +748,8 @@ describe("settings V7.2", () => {
 		expect(converted).toStrictEqual(roundTripped);
 		expect(converted.postprocessing.hdr).toBe(true);
 		expect(converted.postprocessing.antiAliasingOnAccumulation).toBe(false);
+		expect(converted.postprocessing.temporalAntiAliasing).toBe(true);
+		expect(converted.postprocessing.temporalAntiAliasingMobile).toBe(true);
 		expect(converted.rendering.toneMapping).toBe("AgX");
 		expect(converted.environment.mapPbrMode).toBe("modern");
 		expect(converted.environment.mapOrientation).toBe("threejs");

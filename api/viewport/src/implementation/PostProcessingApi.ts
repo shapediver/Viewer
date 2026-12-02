@@ -69,6 +69,45 @@ export class PostProcessingApi implements IPostProcessingApi {
 		this.#applyUpdate();
 	}
 
+	public get temporalAntiAliasing(): boolean {
+		return this.#renderingEngine.postProcessingManager.temporalAntiAliasing;
+	}
+
+	public set temporalAntiAliasing(value: boolean) {
+		const scope = "temporalAntiAliasing";
+		this.#inputValidator.validateAndError(
+			`PostProcessingApi.${scope}`,
+			value,
+			"boolean",
+		);
+		this.#renderingEngine.postProcessingManager.temporalAntiAliasing =
+			value;
+		this.#logger.debug(
+			`PostProcessingApi.${scope}: ${scope} was set to: ${value}`,
+		);
+		this.#applyUpdate();
+	}
+
+	public get temporalAntiAliasingMobile(): boolean {
+		return this.#renderingEngine.postProcessingManager
+			.temporalAntiAliasingMobile;
+	}
+
+	public set temporalAntiAliasingMobile(value: boolean) {
+		const scope = "temporalAntiAliasingMobile";
+		this.#inputValidator.validateAndError(
+			`PostProcessingApi.${scope}`,
+			value,
+			"boolean",
+		);
+		this.#renderingEngine.postProcessingManager.temporalAntiAliasingMobile =
+			value;
+		this.#logger.debug(
+			`PostProcessingApi.${scope}: ${scope} was set to: ${value}`,
+		);
+		this.#applyUpdate();
+	}
+
 	public get antiAliasingTechnique(): ANTI_ALIASING_TECHNIQUE {
 		return this.#renderingEngine.postProcessingManager
 			.antiAliasingTechnique;

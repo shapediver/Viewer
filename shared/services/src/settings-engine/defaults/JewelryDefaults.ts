@@ -73,6 +73,11 @@ export const JewelryDefaults: () => ISettings = () => {
 			// the jittered still frames anti-alias the settled image; SMAA on
 			// top of their mean softens facet edges (SS-10701)
 			antiAliasingOnAccumulation: false,
+			// moving frames are blended with the reprojected previous frame, so
+			// the noise of the reflections and the AO averages out in motion
+			// (SS-10744); not on mobile devices, where the preset has no reflections
+			temporalAntiAliasing: true,
+			temporalAntiAliasingMobile: false,
 			effects: [
 				{
 					// contact darkening in crevices, not on the stones

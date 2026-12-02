@@ -90,6 +90,10 @@ import {OutlineManager} from "./postprocessing/OutlineManager";
 import {SelectiveBloomManager} from "./postprocessing/SelectiveBloomManager";
 import {SSAARenderPass} from "./postprocessing/SSAARenderPass";
 import {SSREffect} from "./postprocessing/ssr/SSREffect";
+import {
+	TemporalAntiAliasingPass,
+	type TemporalFrameMode,
+} from "./postprocessing/TemporalAntiAliasingPass";
 
 /**
  * The blend function of a bloom: an explicit one wins; in a half-float (HDR)
@@ -218,6 +222,10 @@ export class PostProcessingManager implements IManager {
 	private _smaaEffect?: SMAAEffect;
 	private _ssaaRenderPass?: SSAARenderPass;
 	private _suspendEffectPassUpdate = false;
+	private _temporalAntiAliasing: boolean = false;
+	private _temporalAntiAliasingMobile: boolean = false;
+	private _temporalAntiAliasingPass?: TemporalAntiAliasingPass;
+	private _temporalFramePass?: TemporalAntiAliasingPass;
 	private _toneMappingEffect?: ToneMappingEffect;
 	private _continuousRenderingToken?: string;
 
@@ -395,6 +403,74 @@ export class PostProcessingManager implements IManager {
 	}
 
 	/**
+	 * Whether the frames drawn while the camera moves are blended with the
+	 * reprojected previous frame (SS-10744). False draws every frame on its
+	 * own, as before.
+	 */
+	public get temporalAntiAliasing(): boolean {
+		return this._temporalAntiAliasing;
+	}
+
+	public set temporalAntiAliasing(value: boolean) {
+		if (this._temporalAntiAliasing === value) return;
+		this.recordChange();
+		this._temporalAntiAliasing = value;
+		if (this._systemInfo.isMobile !== true) this.changeEffectPass();
+	}
+
+	/** Like {@link temporalAntiAliasing}, for mobile devices. */
+	public get temporalAntiAliasingMobile(): boolean {
+		return this._temporalAntiAliasingMobile;
+	}
+
+	public set temporalAntiAliasingMobile(value: boolean) {
+		if (this._temporalAntiAliasingMobile === value) return;
+		this.recordChange();
+		this._temporalAntiAliasingMobile = value;
+		if (this._systemInfo.isMobile === true) this.changeEffectPass();
+	}
+
+	/**
+	 * Whether the frames rendered with post-processing can be filtered over
+	 * time on this device, see {@link beginTemporalFrame}.
+	 */
+	public get temporalAntiAliasingAvailable(): boolean {
+		return this._temporalAntiAliasingPass !== undefined;
+	}
+
+	/**
+	 * Filters the frames rendered from now on over time, until
+	 * {@link endTemporalFrame}: "moving" for a frame of a moving camera (it is
+	 * jittered), "still" for a frame of the HDR mean after the camera stopped,
+	 * which is cross-faded from the filtered image until the mean holds
+	 * `fadeFrames` frames. The scene itself must not have moved.
+	 */
+	public beginTemporalFrame(
+		camera: THREE.Camera,
+		mode: TemporalFrameMode,
+		fadeFrames = 0,
+	): void {
+		// the pass that jitters the camera also removes the jitter, even
+		// when the passes are rebuilt while the frame is drawn
+		this._temporalFramePass = this._temporalAntiAliasingPass;
+		this._temporalFramePass?.begin(camera, mode, fadeFrames);
+	}
+
+	/** Renders the following frames on their own again. */
+	public endTemporalFrame(camera: THREE.Camera): void {
+		this._temporalFramePass?.end(camera);
+		this._temporalFramePass = undefined;
+	}
+
+	/**
+	 * Forgets the filtered image of the frames before: a frame that is not
+	 * filtered was drawn, or the scene changed.
+	 */
+	public resetTemporalHistory(): void {
+		this._temporalAntiAliasingPass?.reset();
+	}
+
+	/**
 	 * Whether the picture of the effects differs from frame to frame on a
 	 * still scene (SS-10688). Ambient occlusion varies its noise per frame,
 	 * reflections read the previous frame, the noise effect is random and a
@@ -453,6 +529,8 @@ export class PostProcessingManager implements IManager {
 			this._composer.removeAllPasses();
 			this._hdrAccumulationPass?.dispose();
 			this._hdrAccumulationPass = undefined;
+			this._temporalAntiAliasingPass?.dispose();
+			this._temporalAntiAliasingPass = undefined;
 			this._renderingEngine.materialLoader.setScreenSpaceAmbientOcclusion(
 				false,
 			);
@@ -616,6 +694,13 @@ export class PostProcessingManager implements IManager {
 					antiAliasingOnAccumulation?: boolean;
 				}
 			).antiAliasingOnAccumulation !== false;
+		const temporal = settingsEngine.settings.postprocessing as {
+			temporalAntiAliasing?: boolean;
+			temporalAntiAliasingMobile?: boolean;
+		};
+		this.temporalAntiAliasing = temporal.temporalAntiAliasing === true;
+		this.temporalAntiAliasingMobile =
+			temporal.temporalAntiAliasingMobile === true;
 
 		this._effectDefinitions = [];
 		const effects = settingsEngine.settings.postprocessing.effects;
@@ -667,6 +752,7 @@ export class PostProcessingManager implements IManager {
 				this._continuousRenderingToken = undefined;
 			}
 			this._hdrAccumulationPass = undefined;
+			this._temporalAntiAliasingPass = undefined;
 			this._renderingEngine.materialLoader.setScreenSpaceAmbientOcclusion(
 				false,
 			);
@@ -1448,6 +1534,10 @@ export class PostProcessingManager implements IManager {
 		// needsDepthBlit. The SSAA pass doesn't set it, so enable it only when the
 		// background-masked bloom needs depth (enabling it always would change
 		// existing SSAA renders of other depth-based effects).
+		const temporalAntiAliasing =
+			this._systemInfo.isMobile === true
+				? this._temporalAntiAliasingMobile
+				: this._temporalAntiAliasing;
 		this._ssaaRenderPass!.needsDepthBlit =
 			this._ssrEffect !== undefined ||
 			this._effects.some(
@@ -1544,6 +1634,43 @@ export class PostProcessingManager implements IManager {
 			}
 		}
 
+		// SS-10744: the temporal filter of the frames of a moving camera, after
+		// the scene, the reflections' copy of the single frame and the HDR mean
+		// (which it cross-fades to after a stop), before the effects. Without
+		// the option there is no pass, and every frame is drawn as before.
+		// The filter reads the scene depth. With "ssaa" the composer only has
+		// it when something else asked for the depth copy above; asking for it
+		// here would change the settled image of other depth-based effects.
+		this._temporalAntiAliasingPass = undefined;
+		if (
+			temporalAntiAliasing &&
+			(antiAliasingTechnique !== ANTI_ALIASING_TECHNIQUE.SSAA ||
+				this._ssaaRenderPass!.needsDepthBlit)
+		) {
+			const scenePass =
+				antiAliasingTechnique === ANTI_ALIASING_TECHNIQUE.SSAA
+					? this._ssaaRenderPass!
+					: this._renderPass!;
+			const sceneIndex = this._composer.passes.indexOf(scenePass);
+			if (sceneIndex !== -1) {
+				const pass = new TemporalAntiAliasingPass(
+					() =>
+						this._hdrAccumulationActive
+							? (this._hdrAccumulationPass?.count ?? 0)
+							: 0,
+					() => this._sceneExtents,
+				);
+				this.addPassToEffectComposer(
+					pass,
+					sceneIndex +
+						1 +
+						(ssrEffect ? 1 : 0) +
+						(this._hdrAccumulationPass ? 1 : 0),
+				);
+				this._temporalAntiAliasingPass = pass;
+			}
+		}
+
 		// The only anti-aliasing pass of the composer ("ssaa" renders the scene
 		// supersampled instead): after the effects, before the tone mapping.
 		// "smaa" and "fxaa" always get it. The AO effects also need it to
@@ -1584,6 +1711,9 @@ export class PostProcessingManager implements IManager {
 					() =>
 						!this._antiAliasingOnAccumulation &&
 						!aliasedAfterMean &&
+						// SS-10744: not while the mean is cross-faded from
+						// the filtered image, which is anti-aliased
+						!this._temporalAntiAliasingPass?.filtered &&
 						this._hdrAccumulationActive &&
 						(this._hdrAccumulationPass?.count ?? 0) >= 2,
 				),
@@ -2329,6 +2459,7 @@ export class PostProcessingManager implements IManager {
 		if (ssrState === "invalid" || (single && ssrState === "valid")) {
 			// the HDR mean takes the second drawing of this frame only
 			this._hdrAccumulationPass?.discardLastFrame();
+			this._temporalAntiAliasingPass?.discardLastFrame();
 			this._composer.render();
 			this._ssrEffect!.effect.takeFrameState();
 		}
@@ -2382,6 +2513,12 @@ export class PostProcessingManager implements IManager {
 				antiAliasingOnAccumulation?: boolean;
 			}
 		).antiAliasingOnAccumulation = this.antiAliasingOnAccumulation;
+		const temporal = settingsEngine.settings.postprocessing as {
+			temporalAntiAliasing?: boolean;
+			temporalAntiAliasingMobile?: boolean;
+		};
+		temporal.temporalAntiAliasing = this.temporalAntiAliasing;
+		temporal.temporalAntiAliasingMobile = this.temporalAntiAliasingMobile;
 		const effects = this.getPostProcessingEffectsArray();
 		// delete the tokens as we don't want to save them
 		effects.forEach((e) => delete e.token);

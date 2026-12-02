@@ -85,6 +85,18 @@ export interface ISettings extends IGlobalSettings {
 		 * Settings converted from before 7.2 use true.
 		 */
 		antiAliasingOnAccumulation: boolean;
+		/**
+		 * Whether each frame drawn while the camera moves is blended with the reprojected previous frame (temporal anti-aliasing).
+		 * Noise that changes per frame (screen-space reflections, ambient occlusion) and edge crawl are averaged over time; the image is slightly softer in motion.
+		 * Frames in which the scene itself moves are not filtered. Needs post-processing.
+		 * Settings converted from before 7.2 use false.
+		 */
+		temporalAntiAliasing: boolean;
+		/**
+		 * Like `temporalAntiAliasing`, for mobile devices.
+		 * Settings converted from before 7.2 use false.
+		 */
+		temporalAntiAliasingMobile: boolean;
 	};
 	rendering: ISettingsV7_1["rendering"] & {
 		/**

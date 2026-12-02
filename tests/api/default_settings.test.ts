@@ -19,6 +19,9 @@ const readOptions = () => {
 		hdr: viewport.postProcessing.hdr,
 		antiAliasingOnAccumulation:
 			viewport.postProcessing.antiAliasingOnAccumulation,
+		temporalAntiAliasing: viewport.postProcessing.temporalAntiAliasing,
+		temporalAntiAliasingMobile:
+			viewport.postProcessing.temporalAntiAliasingMobile,
 		environmentMapPbrMode: viewport.environmentMapPbrMode,
 		environmentMapOrientation: viewport.environmentMapOrientation,
 		environmentMapAnalyticDfg: viewport.environmentMapAnalyticDfg,
@@ -76,6 +79,8 @@ const readMaximumRenderingSize = () =>
 const OLD_LOOK = {
 	hdr: false,
 	antiAliasingOnAccumulation: true,
+	temporalAntiAliasing: false,
+	temporalAntiAliasingMobile: false,
 	environmentMapPbrMode: "legacy",
 	environmentMapOrientation: "legacy",
 	environmentMapAnalyticDfg: false,
@@ -106,6 +111,9 @@ const OLD_LOOK = {
 const NEW_LOOK = {
 	// only the jewelry preset skips SMAA on the accumulated image (SS-10701)
 	antiAliasingOnAccumulation: true,
+	// only the jewelry preset filters moving frames over time (SS-10744)
+	temporalAntiAliasing: false,
+	temporalAntiAliasingMobile: false,
 	// no preset leaves the effects out while the camera moves (SS-10553)
 	ambientOcclusionWhileMoving: true,
 	softShadowsWhileMoving: true,
@@ -212,6 +220,9 @@ test.describe("Default settings", () => {
 			gemInternalLight: "lossy",
 			hdr: true,
 			antiAliasingOnAccumulation: false,
+			// not on mobile devices (SS-10744)
+			temporalAntiAliasing: true,
+			temporalAntiAliasingMobile: false,
 			toneMapping: "aces_filmic",
 			accumulationFrames: 32,
 			accumulationFramesMobile: 8,
@@ -293,6 +304,8 @@ test.describe("Default settings", () => {
 			source.softShadowsWhileMoving = false;
 			source.shadowFilter = "hard";
 			source.postProcessing.antiAliasingOnAccumulation = false;
+			source.postProcessing.temporalAntiAliasing = true;
+			source.postProcessing.temporalAntiAliasingMobile = true;
 			const settings: any = source.getViewportSettings();
 			const stored = {
 				ambientOcclusionWhileMoving:
@@ -302,6 +315,10 @@ test.describe("Default settings", () => {
 				shadowFilter: settings.rendering.shadowFilter,
 				antiAliasingOnAccumulation:
 					settings.postprocessing.antiAliasingOnAccumulation,
+				temporalAntiAliasing:
+					settings.postprocessing.temporalAntiAliasing,
+				temporalAntiAliasingMobile:
+					settings.postprocessing.temporalAntiAliasingMobile,
 			};
 			await source.close();
 			const target = await SDV.createViewport({
@@ -328,6 +345,10 @@ test.describe("Default settings", () => {
 					shadowFilter: target.shadowFilter,
 					antiAliasingOnAccumulation:
 						target.postProcessing.antiAliasingOnAccumulation,
+					temporalAntiAliasing:
+						target.postProcessing.temporalAntiAliasing,
+					temporalAntiAliasingMobile:
+						target.postProcessing.temporalAntiAliasingMobile,
 				},
 			};
 		});
@@ -336,6 +357,8 @@ test.describe("Default settings", () => {
 			softShadowsWhileMoving: false,
 			shadowFilter: "hard",
 			antiAliasingOnAccumulation: false,
+			temporalAntiAliasing: true,
+			temporalAntiAliasingMobile: true,
 		};
 		expect(result).toEqual({stored: off, applied: off});
 	});
