@@ -1,4 +1,13 @@
 import * as SDV from "@shapediver/viewer";
+import {
+	CONTROLS,
+	type IPreset,
+	readState,
+	type State,
+	type Value,
+	writeState,
+} from "./options";
+import {createPanel, type IPanel, PANEL_WIDTH} from "./panel";
 (<any>window).SDV = SDV;
 
 /**
@@ -11,130 +20,40 @@ import * as SDV from "@shapediver/viewer";
  * - metal: polished yellow gold, color #fec07a, roughness 0, metalness 1
  * - diamonds: IOR 2.42, dispersion (rIndexDelta) 0.01, white, no absorption
  * - camera: fov 25, white background
+ *
+ * Settings panel: every jewelry rendering option can be switched on the
+ * running viewer, and four presets set all of them at once (`options.ts`).
+ * The state is mirrored in the URL: `?preset=<old|reference|realistic|best>`
+ * plus one parameter per control that differs from the preset, named by the
+ * control's id (`?gemTracing=sphere`). Without parameters the page shows the
+ * "Reference matching" preset.
+ *
+ * `?sceneEnv=` and `?gemEnv=` select another environment: a preset name or
+ * the URL of a .hdr file. The geometry backend refuses to proxy some hosts
+ * (status 400), so the session downloads textures directly.
+ *
+ * The panel is hidden with `?panel=0`, and for the comparison shots
+ * (`?shot=<name>`) unless `?panel=1` is given, so that captures of the
+ * canvas keep their size.
  */
-// `?sceneEnv=` and `?gemEnv=` select another environment: a preset name or
-// the URL of a .hdr file. The geometry backend refuses to proxy some hosts
-// (status 400), so the session downloads textures directly.
 const urlParameters = new URLSearchParams(location.search);
-const environmentMap = (name: string | null, fallback: string): string => {
-	if (!name) return fallback;
-	if (name.startsWith("https://")) return name;
-	return name in SDV.ENVIRONMENT_MAP
-		? SDV.ENVIRONMENT_MAP[name as keyof typeof SDV.ENVIRONMENT_MAP]
-		: fallback;
+const environmentMap = (name: Value): string => {
+	const text = String(name);
+	if (text.startsWith("https://")) return text;
+	return text in SDV.ENVIRONMENT_MAP
+		? SDV.ENVIRONMENT_MAP[text as keyof typeof SDV.ENVIRONMENT_MAP]
+		: SDV.ENVIRONMENT_MAP.DEFAULT_STUDIO;
 };
-// The viewer options are the values of the jewelry preset. The URL
-// parameters below override some of them.
-const PRESET = SDV.defaultSettings.jewelry() as unknown as {
-	environment: {
-		mapPbrMode: SDV.ENVIRONMENT_MAP_PBR_MODE;
-		mapOrientation: SDV.ENVIRONMENT_MAP_ORIENTATION;
-		mapAnalyticDfg: boolean;
-		mapFiltering: SDV.ENVIRONMENT_MAP_FILTERING;
-		mapSquaredRoughnessBend: boolean;
-	};
-	material: {
-		physicalGemDispersion: boolean;
-		physicalGemFresnel: boolean;
-		gemExitRefraction: "legacy" | "physical";
-		gemEnvironmentMapLookup: "metal" | "mirrored";
-		gemExitPointSearch: "legacy" | "reference" | "exact";
-		gemDispersionMode: "path" | "exit";
-		gemInternalLight: "legacy" | "lossy";
-		gemLighting: "all" | "firstSurface" | "environment";
-		gemEnvironmentMapIntensity: number;
-		gemTracing: "sphere" | "facets";
-		gemNormalMapResolution: 256 | 512 | 1024;
-	};
-	rendering: {
-		accumulationFrames: number;
-		accumulationFramesMobile: number;
-		accumulationMode: "display" | "hdr";
-	};
-	postprocessing: {
-		antiAliasingOnAccumulation: boolean;
-	};
-};
-// `?<name>=1` or `?<name>=0`; without the parameter the preset value
-const flag = (name: string, fallback: boolean): boolean => {
-	const value = urlParameters.get(name);
-	return value === null ? fallback : value === "1";
-};
+// the values of all controls: a preset and the URL parameters on top
+const initial = readState(urlParameters);
+const state: State = initial.state;
+let preset: IPreset = initial.preset;
 // `?late=1` applies the materials after the first render instead of before
 const LATE = urlParameters.get("late") === "1";
-// `?accumulation=<frames>` averages that many jittered frames of the still
-// view (0 turns it off)
-const ACCUMULATION_FRAMES = Number(
-	urlParameters.get("accumulation") ?? PRESET.rendering.accumulationFrames,
-);
-// `?accumulationMode=display|hdr`: "hdr" averages those frames before bloom
-// and tone mapping
-const ACCUMULATION_MODE =
-	(urlParameters.get("accumulationMode") ??
-		PRESET.rendering.accumulationMode) === "hdr"
-		? "hdr"
-		: "display";
-// `?physicalDispersion=0|1`: the physically based gem dispersion
-const PHYSICAL_DISPERSION = flag(
-	"physicalDispersion",
-	PRESET.material.physicalGemDispersion,
-);
-// `?physicalFresnel=0|1`: most light leaves the stone at the first facet it
-// can pass (larger, calmer facets)
-const PHYSICAL_FRESNEL = flag(
-	"physicalFresnel",
-	PRESET.material.physicalGemFresnel,
-);
-// `?gemExitRefraction=legacy|physical`: how rays bend when they leave a stone
-const GEM_EXIT_REFRACTION =
-	(urlParameters.get("gemExitRefraction") ??
-		PRESET.material.gemExitRefraction) === "physical"
-		? "physical"
-		: "legacy";
-// `?gemEnvironmentMapLookup=metal|mirrored`: how a stone looks up the environment
-const GEM_ENVIRONMENT_MAP_LOOKUP =
-	(urlParameters.get("gemEnvironmentMapLookup") ??
-		PRESET.material.gemEnvironmentMapLookup) === "mirrored"
-		? "mirrored"
-		: "metal";
-// `?gemExitPointSearch=legacy|reference|exact`: how a stone finds the point where a ray leaves it
-const GEM_EXIT_POINT_SEARCH_PARAMETER =
-	urlParameters.get("gemExitPointSearch") ??
-	PRESET.material.gemExitPointSearch;
-const GEM_EXIT_POINT_SEARCH =
-	GEM_EXIT_POINT_SEARCH_PARAMETER === "reference" ||
-	GEM_EXIT_POINT_SEARCH_PARAMETER === "exact"
-		? GEM_EXIT_POINT_SEARCH_PARAMETER
-		: "legacy";
-// `?gemDispersionMode=path|exit`: whether the colours split along the whole path or only at the exit
-const GEM_DISPERSION_MODE =
-	(urlParameters.get("gemDispersionMode") ??
-		PRESET.material.gemDispersionMode) === "exit"
-		? "exit"
-		: "path";
-// `?gemInternalLight=legacy|lossy`: how light is weighted inside a stone
-const GEM_INTERNAL_LIGHT =
-	(urlParameters.get("gemInternalLight") ??
-		PRESET.material.gemInternalLight) === "lossy"
-		? "lossy"
-		: "legacy";
-// `?gemIntensity=<factor>` scales the environment light of the gems only
-// (the reference uses 1.2 for its diamonds)
-const GEM_INTENSITY = Number(
-	urlParameters.get("gemIntensity") ??
-		PRESET.material.gemEnvironmentMapIntensity,
-);
-// `?gemLighting=all|firstSurface|environment`: which lights the gems use
-const GEM_LIGHTING = (urlParameters.get("gemLighting") ??
-	PRESET.material.gemLighting) as typeof PRESET.material.gemLighting;
-const SCENE_ENVIRONMENT_MAP = environmentMap(
-	urlParameters.get("sceneEnv"),
-	SDV.ENVIRONMENT_MAP.DEFAULT_STUDIO,
-);
-const GEM_ENVIRONMENT_MAP = environmentMap(
-	urlParameters.get("gemEnv"),
-	SDV.ENVIRONMENT_MAP.GEM_STUDIO,
-);
+const SHOT = urlParameters.get("shot") ?? "";
+const PANEL =
+	urlParameters.get("panel") === "1" ||
+	(urlParameters.get("panel") !== "0" && SHOT === "");
 
 // material names of the model: headstone, sidestones, shankcenter, shankside
 const GEM_MATERIAL_NAMES = /stone|diamond|gem/i;
@@ -159,11 +78,15 @@ const createMetalMaterial = () =>
 		color: "#fec07a",
 		roughness: 0,
 		metalness: 1,
+		// unset means that the material receives the reflections
+		...(state.metalReceiveSsr
+			? {}
+			: {receiveScreenSpaceReflections: false}),
 	});
 
 const createGemMaterial = () =>
 	new SDV.MaterialGemData({
-		envMap: GEM_ENVIRONMENT_MAP,
+		envMap: environmentMap(state.gemEnv),
 		refractionIndex: 2.42,
 		impurityMap: undefined,
 		impurityScale: 0,
@@ -172,13 +95,96 @@ const createGemMaterial = () =>
 		// Legacy: the viewer offsets 1 / IOR per channel by dispersion * 0.025. The
 		// reference offsets the IOR itself by 0.01, which is about 0.0017 on
 		// 1 / IOR at an IOR of 2.42.
-		// ?physicalDispersion=1: dispersion is n(G line) - n(B line), 0.044 for diamond.
-		dispersion: PHYSICAL_DISPERSION ? 0.044 : 0.07,
+		// Physical dispersion: dispersion is n(G line) - n(B line), 0.044 for diamond.
+		dispersion: state.gemDispersion as number,
 		tracingDepth: 5,
 		tracingOpacity: 1,
-		// the material default: no contrast step, like the reference (SS-10706)
-		contrast: 1,
+		// the material default (1): no contrast step, like the reference (SS-10706)
+		contrast: state.gemContrast as number,
+		// absorption inside the stone; distance 0 turns it off
+		...((state.gemAttenuationDistance as number) > 0
+			? {
+					attenuationColor: state.gemAttenuationColor as string,
+					attenuationDistance: state.gemAttenuationDistance as number,
+				}
+			: {}),
 	});
+
+/**
+ * How the controls with the target "viewport" reach the viewer. They are
+ * applied in the order of the controls.
+ */
+const VIEWPORT_SETTERS: {
+	[id: string]: (viewport: SDV.IViewportApi, value: Value) => void;
+} = {
+	// the prefiltering is set before the map, so that the map is filtered once
+	envFiltering: (v, value) =>
+		(v.environmentMapFiltering = value as SDV.ENVIRONMENT_MAP_FILTERING),
+	sceneEnv: (v, value) => (v.environmentMap = environmentMap(value)),
+	envPbrMode: (v, value) =>
+		(v.environmentMapPbrMode = value as SDV.ENVIRONMENT_MAP_PBR_MODE),
+	// custom .hdr maps in the orientation of three.js and other tools
+	envOrientation: (v, value) =>
+		(v.environmentMapOrientation =
+			value as SDV.ENVIRONMENT_MAP_ORIENTATION),
+	// the same reflection term as the reference renderer for polished metal
+	envAnalyticDfg: (v, value) =>
+		(v.environmentMapAnalyticDfg = value as boolean),
+	// the same reflection-vector bend as the reference renderer (roughness²)
+	envSquaredRoughnessBend: (v, value) =>
+		(v.environmentMapSquaredRoughnessBend = value as boolean),
+	gemTracing: (v, value) =>
+		(v.gemTracing = value as SDV.IViewportApi["gemTracing"]),
+	gemNormalMapResolution: (v, value) =>
+		(v.gemNormalMapResolution =
+			value as SDV.IViewportApi["gemNormalMapResolution"]),
+	gemExitRefraction: (v, value) =>
+		(v.gemExitRefraction = value as SDV.IViewportApi["gemExitRefraction"]),
+	gemEnvironmentMapLookup: (v, value) =>
+		(v.gemEnvironmentMapLookup =
+			value as SDV.IViewportApi["gemEnvironmentMapLookup"]),
+	gemExitPointSearch: (v, value) =>
+		(v.gemExitPointSearch =
+			value as SDV.IViewportApi["gemExitPointSearch"]),
+	physicalDispersion: (v, value) =>
+		(v.physicalGemDispersion = value as boolean),
+	gemDispersionMode: (v, value) =>
+		(v.gemDispersionMode = value as SDV.IViewportApi["gemDispersionMode"]),
+	physicalFresnel: (v, value) => (v.physicalGemFresnel = value as boolean),
+	gemInternalLight: (v, value) =>
+		(v.gemInternalLight = value as SDV.IViewportApi["gemInternalLight"]),
+	gemLighting: (v, value) =>
+		(v.gemLighting = value as SDV.IViewportApi["gemLighting"]),
+	gemIntensity: (v, value) =>
+		(v.gemEnvironmentMapIntensity = value as number),
+	gemClampColor: (v, value) => (v.gemClampColor = value as boolean),
+	hdr: (v, value) => (v.postProcessing.hdr = value as boolean),
+	toneMapping: (v, value) => (v.toneMapping = value as SDV.TONE_MAPPING),
+	toneMappingExposure: (v, value) =>
+		(v.toneMappingExposure = value as number),
+	// the reference refines the still image over many frames: smoother
+	// edges, facets and highlights
+	accumulation: (v, value) => (v.accumulationFrames = value as number),
+	accumulationMobile: (v, value) =>
+		(v.accumulationFramesMobile = value as number),
+	// "hdr" averages those frames before bloom and tone mapping
+	accumulationMode: (v, value) =>
+		(v.accumulationMode = value as SDV.IViewportApi["accumulationMode"]),
+	// SMAA also on the averaged still image (the reference has no
+	// anti-aliasing pass there)
+	aaOnAccumulation: (v, value) =>
+		(v.postProcessing.antiAliasingOnAccumulation = value as boolean),
+	aaTechnique: (v, value) =>
+		(v.postProcessing.antiAliasingTechnique =
+			value as SDV.ANTI_ALIASING_TECHNIQUE),
+	aaTechniqueMobile: (v, value) =>
+		(v.postProcessing.antiAliasingTechniqueMobile =
+			value as SDV.ANTI_ALIASING_TECHNIQUE),
+	maxRenderingSize: (v, value) => {
+		const [width, height] = String(value).split("x").map(Number);
+		v.maximumRenderingSize = {width, height};
+	},
+};
 
 (async () => {
 	// The session is created before the viewport, so that the materials are
@@ -190,14 +196,19 @@ const createGemMaterial = () =>
 		directTextureDownload: true,
 	});
 
-	const applyMaterials = (node: SDV.ITreeNode) => {
+	// Metal whose material is replaced on the running viewer renders about one
+	// level off from metal that had it at the first conversion. A change of
+	// the panel therefore replaces only the materials of the stones; the one
+	// metal option reloads the page.
+	const applyMaterials = (node: SDV.ITreeNode, gems = true, metal = true) => {
 		node.traverseData((d) => {
 			if (!(d instanceof SDV.GeometryData)) return;
 			const name = d.material?.name ?? "";
 			if (GEM_MATERIAL_NAMES.test(name)) {
+				if (!gems) return;
 				d.material = createGemMaterial();
 				d.material.name = name;
-			} else if (METAL_MATERIAL_NAMES.test(name)) {
+			} else if (METAL_MATERIAL_NAMES.test(name) && metal) {
 				d.material = createMetalMaterial();
 				d.material.name = name;
 			}
@@ -206,9 +217,14 @@ const createGemMaterial = () =>
 	// `?late=1` replaces the materials after the viewport displayed the model
 	if (!LATE) applyMaterials(session.node);
 
+	const canvas = <HTMLCanvasElement>document.getElementById("canvas");
+	// the panel takes its width from the canvas
+	if (PANEL && canvas.parentElement)
+		canvas.parentElement.style.width = `calc(100% - ${PANEL_WIDTH})`;
+
 	const viewport = await SDV.createViewport({
 		id: "myViewport",
-		canvas: <HTMLCanvasElement>document.getElementById("canvas"),
+		canvas,
 		visibility: SDV.VISIBILITY_MODE.MANUAL,
 	});
 
@@ -220,35 +236,60 @@ const createGemMaterial = () =>
 		viewport.update();
 	};
 
+	// The model stores effects of its own (an SSAO): they are replaced, so
+	// that two ambient occlusions do not stack. The effects of the jewelry
+	// preset are contact darkening in crevices, screen-space reflections on
+	// the metal and a glow on the brightest highlights.
+	const applyEffects = () => {
+		const effectTokens = viewport.postProcessing.getEffectTokens();
+		for (const token in effectTokens)
+			viewport.postProcessing.removeEffect(token);
+		for (const type of ["ssao", "ssr", "bloom"]) {
+			const controls = CONTROLS.filter((c) => c.effect?.[0] === type);
+			const enabled = controls.find((c) => c.effect![1] === undefined);
+			if (!enabled || !state[enabled.id]) continue;
+			viewport.postProcessing.addEffect({
+				type,
+				properties: Object.fromEntries(
+					controls
+						.filter((c) => c.effect![1] !== undefined)
+						.map((c) => [c.effect![1], state[c.id]]),
+				),
+			} as SDV.IPostProcessingEffectDefinition);
+		}
+	};
+
+	/**
+	 * Applies the values of the given controls to the running viewer: the
+	 * viewport properties in the order of the controls, then new materials
+	 * and new effects if one of their controls is among them.
+	 */
+	const apply = (ids: string[], initialSetup = false) => {
+		const controls = CONTROLS.filter((c) => ids.includes(c.id));
+		for (const id of Object.keys(VIEWPORT_SETTERS))
+			if (ids.includes(id)) VIEWPORT_SETTERS[id](viewport, state[id]);
+		// the materials of the first load are applied before the viewport exists
+		if (!initialSetup && controls.some((c) => c.target === "materials")) {
+			applyMaterials(session.node, true, false);
+			session.node.updateVersion();
+			viewport.updateNode(session.node);
+		}
+		// a switch of the HDR pipeline builds the effects again as well
+		if (controls.some((c) => c.target === "effects" || c.id === "hdr"))
+			applyEffects();
+		if (!initialSetup) viewport.render();
+	};
+
 	// scene setup matching the reference
-	// the environment prefiltering of the reference, set before the map so that it is filtered once
-	viewport.environmentMapFiltering = PRESET.environment.mapFiltering;
-	viewport.environmentMap = SCENE_ENVIRONMENT_MAP;
 	viewport.environmentMapIntensity = 1;
 	viewport.environmentMapAsBackground = false;
-	viewport.environmentMapPbrMode = PRESET.environment.mapPbrMode;
-	// custom .hdr maps in the orientation of three.js and other tools
-	viewport.environmentMapOrientation = PRESET.environment.mapOrientation;
-	viewport.physicalGemDispersion = PHYSICAL_DISPERSION;
-	viewport.physicalGemFresnel = PHYSICAL_FRESNEL;
-	viewport.gemExitRefraction = GEM_EXIT_REFRACTION;
-	viewport.gemEnvironmentMapLookup = GEM_ENVIRONMENT_MAP_LOOKUP;
-	viewport.gemExitPointSearch = GEM_EXIT_POINT_SEARCH;
-	viewport.gemDispersionMode = GEM_DISPERSION_MODE;
-	viewport.gemInternalLight = GEM_INTERNAL_LIGHT;
-	viewport.gemEnvironmentMapIntensity = GEM_INTENSITY;
-	viewport.gemLighting = GEM_LIGHTING;
-	viewport.gemTracing = PRESET.material.gemTracing;
-	viewport.gemNormalMapResolution = PRESET.material.gemNormalMapResolution;
-	// The background does not bloom (`backgroundBloom: false` below). The grey
-	// stays only because the reference's white background is tone mapped to a
-	// light grey: ACES Filmic with exposure 1 maps white (1.0) to 226 in sRGB.
-	// Our tone mapping leaves the background as it is, so set that grey here.
+	// The background does not bloom (`backgroundBloom: false` in the preset).
+	// The grey stays only because the reference's white background is tone
+	// mapped to a light grey: ACES Filmic with exposure 1 maps white (1.0) to
+	// 226 in sRGB. Our tone mapping leaves the background as it is, so set
+	// that grey here.
 	viewport.clearColor = "#e2e2e2";
 	viewport.clearAlpha = 1;
-	// the tone mapping of the jewelry preset
-	viewport.toneMapping = SDV.TONE_MAPPING.ACES_FILMIC;
-	viewport.toneMappingExposure = 1;
 	viewport.groundPlaneVisibility = false;
 	viewport.gridVisibility = false;
 	// tuned by eye towards the soft, faint ground shadow of the reference
@@ -256,50 +297,32 @@ const createGemMaterial = () =>
 	viewport.contactShadowBlur = 3.5;
 	viewport.contactShadowDarkness = 1.5;
 	viewport.contactShadowOpacity = 0.6;
-	// the same reflection term as the reference renderer for polished metal
-	viewport.environmentMapAnalyticDfg = PRESET.environment.mapAnalyticDfg;
-	// the same reflection-vector bend as the reference renderer (roughness²)
-	viewport.environmentMapSquaredRoughnessBend =
-		PRESET.environment.mapSquaredRoughnessBend;
-	// The model stores effects of its own (an SSAO): remove them, so that two
-	// ambient occlusions do not stack, and use the effects of the jewelry
-	// preset instead: contact darkening in crevices, screen-space reflections
-	// on the metal and a glow on the brightest highlights.
-	viewport.postProcessing.hdr = true;
-	const effectTokens = viewport.postProcessing.getEffectTokens();
-	for (const token in effectTokens)
-		viewport.postProcessing.removeEffect(token);
-	for (const effect of SDV.defaultSettings.jewelry().postprocessing.effects)
-		viewport.postProcessing.addEffect({
-			type: effect.type,
-			properties: effect.properties,
-		} as SDV.IPostProcessingEffectDefinition);
-	viewport.maximumRenderingSize = {width: 3840, height: 2160};
-	// the reference refines the still image over many frames: smoother
-	// edges, facets and highlights
-	viewport.accumulationFrames = ACCUMULATION_FRAMES;
-	viewport.accumulationFramesMobile = Math.min(
-		ACCUMULATION_FRAMES,
-		PRESET.rendering.accumulationFramesMobile,
-	);
-	viewport.accumulationMode = ACCUMULATION_MODE;
-	// `?aaOnAccumulation=0|1`: SMAA also on the averaged still image (the
-	// reference has no anti-aliasing pass there)
-	viewport.postProcessing.antiAliasingOnAccumulation = flag(
-		"aaOnAccumulation",
-		PRESET.postprocessing.antiAliasingOnAccumulation,
+	// No soft shadow fades in here, so the still image is refined right after
+	// the camera stops instead of after the fade time.
+	viewport.beautyRenderBlendingDuration = 0;
+	// all rendering options: the values of the preset and the URL parameters
+	apply(
+		CONTROLS.map((c) => c.id),
+		true,
 	);
 
 	if (viewport.camera?.type === SDV.CAMERA_TYPE.PERSPECTIVE)
 		(<SDV.IPerspectiveCameraApi>viewport.camera).fov = 25;
+	// the ring turns as far per mouse movement as in the reference
+	if (viewport.camera) viewport.camera.rotationSpeed = 2;
 
-	// Comparison shots, selected with `?shot=<name>`. They are defined
-	// relative to the bounding box of the ring (r = right, u = up, a = along
-	// the ring axis towards the viewer, all in multiples of the ring height),
-	// so that the same shot can be set up in the reference scene.
-	const shot = SHOTS[new URLSearchParams(location.search).get("shot") ?? ""];
-	const box = session.getOutputByName("ring")[0]?.node?.boundingBox;
-	if (shot && box) {
+	// Comparison shots, selected with `?shot=<name>` or the camera buttons of
+	// the panel. They are defined relative to the bounding box of the ring
+	// (r = right, u = up, a = along the ring axis towards the viewer, all in
+	// multiples of the ring height), so that the same shot can be set up in
+	// the reference scene.
+	const setShot = async (name: string) => {
+		const shot = SHOTS[name];
+		const box = session.getOutputByName("ring")[0]?.node?.boundingBox;
+		if (!shot || !box) {
+			await viewport.camera?.zoomTo(undefined, {duration: 0});
+			return;
+		}
 		const height = box.max[2] - box.min[2];
 		const center = [0, 1, 2].map((i) => (box.min[i] + box.max[i]) / 2);
 		// the model is z-up and its ring axis is the y-axis
@@ -318,9 +341,8 @@ const createGemMaterial = () =>
 			toWorld(shot.target),
 			{duration: 0},
 		);
-	} else {
-		await viewport.camera?.zoomTo(undefined, {duration: 0});
-	}
+	};
+	await setShot(SHOT);
 
 	viewport.show = true;
 	if (LATE) {
@@ -330,7 +352,69 @@ const createGemMaterial = () =>
 		viewport.updateNode(session.node);
 		viewport.render();
 	}
+
+	// the settings panel
+	let panel: IPanel | undefined;
+	/** Sets the given values, applies them and mirrors the state in the URL. */
+	const setValues = (values: State, newPreset = preset) => {
+		const ids = Object.keys(values).filter(
+			(id) => id in state && state[id] !== values[id],
+		);
+		for (const id of ids) state[id] = values[id];
+		preset = newPreset;
+		const search = `?${writeState(state, preset, new URLSearchParams(location.search))}`;
+		// options that cannot be switched cleanly on the running viewer
+		if (CONTROLS.some((c) => c.reload && ids.includes(c.id))) {
+			location.search = search;
+			return;
+		}
+		if (ids.length > 0) apply(ids);
+		history.replaceState(null, "", search);
+		panel?.refresh(state, preset);
+	};
+	/** Sets all controls to a preset; the environment maps stay as they are. */
+	const setPreset = (newPreset: IPreset) =>
+		setValues(
+			Object.fromEntries(
+				CONTROLS.filter((c) => c.preset !== false).map((c) => [
+					c.id,
+					newPreset.values[c.id],
+				]),
+			),
+			newPreset,
+		);
+	if (PANEL) {
+		panel = createPanel({
+			onChange: (id, value) =>
+				setValues({
+					[id]: value,
+					// the dispersion of the stones is given in another scale
+					...(id === "physicalDispersion"
+						? {gemDispersion: value ? 0.044 : 0.07}
+						: {}),
+				}),
+			onPreset: setPreset,
+			onShot: async (shot) => {
+				// the URL keeps the shot, and the panel with it
+				const parameters = new URLSearchParams(location.search);
+				if (shot in SHOTS) {
+					parameters.set("shot", shot);
+					parameters.set("panel", "1");
+				} else {
+					parameters.delete("shot");
+				}
+				history.replaceState(null, "", `?${parameters}`);
+				await setShot(shot);
+				// a camera that is set without an animation does not redraw
+				viewport.render();
+			},
+			shots: ["default", ...Object.keys(SHOTS)],
+		});
+		panel.refresh(state, preset);
+	}
+
 	// read by capture.mjs; SDV lets capture scripts apply settings presets
 	(<any>window).SDV = SDV;
+	(<any>window).jewelryRing = {state, setValues, setPreset, setShot};
 	(<any>window).exampleReady = true;
 })();

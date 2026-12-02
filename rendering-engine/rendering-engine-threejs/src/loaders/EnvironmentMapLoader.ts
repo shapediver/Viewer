@@ -228,6 +228,7 @@ export class EnvironmentMapLoader implements ILoader {
 	private _isBuiltInEnvironmentMap: boolean = false;
 	private _isHDRMap: boolean = false;
 	private _loadCount: number = 0;
+	private _pendingMaps: number = 0;
 	private _pmremGenerator!: ViewerPMREMGenerator;
 	private _textureEncoding: THREE.ColorSpace = THREE.SRGBColorSpace;
 	private _type: ENVIRONMENT_MAP_TYPE = ENVIRONMENT_MAP_TYPE.NULL;
@@ -255,6 +256,15 @@ export class EnvironmentMapLoader implements ILoader {
 
 	public get isHDRMap(): boolean {
 		return this._isHDRMap;
+	}
+
+	/**
+	 * Whether an environment map of the viewport or of a material is still
+	 * downloading or being prefiltered. A frame drawn now shows the maps
+	 * that are replaced as soon as the load is done (SS-10742).
+	 */
+	public get loading(): boolean {
+		return this._pendingMaps > 0;
 	}
 
 	public get textureEncoding(): THREE.ColorSpace {
@@ -824,6 +834,13 @@ export class EnvironmentMapLoader implements ILoader {
 				},
 			),
 		};
+		// Counted until the map arrived or failed. Registered first, so the
+		// count is down before the map is assigned to the scene or a material.
+		this._pendingMaps++;
+		const settled = () => {
+			this._pendingMaps--;
+		};
+		this._environmentMaps[name].map.then(settled, settled);
 		return this._environmentMaps[name];
 	}
 

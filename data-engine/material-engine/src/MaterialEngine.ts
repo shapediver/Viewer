@@ -503,7 +503,12 @@ export class MaterialEngine {
 				);
 
 			if (data.materialType && data.materialType !== "standard") {
-				// gem material https://shapediver.atlassian.net/browse/SS-2514
+				// Only standard materials can be defined in material content.
+				// Gems and other material types are defined with the reserved
+				// "materialDatabase" data output (MaterialDatabaseEngine).
+				this._logger.warn(
+					`MaterialEngine.loadContent: The material type "${data.materialType}" is not supported in material content, a default standard material is used instead. Gem materials can be defined with a data output named "materialDatabase".`,
+				);
 			} else {
 				if (data.version) {
 					if (data.version === "1.0") {
