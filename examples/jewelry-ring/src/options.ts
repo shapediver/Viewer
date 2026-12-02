@@ -233,6 +233,15 @@ export const CONTROLS: readonly IControl[] = [
 		old: "all",
 	},
 	{
+		id: "gemSceneRefraction",
+		label: "Scene behind stones",
+		group: "Gems",
+		kind: "boolean",
+		hint: "Stones show the prongs, bezels and band behind them (screen space; other stones and the background still show the environment). Off on mobile devices.",
+		target: "viewport",
+		old: false,
+	},
+	{
 		id: "gemIntensity",
 		label: "Environment intensity of gems",
 		group: "Gems",
@@ -735,6 +744,7 @@ const reference = (): State => {
 		physicalFresnel: material.physicalGemFresnel,
 		gemInternalLight: material.gemInternalLight,
 		gemLighting: material.gemLighting,
+		gemSceneRefraction: material.gemSceneRefraction,
 		gemIntensity: material.gemEnvironmentMapIntensity,
 		hdr: postprocessing.hdr,
 		toneMapping: rendering.toneMapping,

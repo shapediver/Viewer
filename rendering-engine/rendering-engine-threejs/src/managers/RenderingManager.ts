@@ -1786,7 +1786,7 @@ export class RenderingManager implements IManager {
 		);
 		this._renderingEngine.renderer.setClearColor(
 			toneMapBackground ? this.backgroundInHdr(clearColor) : clearColor,
-			this._renderingEngine.clearAlpha,
+			this._renderingEngine.rendererClearAlpha,
 		);
 
 		const scene = (<SceneTreeManager>this._renderingEngine.sceneTreeManager)

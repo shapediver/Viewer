@@ -191,6 +191,12 @@ export interface ISettings extends IGlobalSettings {
 		 */
 		gemLighting: "all" | "firstSurface" | "environment";
 		/**
+		 * Whether light leaving gems shows the opaque scene behind them (prongs, bezel, band) in screen space, instead of only the environment map.
+		 * Other gems and the background color behind a stone still show the environment map (with the environment map as background, that background is refracted too). Has no effect on mobile devices.
+		 * Settings converted from before 7.2 use false.
+		 */
+		gemSceneRefraction: boolean;
+		/**
 		 * Factor on the environment light that gems receive.
 		 * Settings converted from before 7.2 use 1.
 		 */

@@ -44,6 +44,8 @@ export const OLD_LOOK_V7_2 = {
 	gemInternalLight: "legacy",
 	/** `material.gemLighting` */
 	gemLighting: "all",
+	/** `material.gemSceneRefraction` */
+	gemSceneRefraction: false,
 	/** `material.gemEnvironmentMapIntensity` */
 	gemEnvironmentMapIntensity: 1,
 	/** `material.gemClampColor` */
@@ -180,6 +182,9 @@ export const convertFromPrevious = (
 			gemInternalLight:
 				oldMaterial.gemInternalLight ?? OLD_LOOK_V7_2.gemInternalLight,
 			gemLighting: oldMaterial.gemLighting ?? OLD_LOOK_V7_2.gemLighting,
+			gemSceneRefraction:
+				oldMaterial.gemSceneRefraction ??
+				OLD_LOOK_V7_2.gemSceneRefraction,
 			gemEnvironmentMapIntensity:
 				oldMaterial.gemEnvironmentMapIntensity ??
 				OLD_LOOK_V7_2.gemEnvironmentMapIntensity,
@@ -214,7 +219,7 @@ export const convertToPrevious = (
 	// - environment.mapPbrMode, environment.mapOrientation, environment.mapAnalyticDfg,
 	//   environment.mapFiltering, environment.mapSquaredRoughnessBend
 	// - material.physicalGemDispersion, material.physicalGemFresnel,
-	//   material.gemExitRefraction, material.gemEnvironmentMapLookup, material.gemExitPointSearch, material.gemDispersionMode, material.gemInternalLight, material.gemLighting,
+	//   material.gemExitRefraction, material.gemEnvironmentMapLookup, material.gemExitPointSearch, material.gemDispersionMode, material.gemInternalLight, material.gemLighting, material.gemSceneRefraction,
 	//   material.gemEnvironmentMapIntensity, material.gemClampColor,
 	//   material.gemTracing, material.gemNormalMapResolution
 	// - rendering.accumulationFrames, rendering.accumulationFramesMobile, rendering.accumulationMode
@@ -265,6 +270,7 @@ export const convertToPrevious = (
 	delete material.gemDispersionMode;
 	delete material.gemInternalLight;
 	delete material.gemLighting;
+	delete material.gemSceneRefraction;
 	delete material.gemEnvironmentMapIntensity;
 	delete material.gemClampColor;
 	delete material.gemTracing;
