@@ -19,8 +19,8 @@ uniform float frameWeight;
 uniform float fade;
 varying vec2 vUv;
 
-// Blending in a compressed range keeps a highlight far above white from
-// flickering in, or trailing out of, the mean of its neighbours.
+// The neighbourhood clamp works in a compressed range, so one highlight far
+// above white does not widen the range of its neighbours to everything.
 vec4 compress(vec4 c) {
 	// an infinite highlight would turn the stored image into NaN
 	c.rgb = clamp(c.rgb, vec3(0.0), vec3(60000.0));
@@ -61,8 +61,18 @@ void main() {
 		}
 	}
 
-	vec4 history = clamp(compress(texture2D(tHistory, historyUv)), lower, upper);
-	gl_FragColor = expand(mix(history, current, frameWeight));
+	vec4 history = texture2D(tHistory, historyUv);
+	history.rgb = clamp(history.rgb, vec3(0.0), vec3(60000.0));
+	vec4 compressed = compress(history);
+	vec4 clamped = clamp(compressed, lower, upper);
+	// expand() cannot give back values far above white exactly: a history
+	// inside the range is kept as it is
+	if (any(notEqual(clamped, compressed))) history = expand(clamped);
+	// SS-10765: blended in linear HDR. A mean in the compressed range pulls a
+	// small glint that the jitter hits in some frames only far below its mean
+	// light, so the bloom was weaker while moving and grew back after a stop.
+	frame.rgb = clamp(frame.rgb, vec3(0.0), vec3(60000.0));
+	gl_FragColor = mix(history, frame, frameWeight);
 #endif
 }
 `;
