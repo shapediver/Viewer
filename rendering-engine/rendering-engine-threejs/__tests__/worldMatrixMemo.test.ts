@@ -2,11 +2,17 @@ import {TreeNode} from "@shapediver/viewer.shared.node-tree";
 import {mat4, vec3} from "gl-matrix";
 import {WorldMatrixMemo} from "../src/managers/sceneTree/WorldMatrixMemo";
 
-jest.mock("uuid", () => ({
-	parse: () => new Uint8Array(16),
-	stringify: () => "00000000-0000-0000-0000-000000000000",
-	v4: () => "00000000-0000-0000-0000-000000000000",
-}));
+// Some local installs resolve an ESM-only `uuid` that ts-jest cannot load.
+// Virtual: CI's install does not resolve `uuid` from this package.
+jest.mock(
+	"uuid",
+	() => ({
+		parse: () => new Uint8Array(16),
+		stringify: () => "00000000-0000-0000-0000-000000000000",
+		v4: () => "00000000-0000-0000-0000-000000000000",
+	}),
+	{virtual: true},
+);
 
 /**
  * SS-10782: the memo of the scene pass gives the world matrix that
