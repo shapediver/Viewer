@@ -1,5 +1,4 @@
 import {
-	MaterialGemData,
 	MaterialStandardData,
 	MaterialUnlitData,
 } from "@shapediver/viewer.shared.node-tree";
@@ -159,20 +158,6 @@ describe("AttributeVisualizationEngine materials (SS-10774)", () => {
 		expect(hidden).not.toBe(x);
 		expect(hidden.opacity).toBe(0);
 		expect(visualize()).not.toBe(hidden);
-	});
-
-	test("copies of a gem default material are not shared", async () => {
-		// the viewer writes the bounds of each geometry into a gem material
-		const {engine, visualize} = createEngine();
-		engine.updateDefaultMaterial(new MaterialGemData({color: "#ffffff"}));
-		engine.updateAttributes([ZONE]);
-		await settle();
-
-		const first = visualize({other: {typeHint: "string", value: "x"}});
-		expect(first).toBeInstanceOf(MaterialGemData);
-		expect(visualize({other: {typeHint: "string", value: "x"}})).not.toBe(
-			first,
-		);
 	});
 
 	test("standard materials are shared as well", async () => {

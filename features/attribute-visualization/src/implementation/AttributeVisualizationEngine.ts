@@ -251,14 +251,11 @@ export class AttributeVisualizationEngine implements IAttributeVisualizationEngi
 	 * The material handed out before that looks the same, or this one. The
 	 * callback only builds unlit and standard materials from a color and an
 	 * opacity, or copies of the default material that differ in opacity.
-	 * Gem materials are not shared: the viewer writes the bounds of each
-	 * geometry into them.
 	 */
 	private reuseMaterial(
 		material: IMaterialAbstractData,
 	): IMaterialAbstractData {
 		let key: string;
-		if (material instanceof MaterialGemData) return material;
 		if (this.#materialCopies.has(material))
 			key = "copy|" + material.opacity;
 		else if (material instanceof MaterialUnlitData)
