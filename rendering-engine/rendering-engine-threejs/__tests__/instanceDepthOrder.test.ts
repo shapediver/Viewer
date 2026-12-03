@@ -199,9 +199,16 @@ describe("InstanceGroupManager.updateDepthOrder", () => {
 		manager.removeFromEffect(instances[4].node, "hover");
 		manager.updateDepthOrder(cameraAt(100, 0, 0));
 		expect(manager.depthOrderSorts).toBe(1);
-		// a move (a drag moves in every frame) counts the same way:
+		// refreshing unmoved instances (a scene pass) does not count
+		for (const instance of instances) manager.updateNode(instance.node);
+		manager.updateDepthOrder(cameraAt(100, 0, 0));
+		expect(manager.depthOrderSorts).toBe(1);
+		// a move (a drag moves in every frame) counts like a hover:
 		// the third change since the last sort, more than 32 / 16
-		manager.updateNode(instances[5].node);
+		const moved = instances[5];
+		(moved.node as unknown as {worldMatrix: number[]}).worldMatrix =
+			new THREE.Matrix4().makeTranslation(moved.x, 0.5, 0).elements;
+		manager.updateNode(moved.node);
 		manager.updateDepthOrder(cameraAt(100, 0, 0));
 		expect(manager.depthOrderSorts).toBe(2);
 
