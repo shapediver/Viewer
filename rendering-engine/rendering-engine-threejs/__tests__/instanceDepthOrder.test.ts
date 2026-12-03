@@ -12,8 +12,12 @@ const engine = {
 			color[1] / 255,
 			color[2] / 255,
 		),
-	renderingManager: {requestCompile: () => {}},
-	sceneTreeManager: {recordChannel: () => {}},
+	renderingManager: {requestCompile: () => {}, noteMaterialSwap: () => {}},
+	sceneTreeManager: {
+		recordChannel: () => {},
+		passActive: false,
+		worldMatrixOf: (node: ITreeNode) => node.worldMatrix,
+	},
 	materialLoader: {
 		trackMaterial: () => {},
 		removeFromMaterialCache: () => {},
