@@ -17,9 +17,15 @@ import type {
 	IStringAttribute,
 } from "../src/interfaces/IAttribute";
 
+/** The session listeners of the engine, e.g. for a customization. */
+const mockListeners: (() => void)[] = [];
+
 // the viewer bundle (three.js) is not needed: the engine reads an empty tree
 jest.mock("@shapediver/viewer", () => ({
-	addListener: () => "token",
+	addListener: (_type: string, cb: () => void) => {
+		mockListeners.push(cb);
+		return "token";
+	},
 	sceneTree: {root: {data: [], children: [], traverse: () => {}}},
 }));
 
@@ -54,9 +60,15 @@ const OVERVIEW: ISDTFOverview = {
 	load: [{typeHint: SDTF_TYPEHINT.DOUBLE, count: 3, min: 0, max: 10}],
 } as unknown as ISDTFOverview;
 
-const createEngine = () => {
+/** A customization: the engine reads the (empty) scene tree again. */
+const customize = () => {
+	for (const cb of mockListeners) cb();
+};
+
+const createEngine = (overview: ISDTFOverview = OVERVIEW) => {
+	mockListeners.length = 0;
 	const viewport: {visualizeAttributes?: Visualize} & Record<string, any> = {
-		createSDTFOverview: () => OVERVIEW,
+		createSDTFOverview: () => overview,
 		updateNode: () => {},
 		updateNodes: () => {},
 	};
@@ -174,6 +186,28 @@ describe("AttributeVisualizationEngine materials (SS-10774)", () => {
 		expect(visualize({other: {typeHint: "string", value: "x"}})).not.toBe(
 			first,
 		);
+	});
+
+	test("a customization keeps the materials unless the overview changed", async () => {
+		// the scene tree of the mock is empty, so its overview is empty too
+		const same = createEngine({});
+		same.engine.updateAttributes([ZONE]);
+		await settle();
+		const a = same.visualize({zone: {typeHint: "string", value: "a"}});
+		customize();
+		expect(same.visualize({zone: {typeHint: "string", value: "a"}})).toBe(
+			a,
+		);
+
+		// the values of a shown attribute changed: the colours are made anew
+		const changed = createEngine();
+		changed.engine.updateAttributes([ZONE]);
+		await settle();
+		const b = changed.visualize({zone: {typeHint: "string", value: "a"}});
+		customize();
+		expect(
+			changed.visualize({zone: {typeHint: "string", value: "a"}}),
+		).not.toBe(b);
 	});
 
 	test("standard materials are shared as well", async () => {
