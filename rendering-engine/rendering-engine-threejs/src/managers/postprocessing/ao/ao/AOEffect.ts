@@ -26,10 +26,28 @@ const defaultAOOptions = {
 	...PoissionDenoisePass.DefaultOptions,
 };
 
+/**
+ * Options of the base effect whose change builds a new AO or denoise
+ * program (`resolutionScale` may switch the denoise upsampling);
+ * `SSAOEffect` reports its own (`spp`, `algorithm`).
+ */
+const PROGRAM_OPTIONS = new Set([
+	"spp",
+	"radius",
+	"rings",
+	"samples",
+	"resolutionScale",
+]);
+
 class AOEffect extends Effect {
 	// #region Properties (7)
 
 	public static DefaultOptions = defaultAOOptions;
+	/**
+	 * Called when an option changed a program of the inner passes, so that
+	 * it is compiled before the next frame (SS-10519).
+	 */
+	public onProgramChange?: () => void;
 	/** No occlusion: white with alpha 1, for frames without the AO work. */
 	public static readonly noAOTexture = (() => {
 		const texture = new DataTexture(
@@ -197,6 +215,7 @@ class AOEffect extends Effect {
 								).uniforms[key].value = value;
 							}
 					}
+					if (PROGRAM_OPTIONS.has(key)) this.onProgramChange?.();
 				},
 				configurable: true,
 			});

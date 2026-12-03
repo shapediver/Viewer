@@ -270,6 +270,35 @@ export class CameraManager implements IManager {
 		return {camera: cameraThree, matrix};
 	}
 
+	/**
+	 * Returns the three.js camera the next frame draws with and makes it
+	 * the current {@link camera}, without applying the controls' matrix.
+	 * Lets the post-processing passes be built before the frame (SS-10519);
+	 * a pass keeps the camera it was built with.
+	 */
+	public resolveCamera(): THREE.Camera | undefined {
+		const camera = this._renderingEngine.cameraEngine.camera;
+		if (!camera) return undefined;
+		const id = this._renderingEngine.id;
+		let cameraThree: THREE.Camera | undefined;
+		if (camera.useNodeData) {
+			cameraThree = (camera.convertedObject[id] as THREE.Object3D)
+				?.children[0]?.children[0] as THREE.Camera | undefined;
+		} else {
+			// the cameras of the camera engine are its abstract cameras
+			if (!camera.convertedObject[id])
+				this.load(camera as unknown as AbstractCamera);
+			cameraThree = camera.convertedObject[id] as THREE.Camera;
+			// part of the passes' camera key, set by adjustCamera otherwise
+			if (camera.type === CAMERA_TYPE.ORTHOGRAPHIC) {
+				const up = (camera as unknown as OrthographicCamera).up;
+				cameraThree.up.set(up[0], up[1], up[2]);
+			}
+		}
+		if (cameraThree) this.#camera = cameraThree;
+		return cameraThree;
+	}
+
 	public init(): void {}
 
 	public load(camera: AbstractCamera, dataChild?: SDObject) {

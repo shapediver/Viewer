@@ -29,6 +29,11 @@ export class AOShadingPass extends Pass {
 		this.needsSwap = false;
 	}
 
+	/** The effect whose passes this pass draws. */
+	get effect(): AOEffect {
+		return this._effect;
+	}
+
 	render(renderer: WebGLRenderer) {
 		// renders the normals, the AO and the denoise, and selects the texture
 		this._effect.update(renderer);
