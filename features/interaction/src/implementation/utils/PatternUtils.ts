@@ -39,39 +39,12 @@ export type OutputNodeNameFilterPatterns = {
 	[outputId: string]: NodeNameFilterPattern[];
 };
 
-/** Escapes a pattern for a regular expression; `.*` stays a wildcard. */
-const PATTERN_ESCAPE = /(?<!\.)\*(?!\*)|[+?^${}()|[\]\\]/g;
-/** Upper bound of cached matchers; the cache is cleared when it is reached. */
-const MAX_CACHED_MATCHERS = 10000;
-const patternMatchers = new Map<string, (name: string) => boolean>();
-
-/**
- * Returns a function that tells whether a name fully matches the pattern.
- *
- * Patterns are matched for every node of an output, once per name filter, so
- * a matcher is created once per pattern. A pattern without a wildcard or
- * escaped character only matches itself and is compared as a string.
- *
- * @param pattern The pattern, before escaping.
- */
-const getPatternMatcher = (pattern: string): ((name: string) => boolean) => {
-	let matcher = patternMatchers.get(pattern);
-	if (!matcher) {
-		const escaped = pattern.replace(PATTERN_ESCAPE, "\\$&");
-		if (/[.*\\]/.test(escaped)) {
-			// without the g or y flag, `test` keeps no state between calls
-			const regex = new RegExp(`^${escaped}$`);
-			matcher = (name) => regex.test(name);
-		} else {
-			matcher = (name) => name === escaped;
-		}
-		if (patternMatchers.size >= MAX_CACHED_MATCHERS)
-			patternMatchers.clear();
-		patternMatchers.set(pattern, matcher);
-	}
-	return matcher;
+const getChunkName = (node: ITreeNode): string | undefined => {
+	const chunkData = node.data.find((d) => d instanceof ChunkData) as
+		| ChunkData
+		| undefined;
+	if (chunkData) return chunkData.name;
 };
-
 const getOriginalNamePath = (node: ITreeNode): string => {
 	let path = getNodeName(node, true) || "";
 	let parent: ITreeNode | undefined = node.parent;
@@ -101,6 +74,12 @@ const getOutputData = (node: ITreeNode) => {
 	}
 
 	return outputData;
+};
+const getOutputName = (node: ITreeNode): string | undefined => {
+	const sessionOutputData = node.data.find(
+		(data) => data instanceof SessionOutputData,
+	) as SessionOutputData | undefined;
+	if (sessionOutputData) return sessionOutputData.responseOutput.name;
 };
 
 /**
@@ -132,9 +111,13 @@ const matchNodeWithPatterns = (
 			// special case, just the output name was provided
 			return outputName || outputId;
 		} else {
-			// the whole name has to match, so the match is the name itself
-			if (getPatternMatcher(pattern.join("."))(nodeName))
-				return (outputName || outputId) + "." + nodeName;
+			// escape special characters in the pattern
+			const cleanedPattern = pattern
+				.join(".")
+				.replace(/(?<!\.)\*(?!\*)|[+?^${}()|[\]\\]/g, "\\$&");
+			// create a regex pattern from the pattern array, match the original name
+			const match = nodeName.match(`^${cleanedPattern}$`);
+			if (match) return (outputName || outputId) + "." + match[0];
 		}
 	}
 };
@@ -420,22 +403,21 @@ export const getNodeName = (
 	node: ITreeNode,
 	strictNaming: boolean,
 ): string | undefined => {
-	if (!strictNaming) return node.originalName || node.name;
+	const outputName = getOutputName(node);
+	const chunkName = getChunkName(node);
 
-	// one pass over the data: this runs for every node of an output, once per
-	// name filter
-	let outputData: SessionOutputData | undefined;
-	let chunkData: ChunkData | undefined;
-	const data = node.data;
-	for (let i = 0, len = data.length; i < len; i++) {
-		const d = data[i];
-		if (!outputData && d instanceof SessionOutputData) outputData = d;
-		else if (!chunkData && d instanceof ChunkData) chunkData = d;
+	let nodeName;
+	if (outputName && strictNaming) {
+		nodeName = outputName;
+	} else if (chunkName && strictNaming) {
+		nodeName = chunkName;
+	} else {
+		nodeName = strictNaming
+			? node.originalName
+			: node.originalName || node.name;
 	}
 
-	return (
-		outputData?.responseOutput.name || chunkData?.name || node.originalName
-	);
+	return nodeName;
 };
 export const isOnBlacklist = (name: string): boolean => {
 	return NODE_NAME_BLACKLIST.includes(name);
@@ -548,6 +530,11 @@ export const gatherNodesForPattern = (
 	strictNaming: boolean = true,
 ): void => {
 	const nodeName = getNodeName(node, strictNaming);
+	// escape special characters in the pattern
+	const escapedTest = pattern[count]?.replace(
+		/(?<!\.)\*(?!\*)|[+?^${}()|[\]\\]/g,
+		"\\$&",
+	);
 
 	// if the node has no original name (was not given a name in Grasshopper) or
 	// its name matches the black list, do not consider it for pattern matching
@@ -564,7 +551,7 @@ export const gatherNodesForPattern = (
 		}
 	}
 	// if the original name matches the pattern, check the children
-	else if (nodeName && getPatternMatcher(String(pattern[count]))(nodeName)) {
+	else if (nodeName && new RegExp(`^${escapedTest}$`).test(nodeName)) {
 		if (count === pattern.length - 1) {
 			let nodeData = getNodeData(node, strictNaming);
 			// In case the traversal started at an instance (the output found

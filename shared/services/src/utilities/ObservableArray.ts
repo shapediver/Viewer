@@ -3,15 +3,6 @@ export type ObservableArrayView<T> = T[] & {
 	pop(): T | undefined;
 };
 
-/** Methods that would change the array without a notification. */
-const BLOCKED_METHODS: ReadonlySet<string | symbol> = new Set([
-	"splice",
-	"shift",
-	"unshift",
-	"sort",
-	"reverse",
-]);
-
 interface ObservableArrayOptions<T> {
 	initialData?: Iterable<T>;
 	onChanged?: (data: readonly T[]) => void;
@@ -60,9 +51,11 @@ export class ObservableArray<T> {
 					};
 				}
 
-				// every read of the array passes here (indices, length, find, ...),
-				// so the check allocates nothing
-				if (BLOCKED_METHODS.has(prop)) {
+				if (
+					["splice", "shift", "unshift", "sort", "reverse"].includes(
+						String(prop),
+					)
+				) {
 					return () => {
 						throw new Error(`${String(prop)} not allowed`);
 					};
