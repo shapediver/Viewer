@@ -1434,6 +1434,23 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 		this._renderingManager.render();
 	}
 
+	/**
+	 * Draw the instances of opaque GPU-instanced meshes nearest first
+	 * (SS-10489). Default true; false keeps the slot order they have (A/B
+	 * runs and tests).
+	 *
+	 * @internal
+	 */
+	public get instanceDepthOrder(): boolean {
+		return this._instanceGroupManager.depthOrder;
+	}
+
+	public set instanceDepthOrder(value: boolean) {
+		if (this._instanceGroupManager.depthOrder === value) return;
+		this._instanceGroupManager.depthOrder = value;
+		this._renderingManager.render();
+	}
+
 	public get shadows(): boolean {
 		return this._shadows;
 	}

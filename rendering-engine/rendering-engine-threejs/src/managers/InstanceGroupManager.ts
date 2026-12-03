@@ -55,6 +55,14 @@ interface InstanceGroup {
 	nodeSourceMaterialIds: Map<string, string | undefined>;
 	// One primitive-cache retain per group; released in _disposeGroup.
 	primitiveCacheKey: string;
+
+	// Nearest-first slot order of defaultMesh (SS-10489). The order is
+	// stale after the slots changed, or once the direction from the mesh to
+	// the camera turned more than DEPTH_ORDER_TURN since the last sort.
+	depthOrderStale: boolean;
+	depthOrderChanges: number; // slots added or removed since the last sort
+	depthOrderDirection?: THREE.Vector3; // unit vector, mesh centre → camera
+	depthOrderOrthographic?: boolean;
 }
 
 // Effect-key prefix for per-occurrence material overrides. The suffix is the
@@ -81,6 +89,44 @@ function uploadSlot(attribute: THREE.BufferAttribute, index: number): void {
 	} else attribute.addUpdateRange(start, size);
 	attribute.needsUpdate = true;
 }
+
+/**
+ * Uploads the first `count` slots of an instance attribute in the next
+ * frame. A range, not an empty list: three.js uploads only the ranges when
+ * there are some, so a slot written by {@link uploadSlot} before the next
+ * upload must not shrink the upload to that slot.
+ */
+function uploadSlots(attribute: THREE.BufferAttribute, count: number): void {
+	attribute.clearUpdateRanges();
+	attribute.addUpdateRange(0, count * attribute.itemSize);
+	attribute.needsUpdate = true;
+}
+
+/**
+ * A group is sorted again once the direction from its mesh to the camera
+ * turned more than this (30 degrees, SS-10489).
+ */
+const DEPTH_ORDER_TURN = Math.cos(Math.PI / 6);
+
+/**
+ * Share of a group's slots that must be added or removed before it is
+ * sorted again without a turn.
+ */
+const DEPTH_ORDER_CHANGES = 1 / 16;
+
+/** Distance buckets of the depth order: an approximate order is enough. */
+const DEPTH_ORDER_BUCKETS = 1024;
+
+/** Scratch objects of `updateDepthOrder`. */
+const DEPTH_CAMERA = new THREE.Vector3();
+const DEPTH_FORWARD = new THREE.Vector3();
+const DEPTH_CENTER = new THREE.Vector3();
+const DEPTH_DIRECTION = new THREE.Vector3();
+let depthKeys = new Float32Array(0);
+const depthBuckets = new Uint32Array(DEPTH_ORDER_BUCKETS + 1);
+let depthOrder = new Uint32Array(0);
+let depthMatrices = new Float32Array(0);
+let depthColors = new Float32Array(0);
 
 /** Empty highlight meshes a group keeps for the next highlight. */
 const MAX_KEPT_OVERRIDE_MESHES = 4;
@@ -154,7 +200,12 @@ export class InstanceGroupManager {
 	 */
 	public enabled = true;
 
+	/** Number of slot sorts of {@link updateDepthOrder}, for tests. */
+	public depthOrderSorts = 0;
+
 	readonly instancedRoot: THREE.Group = new THREE.Group();
+
+	private _depthOrder = true;
 
 	// #endregion Properties (3)
 
@@ -238,6 +289,8 @@ export class InstanceGroupManager {
 				nodeSourceMaterialIds: new Map(),
 				primitiveCacheKey:
 					geometry.primitive.id + "_" + geometry.primitive.version,
+				depthOrderStale: true,
+				depthOrderChanges: 0,
 			};
 			this._groups.set(groupKey, group);
 			this.instancedRoot.add(instancedMesh);
@@ -318,6 +371,7 @@ export class InstanceGroupManager {
 		this._writeInstanceSlot(group.defaultMesh, idx, node, nodeId);
 		group.count++;
 		group.defaultMesh.count = group.count;
+		group.depthOrderStale = true;
 
 		uploadSlot(group.defaultMesh.instanceMatrix, idx);
 		if (group.defaultMesh.instanceColor)
@@ -350,6 +404,7 @@ export class InstanceGroupManager {
 			this._removeKeyFromEffect(group, node, nodeId, effectKey);
 
 		this._removeFromDefault(group, nodeId);
+		group.depthOrderStale = true;
 		group.nodeMatrices.delete(nodeId);
 		group.nodeColors.delete(nodeId);
 		group.nodeVisible.delete(nodeId);
@@ -494,9 +549,10 @@ export class InstanceGroupManager {
 			if (!node) continue;
 
 			if (!visible) {
-				if (group.nodeToIndex.has(key))
+				if (group.nodeToIndex.has(key)) {
 					this._removeFromDefault(group, key);
-				else if (group.nodeEffectMeshKeys.has(key))
+					group.depthOrderStale = true;
+				} else if (group.nodeEffectMeshKeys.has(key))
 					this._removeFromEffectMesh(group, key);
 				continue;
 			}
@@ -504,7 +560,10 @@ export class InstanceGroupManager {
 			const effects = group.nodeEffects.get(key);
 			if (effects && effects.size > 0)
 				this._moveToEffectMesh(group, node, key, effects);
-			else this._addBackToDefault(group, key, node);
+			else {
+				this._addBackToDefault(group, key, node);
+				group.depthOrderStale = true;
+			}
 		}
 		this.commitBounds();
 	}
@@ -780,6 +839,80 @@ export class InstanceGroupManager {
 		return result;
 	}
 
+	/**
+	 * Draw the instances of opaque instanced meshes nearest first
+	 * (SS-10489). Off keeps the slots in the order they have.
+	 */
+	public get depthOrder(): boolean {
+		return this._depthOrder;
+	}
+
+	public set depthOrder(value: boolean) {
+		if (this._depthOrder === value) return;
+		this._depthOrder = value;
+		// the order may be stale for any camera now
+		if (value) this._groups.forEach((g) => (g.depthOrderStale = true));
+	}
+
+	/**
+	 * Puts the instances of each opaque default mesh in nearest-first slot
+	 * order for `camera`, so the depth test discards the hidden surfaces
+	 * before they are shaded (SS-10489). A mesh is sorted again only after
+	 * its slots changed, or when the direction from it to the camera turned
+	 * more than 30 degrees, so most frames cost one dot product per group.
+	 * Call once per frame, before the scene is drawn. Each viewport has its
+	 * own manager, so the camera is always the one of this viewport.
+	 *
+	 * Slot indices are not stable: go through the group maps or the slot
+	 * arrays of `userData`, never keep a slot index.
+	 */
+	public updateDepthOrder(camera: THREE.Camera): void {
+		if (!this._depthOrder || this._groups.size === 0) return;
+		const cameraPosition = camera.parent
+			? camera.getWorldPosition(DEPTH_CAMERA)
+			: DEPTH_CAMERA.copy(camera.position);
+		const orthographic =
+			(camera as THREE.OrthographicCamera).isOrthographicCamera === true;
+		// An orthographic camera sorts along its view direction.
+		const forward = orthographic
+			? camera.getWorldDirection(DEPTH_FORWARD)
+			: undefined;
+		for (const group of this._groups.values()) {
+			const mesh = group.defaultMesh;
+			if (
+				group.count < 2 ||
+				!mesh.visible ||
+				!mesh.boundingSphere ||
+				(mesh.material as THREE.Material).transparent
+			)
+				continue;
+			const direction = forward
+				? DEPTH_DIRECTION.copy(forward).negate()
+				: DEPTH_DIRECTION.subVectors(
+						cameraPosition,
+						DEPTH_CENTER.copy(
+							mesh.boundingSphere.center,
+						).applyMatrix4(mesh.matrixWorld),
+					).normalize();
+			// a NaN centre, or the camera at the centre: no direction
+			if (!(direction.lengthSq() > 0)) continue;
+			const last = group.depthOrderDirection;
+			if (
+				!group.depthOrderStale &&
+				last !== undefined &&
+				group.depthOrderOrthographic === orthographic &&
+				last.dot(direction) >= DEPTH_ORDER_TURN
+			)
+				continue;
+			this._sortSlots(group, cameraPosition, forward);
+			group.depthOrderStale = false;
+			group.depthOrderChanges = 0;
+			group.depthOrderOrthographic = orthographic;
+			if (last) last.copy(direction);
+			else group.depthOrderDirection = direction.clone();
+		}
+	}
+
 	/** Release group-owned scene objects and references when the renderer closes. */
 	public clear(): void {
 		this._groups.forEach((group) => this._disposeGroup(group));
@@ -936,6 +1069,8 @@ export class InstanceGroupManager {
 		instanceCount: number;
 		effectMeshCount: number;
 		drawCallCount: number;
+		/** Slot sorts for the nearest-first order since the start (SS-10489). */
+		depthOrderSorts: number;
 	} {
 		let instanceCount = 0;
 		let effectMeshCount = 0;
@@ -956,6 +1091,7 @@ export class InstanceGroupManager {
 			instanceCount,
 			effectMeshCount,
 			drawCallCount,
+			depthOrderSorts: this.depthOrderSorts,
 		};
 	}
 
@@ -1222,6 +1358,7 @@ export class InstanceGroupManager {
 
 		group.count--;
 		group.defaultMesh.count = group.count;
+		this._noteSlotChange(group);
 		group.nodeToIndex.delete(nodeId);
 		group.indexToNode.delete(lastIdx);
 		group.indexToKey.delete(lastIdx);
@@ -1265,6 +1402,7 @@ export class InstanceGroupManager {
 		this._writeInstanceSlot(group.defaultMesh, newIdx, node, nodeId);
 		group.count++;
 		group.defaultMesh.count = group.count;
+		this._noteSlotChange(group);
 
 		uploadSlot(group.defaultMesh.instanceMatrix, newIdx);
 		if (group.defaultMesh.instanceColor)
@@ -1309,6 +1447,9 @@ export class InstanceGroupManager {
 			const visibleMatrix = this._getVisibleMatrix(group, nodeId);
 			this._setSlotMatrix(group.defaultMesh, idx, visibleMatrix);
 			uploadSlot(group.defaultMesh.instanceMatrix, idx);
+			// A drag moves an instance in every frame: count it like a
+			// highlight, so the group re-sorts only after many moves.
+			this._noteSlotChange(group);
 			this._growBounds(
 				group,
 				group.defaultMesh,
@@ -1570,6 +1711,148 @@ export class InstanceGroupManager {
 		if (index === -1) return;
 		mesh.setMatrixAt(index, matrix);
 		uploadSlot(mesh.instanceMatrix, index);
+	}
+
+	/**
+	 * Records a slot change that does not re-sort at once: a highlight
+	 * moving an instance to or from an effect mesh, or a moved instance.
+	 * The group is sorted again once more than DEPTH_ORDER_CHANGES of its
+	 * slots changed since the last sort. A hover or drag changes one
+	 * instance at a time: a sort and full upload of the group each time
+	 * would cost what SS-10645 removed, for one slot out of order. Adds,
+	 * removes, hides and shows mark the group stale directly.
+	 */
+	private _noteSlotChange(group: InstanceGroup): void {
+		if (++group.depthOrderChanges > group.count * DEPTH_ORDER_CHANGES)
+			group.depthOrderStale = true;
+	}
+
+	/**
+	 * Reorders the slots of the group's default mesh nearest first: by the
+	 * distance from `cameraPosition` to each instance's bounding-sphere
+	 * centre, or along `forward` for an orthographic camera. The distance,
+	 * not its square, so the buckets are as fine near as far. A counting sort
+	 * into distance buckets keeps it linear in the instance count. The
+	 * matrices, colours, slot arrays and group maps move together; the mesh
+	 * bounds stay, a permutation does not change them.
+	 */
+	private _sortSlots(
+		group: InstanceGroup,
+		cameraPosition: THREE.Vector3,
+		forward: THREE.Vector3 | undefined,
+	): void {
+		const mesh = group.defaultMesh;
+		const n = group.count;
+		const geometry = mesh.geometry;
+		if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+		const c = geometry.boundingSphere!.center;
+		const w = mesh.matrixWorld.elements;
+		const matrices = mesh.instanceMatrix.array as Float32Array;
+		if (depthKeys.length < n) {
+			depthKeys = new Float32Array(n);
+			depthOrder = new Uint32Array(n);
+		}
+		const px = cameraPosition.x,
+			py = cameraPosition.y,
+			pz = cameraPosition.z;
+		let min = Infinity,
+			max = -Infinity;
+		for (let i = 0; i < n; i++) {
+			const e = i * 16;
+			// instance centre in mesh space, then in world space
+			const lx =
+				matrices[e] * c.x +
+				matrices[e + 4] * c.y +
+				matrices[e + 8] * c.z +
+				matrices[e + 12];
+			const ly =
+				matrices[e + 1] * c.x +
+				matrices[e + 5] * c.y +
+				matrices[e + 9] * c.z +
+				matrices[e + 13];
+			const lz =
+				matrices[e + 2] * c.x +
+				matrices[e + 6] * c.y +
+				matrices[e + 10] * c.z +
+				matrices[e + 14];
+			const dx = w[0] * lx + w[4] * ly + w[8] * lz + w[12] - px;
+			const dy = w[1] * lx + w[5] * ly + w[9] * lz + w[13] - py;
+			const dz = w[2] * lx + w[6] * ly + w[10] * lz + w[14] - pz;
+			const key = forward
+				? dx * forward.x + dy * forward.y + dz * forward.z
+				: Math.sqrt(dx * dx + dy * dy + dz * dz);
+			depthKeys[i] = key;
+			// the range of the stored 32-bit keys, not of `key`: a rounded
+			// nearest key below `min` would give bucket -1. A NaN or
+			// infinite matrix or centre (a broken export) gives no range:
+			// such an instance goes into the last bucket below
+			const stored = depthKeys[i];
+			if (Number.isFinite(stored)) {
+				if (stored < min) min = stored;
+				if (stored > max) max = stored;
+			}
+		}
+
+		// counting sort, stable: equal buckets keep their slot order
+		const last = DEPTH_ORDER_BUCKETS - 1;
+		const scale = max > min ? last / (max - min) : 0;
+		depthBuckets.fill(0);
+		for (let i = 0; i < n; i++) {
+			let b = Math.floor((depthKeys[i] - min) * scale);
+			if (!(b >= 0) || b > last) b = last;
+			depthKeys[i] = b;
+			depthBuckets[b + 1]++;
+		}
+		for (let b = 0; b < DEPTH_ORDER_BUCKETS; b++)
+			depthBuckets[b + 1] += depthBuckets[b];
+		let unchanged = true;
+		for (let i = 0; i < n; i++) {
+			const position = depthBuckets[depthKeys[i]]++;
+			depthOrder[position] = i;
+			if (position !== i) unchanged = false;
+		}
+		this.depthOrderSorts++;
+		if (unchanged) return;
+
+		// depthOrder[slot] = old slot of the instance that goes there
+		if (depthMatrices.length < n * 16)
+			depthMatrices = new Float32Array(n * 16);
+		depthMatrices.set(matrices.subarray(0, n * 16));
+		for (let slot = 0; slot < n; slot++) {
+			const from = depthOrder[slot] * 16;
+			matrices.set(depthMatrices.subarray(from, from + 16), slot * 16);
+		}
+		uploadSlots(mesh.instanceMatrix, n);
+
+		const colorAttribute = mesh.instanceColor;
+		if (colorAttribute) {
+			const colors = colorAttribute.array as Float32Array;
+			if (depthColors.length < n * 3)
+				depthColors = new Float32Array(n * 3);
+			depthColors.set(colors.subarray(0, n * 3));
+			for (let slot = 0; slot < n; slot++) {
+				const from = depthOrder[slot] * 3;
+				colors[slot * 3] = depthColors[from];
+				colors[slot * 3 + 1] = depthColors[from + 1];
+				colors[slot * 3 + 2] = depthColors[from + 2];
+			}
+			uploadSlots(colorAttribute, n);
+		}
+
+		const nodes = mesh.userData.instanceNodes as (ITreeNode | undefined)[];
+		const keys = mesh.userData.instanceKeys as (string | undefined)[];
+		const oldNodes = nodes.slice(0, n);
+		const oldKeys = keys.slice(0, n);
+		for (let slot = 0; slot < n; slot++) {
+			const from = depthOrder[slot];
+			const node = oldNodes[from]!;
+			const key = oldKeys[from]!;
+			nodes[slot] = node;
+			keys[slot] = key;
+			group.nodeToIndex.set(key, slot);
+			group.indexToNode.set(slot, node);
+			group.indexToKey.set(slot, key);
+		}
 	}
 
 	private _growMeshBuffers(mesh: THREE.InstancedMesh): void {
