@@ -31,6 +31,12 @@ import * as THREE from "three";
 import {GemMaterial} from "../materials/GemMaterial";
 import {renderInScope} from "../objects/SDObject";
 import {RenderingEngine} from "../RenderingEngine";
+import {
+	canWaitForParallelCompile,
+	dropParallelCompileProbe,
+	ParallelCompileWait,
+	startParallelCompileProbe,
+} from "./ParallelCompileStatus";
 import {inverseToneMapping} from "./postprocessing/effects/tone-mapping/inverseToneMapping";
 import {ToneMappingEffect} from "./postprocessing/effects/tone-mapping/ToneMappingEffect";
 import {SSAARenderPass} from "./postprocessing/SSAARenderPass";
@@ -107,6 +113,8 @@ export class RenderingManager implements IManager {
 	/** The size of the set at which the objects that left the scene go. */
 	private _pruneAt: number = COMPILE_SET_PRUNE;
 	private _compilingPrograms: Set<IProgramStatus> | null = null;
+	/** SS-10786: the wait for {@link _compilingPrograms}, with its time limit. */
+	private _compileWait: ParallelCompileWait | null = null;
 	/** The draw the whole scene was last compiled for. */
 	private _compiledFor: SceneDraw | null = null;
 	/** The depth materials of {@link compileShadowDepth}, one per side. */
@@ -399,6 +407,10 @@ export class RenderingManager implements IManager {
 		canvas.addEventListener("webglcontextlost", this.onContextLost);
 		canvas.addEventListener("webglcontextrestored", this.onContextRestored);
 		this._contextCanvas = canvas;
+		// SS-10786: links while the model downloads; read by the first wait
+		startParallelCompileProbe(renderer, (message) =>
+			this._logger.warn(`RenderingManager: ${message}`),
+		);
 		return renderer;
 	}
 
@@ -412,6 +424,7 @@ export class RenderingManager implements IManager {
 		this._contextUnavailable = true;
 		// a restore that is still running finishes without drawing
 		this._contextRestoreCount++;
+		this.forgetPendingCompile();
 		this._logger.warn(
 			"RenderingManager: The WebGL context was lost. Rendering pauses until the browser restores it.",
 		);
@@ -677,14 +690,19 @@ export class RenderingManager implements IManager {
 		// update would traverse and compile the scene a second time.
 		if (this.livePrograms().some((program) => !before.has(program)))
 			this._renderingEngine.environmentGeometryManager.contactShadow?.compile();
-		if (!renderer.extensions.has("KHR_parallel_shader_compile")) return;
+		// SS-10786: also false when the driver does not report finished programs
+		if (!canWaitForParallelCompile(renderer)) return;
 
 		// Wait for the programs this update created. Those of an earlier
-		// update that are still compiling stay in the set.
+		// update that are still compiling stay in the set, and the wait
+		// keeps the time it has already run.
 		const pending = this._compilingPrograms ?? new Set<IProgramStatus>();
 		for (const program of this.livePrograms())
 			if (!before.has(program)) pending.add(program);
-		this._compilingPrograms = pending.size > 0 ? pending : null;
+		if (pending.size === 0) return;
+		if (!this._compilingPrograms)
+			this._compileWait = new ParallelCompileWait(renderer);
+		this._compilingPrograms = pending;
 	}
 
 	/**
@@ -2477,16 +2495,27 @@ export class RenderingManager implements IManager {
 		};
 	}
 
-	/**
-	 * Whether the programs started by {@link compileShaders} can be used
-	 * without waiting for the driver. Restarts the rendering once they can.
-	 */
 	/** The programs three.js currently keeps; released ones are gone. */
 	private livePrograms(): IProgramStatus[] {
 		return (this._renderingEngine.renderer.info.programs ??
 			[]) as unknown as IProgramStatus[];
 	}
 
+	/**
+	 * SS-10786: programs of a lost WebGL context never report ready, and the
+	 * probe of {@link ParallelCompileWait} is gone with it. The restored
+	 * context compiles new programs, with a wait of their own.
+	 */
+	private forgetPendingCompile(): void {
+		this._compilingPrograms = null;
+		this._compileWait = null;
+		dropParallelCompileProbe(this._renderingEngine.renderer);
+	}
+
+	/**
+	 * Whether the programs started by {@link compileShaders} can be used
+	 * without waiting for the driver. Restarts the rendering once they can.
+	 */
 	private shadersCompiled(): boolean {
 		const programs = this._compilingPrograms;
 		if (!programs) return true;
@@ -2495,13 +2524,19 @@ export class RenderingManager implements IManager {
 		for (const program of programs) {
 			// a released program has nothing left to wait for
 			if (live.includes(program) && !program.isReady()) {
-				this._compileSkippedFrame = true;
-				return false;
+				if (this._compileWait && !this._compileWait.expired()) {
+					this._compileSkippedFrame = true;
+					return false;
+				}
+				// SS-10786: the driver does not report the program as ready.
+				// Draw: three.js links what is left on first use.
+				break;
 			}
 			programs.delete(program);
 		}
 
 		this._compilingPrograms = null;
+		this._compileWait = null;
 		// Frames were skipped. Draw the next one; render() would also restart
 		// the beauty countdown that may already have run out meanwhile.
 		if (this._compileSkippedFrame) {
