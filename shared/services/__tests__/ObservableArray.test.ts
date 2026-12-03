@@ -25,7 +25,8 @@ describe("ObservableArray", () => {
 	it.each(["splice", "shift", "unshift", "sort", "reverse"])(
 		"blocks %s",
 		(method) => {
-			const view = new ObservableArray({initialData: [2, 1]}).value as {
+			const view = new ObservableArray({initialData: [2, 1]})
+				.value as unknown as {
 				[key: string]: unknown;
 			};
 			expect(() => (view[method] as () => void)()).toThrow(
