@@ -4,13 +4,11 @@ import {open, skipOnSoftwareRenderer, test} from "./harness";
 /**
  * SS-10786: a driver that never reports COMPLETION_STATUS_KHR must not keep
  * the viewport hidden. The status query is patched before the viewport is
- * created; `window.__completionStatus` switches between "never" (always
- * false) and "real".
+ * created to always return false.
  */
 async function patchCompletionStatus(page: Page) {
 	await page.evaluate(() => {
 		const COMPLETION_STATUS_KHR = 0x91b1;
-		(window as any).__completionStatus = "never";
 		for (const context of [WebGL2RenderingContext, WebGLRenderingContext]) {
 			const query = context.prototype.getProgramParameter;
 			context.prototype.getProgramParameter = function (
@@ -18,11 +16,7 @@ async function patchCompletionStatus(page: Page) {
 				program: WebGLProgram,
 				pname: number,
 			) {
-				if (
-					pname === COMPLETION_STATUS_KHR &&
-					(window as any).__completionStatus === "never"
-				)
-					return false;
+				if (pname === COMPLETION_STATUS_KHR) return false;
 				return query.call(this, program, pname);
 			} as typeof query;
 		}
@@ -63,7 +57,8 @@ test("SS-10786 a driver that never reports a finished program still shows the vi
 		perf.viewport.show = true;
 		perf.viewport.update();
 		const start = performance.now();
-		// well below the 5 s limit: the probe ends the wait
+		// A coarse bound, not a timing assertion: the probe ends the wait after
+		// about 1 s, the 5 s limit would end it only after 5 s.
 		const drawn = await new Promise<boolean>((resolve) => {
 			const check = () => {
 				if (
