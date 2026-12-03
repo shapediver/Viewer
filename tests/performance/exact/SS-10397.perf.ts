@@ -115,9 +115,9 @@ for (const ranges of [true, false]) {
 			expect(result.glass?.reads, JSON.stringify(result)).toBeGreaterThan(
 				0,
 			);
-		// Renderer-wide sorting stays off: most meshes are still individual
-		// draws on large models.
-		expect(result.renderer, JSON.stringify(result)).toBe(false);
+		// The renderer sorts its draws (SS-10489): a batch is one item of
+		// that sort, its members keep their order.
+		expect(result.renderer, JSON.stringify(result)).toBe(true);
 		// Four opaque boxes (48 triangles) plus four glass boxes drawn back
 		// faces, then front faces (2 x 48). Hiding one opaque box drops 12.
 		expect(result.triangles, JSON.stringify(result)).toBe(144);
