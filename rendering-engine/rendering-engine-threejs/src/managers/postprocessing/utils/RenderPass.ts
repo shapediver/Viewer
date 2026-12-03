@@ -516,6 +516,41 @@ export class RenderPass extends Pass {
 	}
 
 	/**
+	 * The meshes the next draw swaps, each with the override material it
+	 * gets, and the gems of the mask (with `withGems`), for a compile before
+	 * the first frame (SS-10519). Walks the scene itself: the list of the
+	 * frames and its counters stay as they are. Null without the material
+	 * swap of the workaround: the draw then uses `scene.overrideMaterial`,
+	 * which `renderer.compile` does not see.
+	 */
+	overrideDraws(
+		withGems: boolean,
+	): {meshes: Map<Mesh, Material>; gems: Set<Mesh>} | null {
+		const manager = this.overrideMaterialManager;
+		if (manager === null || !OverrideMaterialManager.workaroundEnabled)
+			return null;
+		const cut = sceneOwner(this.scene)?.renderListCut ?? false;
+		const {list} = buildNormalPassList(this.scene, cut, withGems);
+		const meshes = new Map<Mesh, Material>();
+		// the override material manager's own choice of the material
+		const m = manager as any;
+		const originals = m.originalMaterials as Map<
+			Mesh,
+			Material | Material[]
+		>;
+		try {
+			for (const mesh of list.swap) {
+				m.replaceMaterial(mesh);
+				meshes.set(mesh, mesh.material as Material);
+			}
+		} finally {
+			for (const entry of originals) entry[0].material = entry[1];
+			originals.clear();
+		}
+		return {meshes, gems: new Set(list.gems)};
+	}
+
+	/**
 	 * Marks the pixels covered by gems with the given material, from the
 	 * list of this pass. Call right after {@link render}.
 	 */

@@ -4,6 +4,8 @@ import {
 	Color,
 	DepthStencilFormat,
 	DepthTexture,
+	Material,
+	Mesh,
 	MeshNormalMaterial,
 	NearestFilter,
 	NoBlending,
@@ -234,6 +236,26 @@ export class NormalPass extends Pass {
 
 		if (this.excludeGems && !this.renderToScreen)
 			this.renderGemMask(renderer);
+	}
+
+	/**
+	 * The meshes the next draw of this pass swaps, each with the normal
+	 * material it gets, and the gems of the mask with the mask material, for
+	 * a compile before the first frame (SS-10519).
+	 */
+	compileDraws(): {
+		meshes: Map<Mesh, Material>;
+		gems: Set<Mesh>;
+		gemMaterial: Material;
+	} | null {
+		if (this.renderToScreen) return null;
+		const draws = this.renderPass.overrideDraws(this.excludeGems);
+		if (!draws) return null;
+		return {
+			meshes: draws.meshes,
+			gems: this.excludeGems ? draws.gems : new Set(),
+			gemMaterial: this.gemMaskMaterial,
+		};
 	}
 
 	/**

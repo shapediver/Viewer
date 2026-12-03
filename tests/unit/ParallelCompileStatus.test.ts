@@ -206,6 +206,7 @@ test.describe("viewport", () => {
 	/** The fields of RenderingManager that the compile wait reads and writes. */
 	function fakeManager(renderer: THREE.WebGLRenderer) {
 		const live: {isReady(): boolean}[] = [];
+		const proto = RenderingManager.prototype as any;
 		const manager = {
 			_renderingEngine: {
 				renderer,
@@ -223,8 +224,10 @@ test.describe("viewport", () => {
 			// a compile creates one program that never reports ready
 			compileForDraw: () => live.push({isReady: () => false}),
 			compileShadowDepth: () => {},
+			// no post-processing chain to compile (SS-10519)
+			renderPostProcessing: () => false,
+			waitForNewPrograms: proto.waitForNewPrograms,
 		};
-		const proto = RenderingManager.prototype as any;
 		return {
 			manager,
 			startCompile: () =>

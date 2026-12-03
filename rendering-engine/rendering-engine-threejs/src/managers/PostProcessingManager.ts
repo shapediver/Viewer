@@ -166,6 +166,26 @@ class AntiAliasingPass extends EffectPass {
 }
 
 /**
+ * SS-10519: what the rendering manager compiles and allocates before the
+ * chain is drawn.
+ */
+export interface IPostProcessingDraws {
+	/** The full-screen passes, and whether each draws onto the canvas. */
+	passes: {scene: THREE.Scene; camera: THREE.Camera; toScreen: boolean}[];
+	/**
+	 * The ambient occlusion normal passes: each mesh with the material it
+	 * is drawn with, and the gems of the mask.
+	 */
+	normals: {
+		meshes: Map<THREE.Mesh, THREE.Material>;
+		gems: Set<THREE.Mesh>;
+		gemMaterial: THREE.Material;
+	}[];
+	/** The render targets of the chain. */
+	renderTargets: THREE.WebGLRenderTarget[];
+}
+
+/**
  * How often a frame without a previous frame is drawn again when it stays on
  * screen (SS-10767; six drawings in all). The first drawing has nothing to
  * reflect; each further drawing reflects the one before, so the reflections
@@ -1799,6 +1819,96 @@ export class PostProcessingManager implements IManager {
 			this._renderingEngine.removeFlag(this._continuousRenderingToken);
 			this._continuousRenderingToken = undefined;
 		}
+
+		this.requestCompile();
+	}
+
+	/**
+	 * SS-10519: the draws of the chain whose programs the rendering manager
+	 * compiles before the chain is drawn: every full-screen pass after the
+	 * scene (the scene pass is compiled with the scene), and the inner
+	 * passes of the ambient occlusion (normal, AO, denoise) and of SMAA.
+	 * The inner passes of the other effects link on first use. Null when
+	 * nothing of ours is drawn (no composer, manual post-processing).
+	 */
+	public compileDraws(): IPostProcessingDraws | null {
+		const composer = this._composer;
+		if (!composer || this._manualPostProcessing) return null;
+		const draws: IPostProcessingDraws = {
+			passes: [],
+			normals: [],
+			renderTargets: [],
+		};
+		const addPass = (pass: Pass, toScreen: boolean) => {
+			if (!pass.fullscreenMaterial) return;
+			// the scene and camera of the full-screen draw (protected)
+			const {scene, camera} = pass as unknown as {
+				scene: THREE.Scene;
+				camera: THREE.Camera;
+			};
+			draws.passes.push({scene, camera, toScreen});
+		};
+		const addEffect = (effect: Effect) => {
+			if (effect instanceof AOEffect) {
+				addPass(effect.aoPass, false);
+				addPass(effect.poissionDenoisePass, false);
+				draws.renderTargets.push(
+					effect.aoPass.renderTarget,
+					effect.poissionDenoisePass.renderTargetA,
+					effect.poissionDenoisePass.renderTargetB,
+				);
+				const normalPass = effect.normalPass;
+				const normal = normalPass?.compileDraws();
+				if (normal) draws.normals.push(normal);
+				if (normalPass?.renderTarget)
+					draws.renderTargets.push(normalPass.renderTarget);
+			} else if (effect instanceof SMAAEffect) {
+				// not in the type declarations of the effect
+				const smaa = effect as unknown as {
+					edgeDetectionPass: Pass;
+					weightsPass: Pass;
+					renderTargetEdges: THREE.WebGLRenderTarget;
+					renderTargetWeights: THREE.WebGLRenderTarget;
+				};
+				addPass(smaa.edgeDetectionPass, false);
+				addPass(smaa.weightsPass, false);
+				draws.renderTargets.push(
+					smaa.renderTargetEdges,
+					smaa.renderTargetWeights,
+				);
+			}
+		};
+		for (const pass of composer.passes) {
+			if (
+				!pass.enabled ||
+				pass === this._renderPass ||
+				pass === this._ssaaRenderPass
+			)
+				continue;
+			if (pass instanceof AOShadingPass) addEffect(pass.effect);
+			if (pass instanceof EffectPass) {
+				const effectPass = pass as unknown as {
+					effects: Effect[];
+					skipRendering: boolean;
+				};
+				effectPass.effects.forEach(addEffect);
+				// a pass without a merged effect draws only onto the canvas
+				if (effectPass.skipRendering && !pass.renderToScreen) continue;
+			}
+			addPass(pass, pass.renderToScreen);
+		}
+		// The buffers are allocated in the state the composer draws the first
+		// pass in: the input buffer holds its depth texture (if any), the
+		// output buffer none. The swaps later only rebind that texture.
+		const {depthTexture, depthRenderTarget} = composer as unknown as {
+			depthTexture: THREE.DepthTexture | null;
+			depthRenderTarget: THREE.WebGLRenderTarget | null;
+		};
+		composer.inputBuffer.depthTexture = depthTexture;
+		composer.outputBuffer.depthTexture = null;
+		draws.renderTargets.push(composer.inputBuffer, composer.outputBuffer);
+		if (depthRenderTarget) draws.renderTargets.push(depthRenderTarget);
+		return draws;
 	}
 
 	/** Disposes the built effects and forgets them. */
@@ -2478,6 +2588,21 @@ export class PostProcessingManager implements IManager {
 	public settleReflections = false;
 
 	/**
+	 * Builds the passes again when the camera changed since they were built.
+	 * The rendering manager calls it before the frame too (SS-10519), so
+	 * the passes are built and compiled before the frame that draws them,
+	 * not inside it.
+	 */
+	/** Builds the passes again for a new camera. Returns whether it did. */
+	public updateCamera(camera: THREE.Camera): boolean {
+		const cameraId = `${camera.id}_${camera.type}${camera.type === "PerspectiveCamera" ? "" : "_" + camera.up.toArray().toString()}`;
+		if (cameraId === this._currentCameraId) return false;
+		this._currentCameraId = cameraId;
+		this.changeEffectPass();
+		return true;
+	}
+
+	/**
 	 * @param single true when this frame is drawn on its own (a screenshot),
 	 * not as one frame of the render loop
 	 */
@@ -2496,11 +2621,7 @@ export class PostProcessingManager implements IManager {
 			this._shadingAOEffect.effect.suspended =
 				this.ambientOcclusionSuspended;
 
-		const cameraId = `${camera.id}_${camera.type}${camera.type === "PerspectiveCamera" ? "" : "_" + camera.up.toArray().toString()}`;
-		if (cameraId !== this._currentCameraId) {
-			this._currentCameraId = cameraId;
-			this.changeEffectPass();
-		}
+		this.updateCamera(camera);
 		const currentToneMapping = this._renderingEngine.renderer.toneMapping;
 		const currentClearColor = this._renderingEngine.renderer.getClearColor(
 			new THREE.Color(),
@@ -2562,6 +2683,9 @@ export class PostProcessingManager implements IManager {
 	public resize(width: number, height: number) {
 		if (!this._composer) return;
 
+		// SS-10519: no compile is requested here. A shown viewport resizes
+		// inside the frame, where a compile would come too late; the
+		// rendering manager requests one when it resizes a hidden viewport.
 		this._lastSize = {width, height};
 
 		// Effect targets are sized here and are not updated again by the
@@ -2675,6 +2799,14 @@ export class PostProcessingManager implements IManager {
 
 	// #region Private Methods (3)
 
+	/**
+	 * SS-10519: the programs of the chain are compiled before the next frame
+	 * ({@link compileDraws}).
+	 */
+	private requestCompile(): void {
+		this._renderingEngine.renderingManager?.requestPostProcessingCompile();
+	}
+
 	/** Records a change of the post-processing in the scene state. */
 	private recordChange(): void {
 		this._renderingEngine.sceneTreeManager?.recordChannel("postProcessing");
@@ -2717,6 +2849,9 @@ export class PostProcessingManager implements IManager {
 		mode: "composite" | "shading" | undefined,
 		specularOcclusion: "physical" | "uniform" | undefined,
 	) {
+		// SS-10519: an option that builds a new program is compiled before
+		// the next frame, as a rebuilt chain is
+		effect.onProgramChange = () => this.requestCompile();
 		if (mode === "shading" && !this._shadingAOEffect) {
 			this._shadingAOEffect = {
 				token,

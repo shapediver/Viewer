@@ -160,6 +160,7 @@ class SSAOEffect extends AOEffect {
 								value;
 							break;
 					}
+					if (key !== "saoRadius") this.onProgramChange?.();
 				},
 				configurable: true,
 			});

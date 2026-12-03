@@ -126,6 +126,18 @@ export class RenderingManager implements IManager {
 	private readonly _compileRenderTarget = new THREE.WebGLRenderTarget(1, 1, {
 		depthBuffer: false,
 	});
+	/** The post-processing chain changed since its programs were compiled. */
+	private _postProcessingCompileRequested: boolean = false;
+	/**
+	 * The passes were built again for the next show of the viewport, before
+	 * the compile (SS-10519).
+	 */
+	private _rebuiltForShow: boolean = false;
+	/**
+	 * The canvas or the targets were resized before the frame (while the
+	 * viewport was hidden): the next frame counts as resized (SS-10519).
+	 */
+	private _resizedBeforeFrame: boolean = false;
 	/** Objects hidden at the last switch of the draw, not compiled for it. */
 	private _hiddenNotCompiled = new Set<THREE.Object3D>();
 	/** The grid and ground plane objects among them, shown without update. */
@@ -667,7 +679,6 @@ export class RenderingManager implements IManager {
 		camera: THREE.Camera,
 		targets: THREE.Object3D[] | null,
 	): void {
-		const renderer = this._renderingEngine.renderer;
 		const before = new Set(this.livePrograms());
 		const draw = this.sceneDraw();
 		if (targets === null) {
@@ -688,14 +699,28 @@ export class RenderingManager implements IManager {
 		// (batching, instancing, skinning, morphs, attributes), so it needs a
 		// compile only when the scene got a new program. Otherwise every
 		// update would traverse and compile the scene a second time.
-		if (this.livePrograms().some((program) => !before.has(program)))
+		if (this.livePrograms().some((program) => !before.has(program))) {
 			this._renderingEngine.environmentGeometryManager.contactShadow?.compile();
+			// The ambient occlusion normal pass draws the objects with its
+			// own material. Its programs vary with what the scene programs
+			// vary with, as above (SS-10519).
+			if (this.renderPostProcessing())
+				this._postProcessingCompileRequested = true;
+		}
+		this.waitForNewPrograms(before);
+	}
+
+	/**
+	 * Lets the animation loop wait for the programs created since `before`
+	 * was taken, with the time limit of SS-10786. Those of an earlier
+	 * compile that are still compiling stay in the set, and the wait keeps
+	 * the time it has already run. Without KHR_parallel_shader_compile the
+	 * compile linked them already.
+	 */
+	private waitForNewPrograms(before: Set<IProgramStatus>): void {
+		const renderer = this._renderingEngine.renderer;
 		// SS-10786: also false when the driver does not report finished programs
 		if (!canWaitForParallelCompile(renderer)) return;
-
-		// Wait for the programs this update created. Those of an earlier
-		// update that are still compiling stay in the set, and the wait
-		// keeps the time it has already run.
 		const pending = this._compilingPrograms ?? new Set<IProgramStatus>();
 		for (const program of this.livePrograms())
 			if (!before.has(program)) pending.add(program);
@@ -703,6 +728,94 @@ export class RenderingManager implements IManager {
 		if (!this._compilingPrograms)
 			this._compileWait = new ParallelCompileWait(renderer);
 		this._compilingPrograms = pending;
+	}
+
+	/**
+	 * The post-processing chain was built again, resized, or one of its
+	 * programs changed (SS-10519). The animation loop compiles its programs
+	 * before the next frame and waits for them like for the scene programs.
+	 */
+	public requestPostProcessingCompile(): void {
+		this._postProcessingCompileRequested = true;
+	}
+
+	/**
+	 * Compiles the programs of the post-processing chain without waiting for
+	 * them (SS-10519): every full-screen pass in the state the composer draws
+	 * it in (no tone mapping, a render target or the canvas), and the normal
+	 * pass of the ambient occlusion with the materials it swaps in. Then
+	 * allocates the render targets of the chain, which the first frame
+	 * would otherwise create.
+	 */
+	private compilePostProcessing(): void {
+		this._postProcessingCompileRequested = false;
+		if (!this.renderPostProcessing()) return;
+		const draws =
+			this._renderingEngine.postProcessingManager.compileDraws();
+		if (!draws) return;
+
+		const renderer = this._renderingEngine.renderer;
+		const before = new Set(this.livePrograms());
+		const toneMapping = renderer.toneMapping;
+		const previous = renderer.getRenderTarget();
+		const face = renderer.getActiveCubeFace();
+		const level = renderer.getActiveMipmapLevel();
+		renderer.toneMapping = THREE.NoToneMapping;
+		try {
+			// The program of a full-screen material depends on its target
+			// only through "canvas or render target": any target will do.
+			for (const pass of draws.passes) {
+				renderer.setRenderTarget(
+					pass.toScreen ? null : this._compileRenderTarget,
+				);
+				renderer.compile(pass.scene, pass.camera);
+			}
+		} finally {
+			renderer.toneMapping = toneMapping;
+			renderer.setRenderTarget(previous, face, level);
+			this._compileRenderTarget.dispose();
+		}
+
+		const scene = this._renderingEngine.scene;
+		for (const normal of draws.normals) {
+			// The normal draw turns the shadow map off, the gem mask does not.
+			this.compileWithMaterials(
+				this.listGroup(normal.meshes),
+				(object) => normal.meshes.get(object as THREE.Mesh) ?? null,
+				this._hiddenCamera,
+				scene,
+				false,
+			);
+			if (normal.gems.size > 0)
+				this.compileWithMaterials(
+					this.listGroup(normal.gems),
+					(object) =>
+						normal.gems.has(object as THREE.Mesh)
+							? normal.gemMaterial
+							: null,
+					this._hiddenCamera,
+					scene,
+					renderer.shadowMap.enabled,
+				);
+		}
+
+		for (const target of draws.renderTargets)
+			renderer.initRenderTarget(target);
+
+		this.waitForNewPrograms(before);
+	}
+
+	/**
+	 * A group that only lists the objects for `renderer.compile`; they keep
+	 * their parents.
+	 */
+	private listGroup(
+		objects: Iterable<THREE.Object3D> | Map<THREE.Object3D, unknown>,
+	): THREE.Group {
+		const group = new THREE.Group();
+		group.children =
+			objects instanceof Map ? [...objects.keys()] : [...objects];
+		return group;
 	}
 
 	/**
@@ -736,12 +849,59 @@ export class RenderingManager implements IManager {
 		});
 		if (!casting) return;
 
-		// `renderer.compile` builds every material under the root. Objects
-		// that do not cast get no material while it runs, so only the depth
-		// programs are built.
+		this.compileWithMaterials(
+			root,
+			(object) => {
+				if (
+					!object.castShadow ||
+					!object.visible ||
+					(object as THREE.Sprite).isSprite
+				)
+					return null;
+				const material = (object as THREE.Mesh).material;
+				const list = Array.isArray(material)
+					? material
+							.map((item) => this.shadowDepthMaterial(item))
+							.filter(
+								(item): item is THREE.MeshDepthMaterial =>
+									!!item,
+							)
+					: this.shadowDepthMaterial(material);
+				return list && !(Array.isArray(list) && list.length === 0)
+					? list
+					: null;
+			},
+			camera,
+			scene,
+			true,
+		);
+	}
+
+	/**
+	 * Compiles the drawables under the root with the material `materialFor`
+	 * gives each of them (null: none), in the state of a draw into a render
+	 * target without tone mapping, and puts their materials back. For a draw
+	 * that swaps the materials, which `renderer.compile` does not see: the
+	 * shadow map (SS-10683) and the ambient occlusion normal pass (SS-10519).
+	 * `renderer.compile` builds every material under the root, so objects
+	 * that get none are left out. One object per program variant.
+	 *
+	 * @param shadowMap whether the shadow map is on in that draw
+	 */
+	private compileWithMaterials(
+		root: THREE.Object3D,
+		materialFor: (
+			object: THREE.Object3D,
+		) => THREE.Material | THREE.Material[] | null,
+		camera: THREE.Camera,
+		scene: THREE.Scene,
+		shadowMap: boolean,
+	): void {
+		const renderer = this._renderingEngine.renderer;
 		const swapped: [THREE.Mesh, THREE.Material | THREE.Material[]][] = [];
+		const visited = new Set<THREE.Object3D>();
 		const seen = new Set<string>();
-		let depthCount = 0;
+		let count = 0;
 		root.traverse((object) => {
 			const mesh = object as THREE.Mesh;
 			if (
@@ -753,53 +913,42 @@ export class RenderingManager implements IManager {
 				)
 			)
 				return;
-			const material = mesh.material;
-			let depth: THREE.Material | THREE.Material[] | null = null;
-			if (
-				object.castShadow &&
-				object.visible &&
-				!(object as THREE.Sprite).isSprite
-			) {
-				const list = Array.isArray(material)
-					? material
-							.map((item) => this.shadowDepthMaterial(item))
-							.filter(
-								(item): item is THREE.MeshDepthMaterial =>
-									!!item,
-							)
-					: this.shadowDepthMaterial(material);
-				if (list && !(Array.isArray(list) && list.length === 0))
-					depth = list;
-			}
-			// One object per program variant: the depth program depends on
-			// the kind of object, the sides and the geometry attributes.
-			if (depth) {
-				const key = this.shadowDepthKey(mesh, depth);
-				if (seen.has(key)) depth = null;
+			// an object listed below another listed one is met twice
+			if (visited.has(object)) return;
+			visited.add(object);
+			let material = materialFor(object);
+			// One object per program variant: besides the material, the
+			// program depends on the kind of object and the geometry.
+			if (material) {
+				const key = this.drawVariantKey(mesh, material);
+				if (seen.has(key)) material = null;
 				else seen.add(key);
 			}
-			swapped.push([mesh, material]);
-			(mesh as {material: unknown}).material = depth;
-			if (depth) depthCount++;
+			swapped.push([mesh, mesh.material]);
+			(mesh as {material: unknown}).material = material;
+			if (material) count++;
 		});
 		const restore = () => {
 			for (const [mesh, material] of swapped) mesh.material = material;
 		};
-		if (depthCount === 0) {
+		if (count === 0) {
 			restore();
 			return;
 		}
 
 		const toneMapping = renderer.toneMapping;
+		const shadowMapEnabled = renderer.shadowMap.enabled;
 		const previous = renderer.getRenderTarget();
 		const face = renderer.getActiveCubeFace();
 		const level = renderer.getActiveMipmapLevel();
 		renderer.toneMapping = THREE.NoToneMapping;
+		renderer.shadowMap.enabled = shadowMap;
 		renderer.setRenderTarget(this._compileRenderTarget);
 		try {
 			renderer.compile(root, camera, scene);
 		} finally {
 			renderer.toneMapping = toneMapping;
+			renderer.shadowMap.enabled = shadowMapEnabled;
 			renderer.setRenderTarget(previous, face, level);
 			this._compileRenderTarget.dispose();
 			restore();
@@ -807,12 +956,12 @@ export class RenderingManager implements IManager {
 	}
 
 	/**
-	 * What the program of the depth material depends on, besides the
+	 * What the program of a swapped-in material depends on, besides the
 	 * material: the kind of object and the geometry attributes.
 	 */
-	private shadowDepthKey(
+	private drawVariantKey(
 		mesh: THREE.Mesh,
-		depth: THREE.Material | THREE.Material[],
+		material: THREE.Material | THREE.Material[],
 	): string {
 		const object = mesh as THREE.Mesh &
 			Partial<{
@@ -827,8 +976,10 @@ export class RenderingManager implements IManager {
 			}>;
 		const geometry = mesh.geometry as THREE.BufferGeometry | undefined;
 		return [
-			(Array.isArray(depth) ? depth : [depth])
-				.map((item) => item.side)
+			// the depth materials are one per side, the normal materials one
+			// per side and flat shading
+			(Array.isArray(material) ? material : [material])
+				.map((item) => item.uuid)
 				.join(","),
 			object.isBatchedMesh ? "b" : "",
 			object.isInstancedMesh ? "i" : "",
@@ -1517,6 +1668,58 @@ export class RenderingManager implements IManager {
 				this._runningAnimation,
 			);
 
+		// SS-10519: the post-processing chain changed (built, resized, an
+		// option that changes a program, a new camera): compile it before it
+		// is drawn. The passes are built again for a new camera here, not in
+		// the frame, where that would release the compiled programs.
+		let sizeApplied = false;
+		if (this.renderPostProcessing()) {
+			// While the viewport is hidden, the targets are allocated here
+			// at the size of the next frame, not again inside it (the
+			// renderer starts at 300x150).
+			// (not at size 0, a parent with display: none)
+			if (this._hidden && width > 0 && height > 0) {
+				if (
+					this.applySize(
+						{
+							width,
+							height,
+							adjustedWidth,
+							adjustedHeight,
+							pixelRatioChanged,
+						},
+						true,
+					)
+				) {
+					// the new targets are allocated by the compile
+					this._resizedBeforeFrame = true;
+					this._postProcessingCompileRequested = true;
+				}
+				sizeApplied = true;
+			}
+			const camera = this._renderingEngine.cameraManager.resolveCamera();
+			const rebuilt =
+				camera !== undefined &&
+				this._renderingEngine.postProcessingManager.updateCamera(
+					camera,
+				);
+			// The viewport is about to be shown: its passes are built again
+			// for the first frame (see part 5), here, so that their programs
+			// are compiled and waited for like the others.
+			if (
+				this._hidden &&
+				!this._rebuiltForShow &&
+				states.showScene !== false &&
+				!mapsLoading
+			) {
+				this._rebuiltForShow = true;
+				// built for the new camera just above already
+				if (!rebuilt)
+					this._renderingEngine.postProcessingManager.changeEffectPass();
+			}
+		}
+		if (this._postProcessingCompileRequested) this.compilePostProcessing();
+
 		// A draw would wait for programs that are still compiling. Keep the
 		// frame that is on screen (or the logo) until they are ready.
 		const compiling = !this.shadersCompiled();
@@ -1535,11 +1738,14 @@ export class RenderingManager implements IManager {
 			// toggle on logo
 			this.toggleLogo(true);
 
-			if (this._hidden === false)
+			if (this._hidden === false) {
 				this._eventEngine.emitEvent(
 					EVENTTYPE.VIEWPORT.VIEWPORT_HIDDEN,
 					{viewportId: this._renderingEngine.id},
 				);
+				// the passes are built again for the next show
+				this._rebuiltForShow = false;
+			}
 
 			this._hidden = true;
 			return;
@@ -1561,7 +1767,10 @@ export class RenderingManager implements IManager {
 			} else {
 				this._hideLogo = true;
 				if (this._hidden === true) {
-					this._renderingEngine.postProcessingManager.changeEffectPass();
+					// SS-10519: built before the compile when the frame is
+					// drawn through the post-processing
+					if (!this._rebuiltForShow)
+						this._renderingEngine.postProcessingManager.changeEffectPass();
 					this._beautyFadeLastStep = -1;
 				}
 			}
@@ -1611,7 +1820,8 @@ export class RenderingManager implements IManager {
 				height,
 				adjustedWidth,
 				adjustedHeight,
-				pixelRatioChanged,
+				// applied above in this tick already
+				pixelRatioChanged: pixelRatioChanged && !sizeApplied,
 				aspect,
 			},
 			{
@@ -1695,35 +1905,30 @@ export class RenderingManager implements IManager {
 		this._hasPresentedFrame = true;
 	}
 
-	private paintFrame(
-		deltaTime: number,
+	/**
+	 * Brings the canvas and the post-processing targets to the size of the
+	 * frame. Before the viewport is shown, the animation loop also calls it
+	 * ahead of the post-processing compile (SS-10519), so the targets are
+	 * allocated at the size of the first frame, not again inside it.
+	 * Returns whether the canvas or the targets were resized.
+	 */
+	private applySize(
 		size: {
 			width: number;
 			height: number;
 			adjustedWidth: number;
 			adjustedHeight: number;
 			pixelRatioChanged: boolean;
-			aspect: number;
 		},
-		options: {
-			updateShadowMap: boolean;
-			softShadowRendering: boolean;
-			compileShaders: boolean;
-			trackBeauty: boolean;
-			notify: boolean;
-		},
-	): void {
+		trackBeauty: boolean,
+	): boolean {
 		const {
 			width,
 			height,
 			adjustedWidth,
 			adjustedHeight,
 			pixelRatioChanged,
-			aspect,
 		} = size;
-		let updateShadowMap = options.updateShadowMap;
-
-		// animation loop - part 8: calculate the current size
 		const currentSize = new THREE.Vector2();
 		this._renderingEngine.renderer.getSize(currentSize);
 		// Performance: Direct property comparison instead of Vector2.equals()
@@ -1736,9 +1941,7 @@ export class RenderingManager implements IManager {
 		// change; the canvas keeps its size.
 		const scaleChanged =
 			this._renderingEngine.postProcessingManager.setRenderScale(
-				this.renderPostProcessing()
-					? this.renderScale(options.trackBeauty)
-					: 1,
+				this.renderPostProcessing() ? this.renderScale(trackBeauty) : 1,
 			);
 		const resized = canvasResized || scaleChanged;
 		if (canvasResized)
@@ -1760,6 +1963,38 @@ export class RenderingManager implements IManager {
 			this._renderingEngine.materialLoader.assignPointSize(
 				this._renderingEngine.pointSize,
 			);
+		}
+		return resized;
+	}
+
+	private paintFrame(
+		deltaTime: number,
+		size: {
+			width: number;
+			height: number;
+			adjustedWidth: number;
+			adjustedHeight: number;
+			pixelRatioChanged: boolean;
+			aspect: number;
+		},
+		options: {
+			updateShadowMap: boolean;
+			softShadowRendering: boolean;
+			compileShaders: boolean;
+			trackBeauty: boolean;
+			notify: boolean;
+		},
+	): void {
+		const {width, height, adjustedWidth, adjustedHeight, aspect} = size;
+		let updateShadowMap = options.updateShadowMap;
+
+		// animation loop - part 8: calculate the current size
+		let resized = this.applySize(size, options.trackBeauty);
+		// only a frame of the loop takes it: a screenshot in between does
+		// not restart the accumulation of the next shown frame
+		if (options.trackBeauty) {
+			resized ||= this._resizedBeforeFrame;
+			this._resizedBeforeFrame = false;
 		}
 
 		// animation loop - part 9: adjust the camera (the rendering state would be false if we didn't have a camera)
