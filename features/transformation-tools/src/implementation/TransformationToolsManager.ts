@@ -553,7 +553,11 @@ export abstract class TransformationToolsManager implements ITransformationTools
 					const transformations: {[key: string]: mat4} = {};
 					this.#nodes[0].traverse((c) => {
 						if (c.data.find((d) => d instanceof GeometryData))
-							transformations[c.name] = mat4.clone(c.nodeMatrix);
+							// the node's own matrix is part of its world matrix already
+							transformations[c.name] =
+								c === this.#nodes[0]
+									? mat4.create()
+									: mat4.clone(c.nodeMatrix);
 					});
 
 					if (

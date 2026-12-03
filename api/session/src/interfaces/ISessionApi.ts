@@ -5,6 +5,7 @@ import {
 	ResGetModelState,
 	ResModelState,
 } from "@shapediver/sdk.geometry-api-sdk-v2";
+import {type IFileStreamUpload} from "@shapediver/viewer.session-engine.session-engine";
 import {type ITreeNode} from "@shapediver/viewer.shared.node-tree";
 import {type ISettingsSections} from "@shapediver/viewer.shared.types";
 import {type IExportApi} from "./IExportApi";
@@ -237,7 +238,7 @@ export interface ISessionApi {
 
 	// #endregion Properties (20)
 
-	// #region Public Methods (31)
+	// #region Public Methods (32)
 
 	/**
 	 * Update all or some settings of the current session and the viewports based on the Geometry Backend
@@ -614,6 +615,18 @@ export interface ISessionApi {
 	 */
 	updateOutputs(waitForViewportUpdate?: boolean): Promise<ITreeNode>;
 	/**
+	 * Upload a file from a stream without buffering it.
+	 * The geometry backend assigns an id, which is returned.
+	 *
+	 * @param parameterId The id of the file parameter.
+	 * @param body Stream, declared size, MIME type, and optional filename.
+	 * @throws {@link ShapeDiverViewerError}
+	 */
+	uploadFileStream(
+		parameterId: string,
+		body: IFileStreamUpload,
+	): Promise<string>;
+	/**
      * Upload the files that are specified in the provided values.
      * If a file parameter is not specified in the values, the current value will be used. 
      * The ids of the uploaded files are returned in a map from parameter id to file id.
@@ -634,5 +647,5 @@ export interface ISessionApi {
 	 */
 	uploadSDTF(arrayBuffers: ArrayBuffer[]): Promise<ResAssetDefinition[]>;
 
-	// #endregion Public Methods (31)
+	// #endregion Public Methods (32)
 }

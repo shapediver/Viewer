@@ -12,9 +12,51 @@ import {
 } from "@shapediver/sdk.geometry-api-sdk-v2";
 import {ShapeDiverViewerSessionError} from "@shapediver/viewer.shared.services";
 
+declare global {
+	interface RequestInit {
+		/**
+		 * Fetch reads this for a streaming request body. The DOM lib this
+		 * package compiles against does not declare it.
+		 */
+		duplex?: "half";
+	}
+}
+
 import {type IFileParameter} from "../../interfaces/dto/IFileParameter";
+import {type IFileStreamUpload} from "../../interfaces/IFileStreamUpload";
 import {FileParameter} from "../dto/FileParameter";
 import {SessionEngineCore} from "../SessionEngineCore";
+
+const STREAMING_BODY_ERROR =
+	"Browser does not support streaming request bodies.";
+
+/**
+ * Throws when this runtime would turn a stream into the text
+ * "[object ReadableStream]" and still return a file id for that text.
+ * Construction throws, `duplex` is never read, or the request gains a
+ * Content-Type.
+ */
+function assertStreamingRequestBodySupported(): void {
+	let duplexAccessed = false;
+	try {
+		const request = new Request("https://example.com/slot", {
+			method: "PUT",
+			body: new ReadableStream(),
+			get duplex(): "half" {
+				duplexAccessed = true;
+				return "half";
+			},
+		});
+		if (!duplexAccessed || request.headers.has("Content-Type")) {
+			throw new ShapeDiverViewerSessionError(STREAMING_BODY_ERROR);
+		}
+	} catch (error) {
+		if (error instanceof ShapeDiverViewerSessionError) {
+			throw error;
+		}
+		throw new ShapeDiverViewerSessionError(STREAMING_BODY_ERROR);
+	}
+}
 
 /**
  * Manager responsible for file uploads.
@@ -158,6 +200,77 @@ export class FileUploadManager {
 			await this._sessionEngineCore.utilsManager.handleError(e, retry);
 			return await this.uploadFile(parameterId, data, type, true);
 		}
+	}
+
+	/**
+	 * Uploads a file from a stream without reading it into memory.
+	 *
+	 * The slot request may be repeated after a session error, while the
+	 * stream is still unread. The PUT is not repeated. On PUT failure the
+	 * stream is cancelled and the error is thrown.
+	 *
+	 * @param parameterId The ID of the parameter
+	 * @param body Stream, declared size, MIME type, and optional filename
+	 * @returns Promise with the file ID
+	 */
+	public async uploadFileStream(
+		parameterId: string,
+		body: IFileStreamUpload,
+	): Promise<string> {
+		assertStreamingRequestBodySupported();
+
+		const requestSlot = async (
+			retry = false,
+		): Promise<ResAssetDefinition> => {
+			this._sessionEngineCore.utilsManager.checkAvailability(
+				"file-upload",
+			);
+			try {
+				const definition: {
+					size: number;
+					format: string;
+					filename?: string;
+				} = {
+					size: body.size,
+					format: body.format,
+				};
+				if (body.filename !== undefined) {
+					definition.filename = body.filename;
+				}
+				const result = await new FileApi(
+					this._sessionEngineCore.sdkConfig,
+				).uploadFile(this._sessionEngineCore.sessionId!, {
+					[parameterId]: definition,
+				});
+				const fileAsset = result?.asset?.file?.[parameterId];
+				if (!fileAsset) {
+					throw new ShapeDiverViewerSessionError(
+						"Session.uploadFile: Upload reply has not the required format.",
+					);
+				}
+				return fileAsset;
+			} catch (error) {
+				await this._sessionEngineCore.utilsManager.handleError(
+					error,
+					retry,
+				);
+				return requestSlot(true);
+			}
+		};
+
+		const fileAsset = await requestSlot();
+		try {
+			await new UtilsApi(this._sessionEngineCore.sdkConfig).uploadAsset(
+				fileAsset.href,
+				body.stream,
+				fileAsset.headers,
+				{duplex: "half"},
+			);
+		} catch (error) {
+			await body.stream.cancel().catch(() => undefined);
+			throw error;
+		}
+		return fileAsset.id;
 	}
 
 	/**
