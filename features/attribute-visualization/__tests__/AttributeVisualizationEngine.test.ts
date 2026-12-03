@@ -20,7 +20,7 @@ import type {
 // the viewer bundle (three.js) is not needed: the engine reads an empty tree
 jest.mock("@shapediver/viewer", () => ({
 	addListener: () => "token",
-	sceneTree: {root: {traverse: () => {}}},
+	sceneTree: {root: {data: [], children: [], traverse: () => {}}},
 }));
 
 const ZONE: IStringAttribute = {
@@ -58,6 +58,7 @@ const createEngine = () => {
 	const viewport: {visualizeAttributes?: Visualize} & Record<string, any> = {
 		createSDTFOverview: () => OVERVIEW,
 		updateNode: () => {},
+		updateNodes: () => {},
 	};
 	const engine = new AttributeVisualizationEngine(viewport as any);
 	const visualize = (attributes?: ISDTFItemData["attributes"]) =>
