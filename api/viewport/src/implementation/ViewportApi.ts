@@ -276,6 +276,46 @@ export class ViewportApi implements IViewportApi {
 		this.#applyUpdate("ambientOcclusionWhileMoving");
 	}
 
+	public get renderScaleWhileMoving(): number {
+		return this.#renderingEngine.renderScaleWhileMoving;
+	}
+
+	public set renderScaleWhileMoving(value: number) {
+		const scope = "renderScaleWhileMoving";
+		this.#inputValidator.validateAndError(
+			`ViewportApi.${scope}`,
+			value,
+			"number",
+		);
+		// a scale outside 0.25 to 1 is clamped, 1 is full size
+		const scale = Math.min(1, Math.max(0.25, value));
+		this.#renderingEngine.renderScaleWhileMoving = scale;
+		this.#logger.debug(
+			`ViewportApi.${scope}: ${scope} was set to: ${scale}`,
+		);
+		this.#applyUpdate("renderScaleWhileMoving");
+	}
+
+	public get renderScaleFilter(): "bilinear" | "bicubic" {
+		return this.#renderingEngine.renderScaleFilter;
+	}
+
+	public set renderScaleFilter(value: "bilinear" | "bicubic") {
+		const scope = "renderScaleFilter";
+		this.#inputValidator.validateAndError(
+			`ViewportApi.${scope}`,
+			value,
+			"enum",
+			true,
+			["bilinear", "bicubic"],
+		);
+		this.#renderingEngine.renderScaleFilter = value;
+		this.#logger.debug(
+			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
+		);
+		this.#applyUpdate("renderScaleFilter");
+	}
+
 	public get accumulationMode(): "display" | "hdr" {
 		return this.#renderingEngine.accumulationMode;
 	}

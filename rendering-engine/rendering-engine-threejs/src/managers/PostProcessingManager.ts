@@ -77,6 +77,7 @@ import {AOShadingPass} from "./postprocessing/ao/ao/AOShadingPass";
 import {HBAOEffect} from "./postprocessing/ao/hbao/HBAOEffect";
 import {PoissionDenoisePass} from "./postprocessing/ao/poissionDenoise/PoissionDenoisePass";
 import {SSAOEffect} from "./postprocessing/ao/ssao/SSAOEffect";
+import {BicubicUpscaleEffect} from "./postprocessing/effects/BicubicUpscaleEffect";
 import {BackgroundMaskedBloomEffect} from "./postprocessing/effects/bloom/BackgroundMaskedBloomEffect";
 import {applyDualFilterBloom} from "./postprocessing/effects/bloom/DualFilterBloom";
 import {
@@ -224,6 +225,13 @@ export class PostProcessingManager implements IManager {
 		[key: string]: OutlineManager;
 	} = {};
 	private _renderPass?: RenderPass;
+	/**
+	 * SS-10762: the fraction of the drawing buffer the passes render at.
+	 * 1 outside of the frames of a moving camera.
+	 */
+	private _renderScale = 1;
+	/** SS-10762: whether the pass list ends with the bicubic upscale pass. */
+	private _hasUpscalePass = false;
 	private _refreshingInstancedEffectSelections = false;
 	private _sceneExtents = 0;
 	private _selectiveBloomManagers: {
@@ -763,6 +771,8 @@ export class PostProcessingManager implements IManager {
 			}
 			this._hdrAccumulationPass = undefined;
 			this._temporalAntiAliasingPass = undefined;
+			// SS-10762: no passes are built, so none is the upscale pass
+			this._hasUpscalePass = false;
 			this._renderingEngine.materialLoader.setScreenSpaceAmbientOcclusion(
 				false,
 			);
@@ -1756,6 +1766,22 @@ export class PostProcessingManager implements IManager {
 			this.addPassToEffectComposer(effectPass);
 		}
 
+		// SS-10762: with the bicubic filter, the last pass enlarges the
+		// smaller frames of a moving camera. At full size it only copies the
+		// image to the canvas.
+		this._hasUpscalePass = this.wantsUpscalePass();
+		if (this._hasUpscalePass)
+			this.addPassToEffectComposer(
+				new AntiAliasingPass(
+					this._renderingEngine.camera,
+					new BicubicUpscaleEffect(),
+					() => this._renderScale >= 1,
+				),
+			);
+		// a pass is added at the size of the drawing buffer
+		if (this._renderScale < 1 && this._lastSize)
+			this.resize(this._lastSize.width, this._lastSize.height);
+
 		// if there is at least one outline effect, with a pulse speed > 0, we need to enable continuous rendering
 		if (
 			this._effectDefinitions.find(
@@ -2422,6 +2448,29 @@ export class PostProcessingManager implements IManager {
 	public ambientOcclusionSuspended = false;
 
 	/**
+	 * SS-10762: sets the fraction of the drawing buffer the next frames are
+	 * rendered at. The caller then calls {@link resize} when this returns
+	 * true. Manual post-processing is never scaled: its passes are not ours.
+	 *
+	 * @returns whether the scale changed
+	 */
+	public setRenderScale(scale: number): boolean {
+		const next = this._manualPostProcessing || !this._composer ? 1 : scale;
+		if (next === this._renderScale) return false;
+		this._renderScale = next;
+		return true;
+	}
+
+	/** Whether the passes end with the bicubic upscale pass. */
+	private wantsUpscalePass(): boolean {
+		return (
+			this._renderingEngine.renderScaleFilter === "bicubic" &&
+			this._renderingEngine.renderScaleWhileMoving < 1 &&
+			!this._manualPostProcessing
+		);
+	}
+
+	/**
 	 * Whether the next frame stays on screen, as a frame of an accumulated
 	 * still image does (SS-10767, set by the rendering manager): without a
 	 * previous frame, it is then drawn until its reflections have settled.
@@ -2434,6 +2483,10 @@ export class PostProcessingManager implements IManager {
 	 */
 	public render(deltaTime: number, camera: THREE.Camera, single = false) {
 		if (!this._composer) return;
+
+		// SS-10762: the bicubic pass is added or removed with the settings
+		if (this.wantsUpscalePass() !== this._hasUpscalePass)
+			this.changeEffectPass();
 
 		// SS-10553: set on every frame, effects may have been added since
 		for (const e of this._effects)
@@ -2517,8 +2570,13 @@ export class PostProcessingManager implements IManager {
 		// inside maximumRenderingSize. A ratio above 1 keeps the CSS size.
 		const drawingBuffer = new THREE.Vector2();
 		this._renderingEngine.renderer.getDrawingBufferSize(drawingBuffer);
-		const effectWidth = Math.min(width, drawingBuffer.width);
-		const effectHeight = Math.min(height, drawingBuffer.height);
+		// SS-10762: the passes render at a fraction of the drawing buffer
+		// (never below one pixel); the canvas stays as it is
+		const scale = this._renderScale;
+		const scaled = (value: number) =>
+			scale < 1 ? Math.max(1, Math.round(value * scale)) : value;
+		const effectWidth = scaled(Math.min(width, drawingBuffer.width));
+		const effectHeight = scaled(Math.min(height, drawingBuffer.height));
 
 		this.effects.forEach((e) => {
 			if (e.effect.setSize) e.effect.setSize(effectWidth, effectHeight);
@@ -2529,7 +2587,24 @@ export class PostProcessingManager implements IManager {
 		this._effectPasses?.forEach((pass) =>
 			pass.setSize(effectWidth, effectHeight),
 		);
-		this._composer.setSize(width, height);
+		if (scale >= 1) {
+			this._composer.setSize(width, height);
+			return;
+		}
+		// What EffectComposer.setSize does, at the smaller size and without
+		// touching the renderer, which keeps the full drawing buffer.
+		const bufferWidth = scaled(drawingBuffer.width);
+		const bufferHeight = scaled(drawingBuffer.height);
+		this._composer.inputBuffer.setSize(bufferWidth, bufferHeight);
+		this._composer.outputBuffer.setSize(bufferWidth, bufferHeight);
+		// not in the type declarations of the composer
+		(
+			this._composer as unknown as {
+				depthRenderTarget: THREE.WebGLRenderTarget | null;
+			}
+		).depthRenderTarget?.setSize(bufferWidth, bufferHeight);
+		for (const pass of this._composer.passes)
+			pass.setSize(bufferWidth, bufferHeight);
 	}
 
 	public saveSettings(settingsEngine: SettingsEngine) {

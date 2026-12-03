@@ -186,6 +186,10 @@ const VIEWPORT_SETTERS: {
 	aaTechniqueMobile: (v, value) =>
 		(v.postProcessing.antiAliasingTechniqueMobile =
 			value as SDV.ANTI_ALIASING_TECHNIQUE),
+	// moving frames drawn at a fraction of the pixels (SS-10762)
+	renderScale: (v, value) => (v.renderScaleWhileMoving = Number(value)),
+	renderScaleFilter: (v, value) =>
+		(v.renderScaleFilter = value as "bilinear" | "bicubic"),
 	maxRenderingSize: (v, value) => {
 		const [width, height] = String(value).split("x").map(Number);
 		v.maximumRenderingSize = {width, height};

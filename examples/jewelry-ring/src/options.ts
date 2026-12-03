@@ -407,6 +407,25 @@ export const CONTROLS: readonly IControl[] = [
 		old: "fxaa",
 	},
 	{
+		id: "renderScale",
+		label: "Render scale while moving",
+		group: "Rendering",
+		kind: "select",
+		options: ["1", "0.85", "0.7", "0.5", "0.35"],
+		hint: "fraction of the pixels of a frame drawn while the camera moves",
+		target: "viewport",
+		old: "1",
+	},
+	{
+		id: "renderScaleFilter",
+		label: "Upscaling filter",
+		group: "Rendering",
+		kind: "select",
+		options: ["bilinear", "bicubic"],
+		target: "viewport",
+		old: "bilinear",
+	},
+	{
 		id: "maxRenderingSize",
 		label: "Maximum rendering size",
 		group: "Rendering",
@@ -765,6 +784,13 @@ const reference = (): State => {
 		temporalAA: postprocessing.temporalAntiAliasing,
 		aaTechnique: postprocessing.antiAliasingTechnique,
 		aaTechniqueMobile: postprocessing.antiAliasingTechniqueMobile,
+		renderScale: String(
+			(rendering as {renderScaleWhileMoving?: number})
+				.renderScaleWhileMoving ?? 1,
+		),
+		renderScaleFilter:
+			(rendering as {renderScaleFilter?: string}).renderScaleFilter ??
+			"bilinear",
 		maxRenderingSize: "3840x2160",
 	};
 	// the effects of the preset; properties it leaves out keep the default

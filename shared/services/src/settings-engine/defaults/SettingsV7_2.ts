@@ -68,6 +68,10 @@ export type ISettingsV7_2 = Omit<
 		// not set = true, the effects are drawn while the camera moves
 		ambientOcclusionWhileMoving?: boolean;
 		softShadowsWhileMoving?: boolean;
+		// not set = 1, the frames are drawn at full size while the camera moves
+		renderScaleWhileMoving?: number;
+		// not set = "bilinear"
+		renderScaleFilter?: "bilinear" | "bicubic";
 		// not set = "smooth", the shadow edge is smoothed
 		shadowFilter?: "smooth" | "hard";
 		// Without the two values a viewport keeps its maximum rendering size.

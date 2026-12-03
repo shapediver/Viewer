@@ -179,6 +179,24 @@ export interface IViewportApi {
 	 */
 	ambientOcclusionWhileMoving: boolean;
 	/**
+	 * The fraction of the drawing buffer's width and height the frames are rendered at while the
+	 * camera moves, 0.25 to 1 (default: 1, full size; the property clamps other values, settings outside the range fail validation). (SS-10762)
+	 * Smaller values draw fewer pixels and enlarge the frame with {@link renderScaleFilter} in the
+	 * last pass. The drawing buffer, the canvas size and screenshots stay at full size. The frames
+	 * return to full size when the beauty rendering starts after the camera stopped
+	 * (that is, {@link beautyRenderDelay} after the stop), as for {@link ambientOcclusionWhileMoving}.
+	 * An autorotating camera counts as moving and stays at the smaller size.
+	 * The temporal anti-aliasing history and the screen-space reflection history start over at each switch.
+	 * No effect without post-processing, and not while manual post-processing is on.
+	 * Settings converted from before 7.2 use 1.
+	 */
+	renderScaleWhileMoving: number;
+	/**
+	 * How the smaller frames of {@link renderScaleWhileMoving} are enlarged. (default: "bilinear")
+	 * "bicubic" is sharper and adds a pass at the end of the post-processing.
+	 */
+	renderScaleFilter: "bilinear" | "bicubic";
+	/**
 	 * Where the frames of {@link accumulationFrames} are averaged. (default: "display", the legacy look)
 	 * "display" averages the finished frames on the canvas, after post-processing and tone mapping.
 	 * "hdr" averages the scene in the high dynamic range buffer of the post-processing, before bloom

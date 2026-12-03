@@ -177,6 +177,8 @@ export const renderingSettingsSchemaV7_2 = renderingSettingsSchema.extend({
 	ambientOcclusionWhileMoving: z.boolean(),
 	softShadowsWhileMoving: z.boolean(),
 	shadowFilter: z.enum(["smooth", "hard"]),
+	renderScaleWhileMoving: z.number().min(0.25).max(1),
+	renderScaleFilter: z.enum(["bilinear", "bicubic"]),
 	maximumRenderingSize: renderingSizeSchema,
 	maximumRenderingSizeMobile: renderingSizeSchema,
 });

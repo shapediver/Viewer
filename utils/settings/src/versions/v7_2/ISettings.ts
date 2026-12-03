@@ -137,6 +137,19 @@ export interface ISettings extends IGlobalSettings {
 		 */
 		shadowFilter: "smooth" | "hard";
 		/**
+		 * The fraction of the drawing buffer's width and height the frames are rendered at while
+		 * the camera moves, 0.25 to 1. 1: full size. The frames are enlarged in the last pass of
+		 * the post-processing; the drawing buffer and screenshots keep their size.
+		 * Settings converted from before 7.2 use 1.
+		 */
+		renderScaleWhileMoving: number;
+		/**
+		 * How the smaller frames of `renderScaleWhileMoving` are enlarged.
+		 * "bicubic" is sharper and adds a pass at the end of the post-processing.
+		 * Settings converted from before 7.2 use "bilinear".
+		 */
+		renderScaleFilter: "bilinear" | "bicubic";
+		/**
 		 * The largest drawing buffer on desktop devices, in physical pixels
 		 * (after the device pixel ratio). A larger viewport is rendered at this size and scaled up.
 		 * Settings converted from before 7.2 use 1920x1080.

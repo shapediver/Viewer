@@ -1709,19 +1709,32 @@ export class RenderingManager implements IManager {
 		const currentSize = new THREE.Vector2();
 		this._renderingEngine.renderer.getSize(currentSize);
 		// Performance: Direct property comparison instead of Vector2.equals()
-		const resized =
+		const canvasResized =
 			pixelRatioChanged ||
 			currentSize.width !== adjustedWidth ||
 			currentSize.height !== adjustedHeight;
-		if (resized) {
+		// SS-10762: frames of a moving camera may be rendered at a fraction of
+		// the drawing buffer. Only the render targets of the post-processing
+		// change; the canvas keeps its size.
+		const scaleChanged =
+			this._renderingEngine.postProcessingManager.setRenderScale(
+				this.renderPostProcessing()
+					? this.renderScale(options.trackBeauty)
+					: 1,
+			);
+		const resized = canvasResized || scaleChanged;
+		if (canvasResized)
 			this._renderingEngine.renderer.setSize(
 				adjustedWidth,
 				adjustedHeight,
 			);
+		if (resized) {
 			this._renderingEngine.postProcessingManager.resize(
 				adjustedWidth,
 				adjustedHeight,
 			);
+		}
+		if (canvasResized) {
 			this._renderingEngine.renderer.domElement.style.width =
 				width + "px";
 			this._renderingEngine.renderer.domElement.style.height =
@@ -2327,6 +2340,17 @@ export class RenderingManager implements IManager {
 	}
 
 	/**
+	 * The fraction of the drawing buffer's size the next frame is rendered at
+	 * (SS-10762): renderScaleWhileMoving while the camera moves, otherwise 1.
+	 * A frame outside the render loop (a screenshot) is always full size.
+	 */
+	private renderScale(trackBeauty: boolean): number {
+		const scale = this._renderingEngine.renderScaleWhileMoving;
+		if (!trackBeauty || !(scale < 1)) return 1;
+		return this.cameraMoving() ? scale : 1;
+	}
+
+	/**
 	 * The soft-shadow blend of interactive frames: 0 (no PCSS kernel) while
 	 * softShadows is off (SS-10683) and while the camera moves with
 	 * softShadowsWhileMoving off (SS-10553), otherwise 0.1.
@@ -2671,7 +2695,9 @@ export class RenderingManager implements IManager {
 		if (
 			this._cameraMotion === "moving" &&
 			(!this._renderingEngine.ambientOcclusionWhileMoving ||
-				!this._renderingEngine.softShadowsWhileMoving)
+				!this._renderingEngine.softShadowsWhileMoving ||
+				// SS-10762: the frames stay small until the camera stopped
+				this._renderingEngine.renderScaleWhileMoving < 1)
 		)
 			return;
 		// the moving phase ends with the beauty rendering

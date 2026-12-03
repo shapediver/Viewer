@@ -163,6 +163,11 @@ export const JewelryDefaults: () => ISettings = () => {
 			// mirror highlights keep their brightness, as in the reference
 			// renderer (SS-10607)
 			accumulationMode: "hdr",
+			// SS-10762: frames drawn while the camera moves use a fraction
+			// of the pixels. 0.7 gives 45 f/s on a 4K head view where full
+			// size gives 24 f/s (measured on an NVIDIA Quadro T2000)
+			renderScaleWhileMoving: 0.7,
+			renderScaleFilter: "bilinear",
 		},
 		session: {},
 		material: {
