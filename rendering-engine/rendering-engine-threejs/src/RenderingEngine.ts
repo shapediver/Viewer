@@ -2141,7 +2141,8 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 		this._sceneTreeManager.updateSceneTree(this._tree.root);
 		const sceneChanges =
 			this._sceneTreeManager.takeSceneChanges(unknownWithoutPass);
-		this._renderingManager.updateShadowMap();
+		// SS-10566: the shadow map is drawn again when a recorded change can
+		// move a shadow (RenderingManager.checkShadowMapRevisions)
 		this._animationEngine.updateAnimationData(sceneChanges);
 		this._renderingManager.render();
 		this._eventEngine.emitEvent(EVENTTYPE_VIEWPORT.VIEWPORT_UPDATED, {

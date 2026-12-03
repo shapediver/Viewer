@@ -520,6 +520,11 @@ export class InstanceGroupManager {
 		);
 		groups.forEach((group, index) => {
 			const groupMaterial = index === 0 ? material : material.clone();
+			this._renderingEngine.renderingManager.noteMaterialSwap(
+				group.defaultMesh.castShadow,
+				group.defaultMesh.material,
+				groupMaterial,
+			);
 			group.sharedMaterialSourceUuid = material.userData
 				.sourceMaterialUuid as string | undefined;
 			this._disposeMaterial(group.defaultMesh.material as THREE.Material);
@@ -1332,9 +1337,15 @@ export class InstanceGroupManager {
 
 		nodeEffects.delete(effectKey);
 		if (nodeEffects.size === 0) {
+			const before = this._occurrenceMaterial(group, nodeId);
 			group.nodeEffects.delete(nodeId);
 			this._removeFromEffectMesh(group, nodeId);
 			this._addBackToDefault(group, nodeId, node);
+			this._renderingEngine.renderingManager.noteMaterialSwap(
+				group.defaultMesh.castShadow,
+				before,
+				group.defaultMesh.material,
+			);
 		} else {
 			this._moveToEffectMesh(group, node, nodeId, nodeEffects);
 		}
@@ -1346,6 +1357,7 @@ export class InstanceGroupManager {
 		nodeId: string,
 		effects: Set<string>,
 	): void {
+		const before = this._occurrenceMaterial(group, nodeId);
 		if (group.nodeEffectMeshKeys.has(nodeId))
 			this._removeFromEffectMesh(group, nodeId);
 		else this._removeFromDefault(group, nodeId);
@@ -1387,6 +1399,24 @@ export class InstanceGroupManager {
 		// Only this mesh gained an instance: the rest of the group keeps
 		// its bounds (the default mesh lost one, which only makes them larger).
 		this._boundsDirtyMeshes.add(effectMesh);
+		this._renderingEngine.renderingManager.noteMaterialSwap(
+			group.defaultMesh.castShadow,
+			before,
+			effectMesh.material,
+		);
+	}
+
+	/** SS-10566: the material the occurrence is drawn with now. */
+	private _occurrenceMaterial(
+		group: InstanceGroup,
+		nodeId: string,
+	): THREE.Material | THREE.Material[] {
+		const meshKey = group.nodeEffectMeshKeys.get(nodeId);
+		const mesh =
+			(meshKey !== undefined
+				? group.effectMeshes.get(meshKey)
+				: undefined) ?? group.defaultMesh;
+		return mesh.material;
 	}
 
 	private _removeFromEffectMesh(group: InstanceGroup, nodeId: string): void {
