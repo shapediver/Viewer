@@ -88,6 +88,14 @@ export class AttributeVisualizationEngine implements IAttributeVisualizationEngi
 	/** Pre-cached overview lookups keyed by "attributeKey:typeHint" */
 	#overviewCache: Map<string, SDTFOverviewEntry> = new Map();
 	#updateScheduled: boolean = false;
+	/**
+	 * The materials handed out since the settings last changed, by look. Parts
+	 * that look the same share one material, so a scene pass that visits them
+	 * again finds it in the material cache instead of building a new one.
+	 */
+	#materials: Map<string, IMaterialAbstractData> = new Map();
+	/** The copies of the default material among the handed out materials. */
+	#materialCopies: WeakSet<IMaterialAbstractData> = new WeakSet();
 
 	// #endregion Properties (7)
 
@@ -406,7 +414,43 @@ export class AttributeVisualizationEngine implements IAttributeVisualizationEngi
 		return false;
 	}
 
+	/**
+	 * The material handed out before that looks the same, or this one. The
+	 * callback only builds unlit and standard materials from a color and an
+	 * opacity, or copies of the default material that differ in opacity.
+	 * Gem materials are not shared: the viewer writes the bounds of each
+	 * geometry into them.
+	 */
+	private reuseMaterial(
+		material: IMaterialAbstractData,
+	): IMaterialAbstractData {
+		let key: string;
+		if (material instanceof MaterialGemData) return material;
+		if (this.#materialCopies.has(material))
+			key = "copy|" + material.opacity;
+		else if (material instanceof MaterialUnlitData)
+			key =
+				"unlit|" +
+				JSON.stringify(material.color) +
+				"|" +
+				material.opacity;
+		else if (material instanceof MaterialStandardData)
+			key =
+				"standard|" +
+				JSON.stringify(material.color) +
+				"|" +
+				material.opacity;
+		else return material;
+		const existing = this.#materials.get(key);
+		if (existing) return existing;
+		this.#materials.set(key, material);
+		return material;
+	}
+
 	private constructAttributeVisualization() {
+		// the settings may have changed: materials are made anew
+		this.#materials.clear();
+		this.#materialCopies = new WeakSet();
 		this.assignVisualizationCallback();
 		// One update of all items: the material batches are reconciled once,
 		// not once per item. This re-runs injectAttributeData (and the callback)
@@ -415,7 +459,7 @@ export class AttributeVisualizationEngine implements IAttributeVisualizationEngi
 	}
 
 	private assignVisualizationCallback() {
-		this.#viewport.visualizeAttributes = (
+		const visualize = (
 			_overview: ISDTFOverview,
 			itemData?: ISDTFItemData,
 		) => {
@@ -577,9 +621,24 @@ export class AttributeVisualizationEngine implements IAttributeVisualizationEngi
 				};
 			}
 		};
+		this.#viewport.visualizeAttributes = (overview, itemData) => {
+			const result = visualize(overview, itemData);
+			return {
+				matrix: result.matrix,
+				material: this.reuseMaterial(result.material),
+			};
+		};
 	}
 
 	private createMaterialCopy(
+		material: IMaterialAbstractData,
+	): IMaterialAbstractData {
+		const copy = this.copyMaterial(material);
+		this.#materialCopies.add(copy);
+		return copy;
+	}
+
+	private copyMaterial(
 		material: IMaterialAbstractData,
 	): IMaterialAbstractData {
 		if (material instanceof MaterialGemData) {
