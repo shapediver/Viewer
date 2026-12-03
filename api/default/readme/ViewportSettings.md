@@ -39,7 +39,7 @@
 
 > The fraction of the drawing buffer's width and height that frames are rendered at while the camera moves, 0.25 to 1. (default: 1)
 >
-> Below 1, frames drawn while the camera moves use fewer pixels and are enlarged in the last pass of the post-processing, see {@link renderScaleFilter}. The drawing buffer, the canvas and screenshots stay at full size, and the frames return to full size when the beauty rendering starts after the camera stopped. The temporal anti-aliasing history starts over at each switch. It has no effect without post-processing.
+> Below 1, frames drawn while the camera moves use fewer pixels and are enlarged in the last pass of the post-processing, see {@link renderScaleFilter}. The drawing buffer, the canvas and screenshots stay at full size, and the frames return to full size when the beauty rendering starts after the camera stopped. An autorotating camera counts as moving and stays at the smaller size. The temporal anti-aliasing and reflection histories start over at each switch. It has no effect without post-processing or with manual post-processing.
 
 ### renderScaleFilter
 
