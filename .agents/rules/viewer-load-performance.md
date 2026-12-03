@@ -4,6 +4,7 @@
 
 - Default viewport `visibility` is `SESSION`. The branding logo stays up, and the canvas is `display: none`, until session settings apply, a non-empty bounding box exists, **and** the first WebGL frame has run.
 - In every visibility mode a hidden viewport also stays hidden while an environment map is still loading (`EnvironmentMapLoader.loading`: the viewport's map and per-material `envMap`s), and while the scene's programs compile. A frame drawn before that would show the previous map. A visible viewport is never hidden again for a map change.
+- Every wait for `COMPLETION_STATUS_KHR` (KHR_parallel_shader_compile) goes through `ParallelCompileWait` / `canWaitForParallelCompile` in `managers/ParallelCompileStatus.ts`. Some drivers never report a finished program (SS-10786); a wait that bypasses them keeps the logo up forever. A new renderer calls `startParallelCompileProbe`, or its waits end only by the 5 s limit.
 - `createSession()` resolving is not "the model is on screen." Measure `EVENTTYPE.VIEWPORT.VIEWPORT_VISIBLE` (logo off), not session wall clock alone.
 - Do not time `createSession` on an already-created viewport and treat that as cold-load UX. A ticket URL on `localhost:8080` also pays bundle parse plus the first GPU upload of every object.
 

@@ -1,4 +1,8 @@
 import * as THREE from "three";
+import {
+	canWaitForParallelCompile,
+	ParallelCompileWait,
+} from "../managers/ParallelCompileStatus";
 
 /** The internals of THREE.PMREMGenerator (r184) that {@link ViewerPMREMGenerator.prepare} uses. */
 export interface IPMREMGeneratorInternals {
@@ -33,7 +37,8 @@ const POLL_INTERVAL = 5;
  *
  * It relies on internals of THREE.PMREMGenerator. Where they are missing (a
  * three.js upgrade renamed them) or the extension is missing, {@link prepare}
- * resolves at once and the programs link on first use, as in three.js.
+ * resolves at once and the programs link on first use, as in three.js. The
+ * same holds once the driver did not report finished programs (SS-10786).
  */
 export class ViewerPMREMGenerator extends THREE.PMREMGenerator {
 	// #region Properties (4)
@@ -195,7 +200,8 @@ export class ViewerPMREMGenerator extends THREE.PMREMGenerator {
 			"_cubemapMaterial" in internals &&
 			"_pingPongRenderTarget" in internals &&
 			!!internals._renderer &&
-			internals._renderer.extensions.has("KHR_parallel_shader_compile")
+			// SS-10786: false too when the driver does not report finished programs
+			canWaitForParallelCompile(internals._renderer)
 		);
 	}
 
@@ -218,6 +224,7 @@ export class ViewerPMREMGenerator extends THREE.PMREMGenerator {
 				// program any more; its replacement links on first use
 				.filter((program): program is IProgramStatus => !!program);
 
+		const wait = new ParallelCompileWait(renderer);
 		return new Promise<void>((resolve, reject) => {
 			this._rejects.add(reject);
 			const check = () => {
@@ -231,7 +238,10 @@ export class ViewerPMREMGenerator extends THREE.PMREMGenerator {
 					// ready (SS-10504); the prefilter draws nothing then and
 					// is drawn again when the context is restored
 					renderer.getContext().isContextLost() ||
-					programs().every((program) => program.isReady())
+					programs().every((program) => program.isReady()) ||
+					// SS-10786: the driver does not report them as ready; the
+					// prefilter links them on first use, as in three.js
+					wait.expired()
 				) {
 					this._rejects.delete(reject);
 					resolve();
