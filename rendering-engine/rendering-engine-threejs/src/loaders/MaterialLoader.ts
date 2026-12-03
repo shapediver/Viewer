@@ -183,6 +183,7 @@ export class MaterialLoader implements ILoader {
 	private _gemDispersionMode: GemDispersionMode = "path";
 	private _gemInternalLight: GemInternalLight = "legacy";
 	private _gemLighting: GemLighting = "all";
+	private _gemSceneRefraction: boolean = false;
 	private _gemEnvironmentMapIntensity: number = 1;
 	private _lightSizeUV: number = 0.025;
 	private _materialOverrideType: MATERIAL_TYPE | undefined = undefined;
@@ -495,6 +496,7 @@ export class MaterialLoader implements ILoader {
 			material.dispersionMode = this._gemDispersionMode;
 			material.internalLight = this._gemInternalLight;
 			material.lighting = this._gemLighting;
+			material.sceneRefraction = this._gemSceneRefraction;
 			material.gemEnvMapIntensity = this._gemEnvironmentMapIntensity;
 		}
 	}
@@ -1495,6 +1497,15 @@ uniform vec3 sdvScreenAOColor;
 
 	public assignGemInternalLight(value: GemInternalLight) {
 		this._gemInternalLight = value;
+		for (const cacheKey in this._materialCache) {
+			this.assignGemLightSettingsToMaterial(
+				this._materialCache[cacheKey].material,
+			);
+		}
+	}
+
+	public assignGemSceneRefraction(value: boolean) {
+		this._gemSceneRefraction = value;
 		for (const cacheKey in this._materialCache) {
 			this.assignGemLightSettingsToMaterial(
 				this._materialCache[cacheKey].material,

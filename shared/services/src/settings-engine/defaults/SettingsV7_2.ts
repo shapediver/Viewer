@@ -103,6 +103,7 @@ export type ISettingsV7_2 = Omit<
 		gemDispersionMode: "path" | "exit";
 		gemInternalLight: "legacy" | "lossy";
 		gemLighting: "all" | "firstSurface" | "environment";
+		gemSceneRefraction: boolean;
 		gemEnvironmentMapIntensity: number;
 		gemClampColor: boolean;
 		gemTracing: "sphere" | "facets";
@@ -137,6 +138,8 @@ export const NEW_LOOK_V7_2 = {
 		// SS-10705: "lossy" is an option; the default keeps today's look, the jewelry preset uses "lossy"
 		gemInternalLight: "legacy",
 		gemLighting: "environment",
+		// SS-10512: true is an option; the default keeps today's look
+		gemSceneRefraction: false,
 		gemEnvironmentMapIntensity: 1.2,
 		gemClampColor: false,
 		gemTracing: "facets",

@@ -190,6 +190,7 @@ export const materialSettingsSchemaV7_2 = materialSettingsSchema.extend({
 	gemDispersionMode: z.enum(["path", "exit"]),
 	gemInternalLight: z.enum(["legacy", "lossy"]),
 	gemLighting: z.enum(["all", "firstSurface", "environment"]),
+	gemSceneRefraction: z.boolean(),
 	gemEnvironmentMapIntensity: z.number().min(0),
 	gemClampColor: z.boolean(),
 	gemTracing: z.enum(["sphere", "facets"]),

@@ -19,7 +19,10 @@ export const JewelryDefaults: () => ISettings = () => {
 		environment: {
 			clearAlpha: 1.0,
 			clearColor: "rgb(66, 66, 66)",
-			map: "jewelry_studio",
+			// a white studio with tube lights and a chandelier overhead,
+			// built from christmas_photo_studio: light and dark bands on
+			// polished metal and sparkle in the stones (SS-10473)
+			map: "jewelry_high_contrast",
 			mapAsBackground: false,
 			mapResolution: "1024",
 			rotation: {x: 0, y: 0, z: 0, w: 1},

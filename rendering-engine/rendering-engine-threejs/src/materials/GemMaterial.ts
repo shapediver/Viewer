@@ -93,6 +93,8 @@ export interface GemMaterialParameters extends MeshPhysicalMaterialParameters {
 	internalLight?: GemInternalLight | undefined;
 	/** See {@link GemMaterial.lighting}. */
 	lighting?: GemLighting | undefined;
+	/** See {@link GemMaterial.sceneRefraction}. */
+	sceneRefraction?: boolean | undefined;
 	/** See {@link GemMaterial.gemEnvMapIntensity}. */
 	gemEnvMapIntensity?: number | undefined;
 	tracingDepth?: number | undefined;
@@ -165,6 +167,18 @@ export class GemMaterial extends MeshPhysicalMaterial {
 	public internalLight: GemInternalLight = "legacy";
 	/** Which lights shade the gem, see {@link GemLighting}. */
 	public lighting: GemLighting = "all";
+	/**
+	 * Whether light leaving the stone shows the opaque scene behind it
+	 * (prongs, bezel, band), in screen space, instead of only the environment
+	 * map. Sets `transmission` to 1, so three.js draws the opaque objects into
+	 * its transmission texture before the stone; other gems and the background
+	 * color are not in it, there the environment map is used. Needs a renderer
+	 * clear alpha below 1, see `RenderingEngine.rendererClearAlpha`. The stone
+	 * is then drawn from three.js's transmissive render list (after the opaque
+	 * objects, before the transparent ones), and three.js keeps its
+	 * transmission texture per camera until the renderer is disposed.
+	 */
+	public sceneRefraction: boolean = false;
 	/** Factor on the environment reflections the gem traces, on top of envMapIntensity. */
 	public gemEnvMapIntensity: number = 1.0;
 	public tracingOpacity: number = 0.0;
@@ -210,6 +224,7 @@ export class GemMaterial extends MeshPhysicalMaterial {
 		let dispersionMode: GemDispersionMode = "path";
 		let internalLight: GemInternalLight = "legacy";
 		let lighting: GemLighting = "all";
+		let sceneRefraction = false;
 
 		(<any>this)._extraUniforms = uniforms;
 
@@ -528,6 +543,26 @@ export class GemMaterial extends MeshPhysicalMaterial {
 					if (changed) this.needsUpdate = true;
 				},
 			},
+			sceneRefraction: {
+				get: function () {
+					return sceneRefraction;
+				},
+				set: function (v) {
+					sceneRefraction = !!v;
+					// three.js runs its transmission pass for materials with
+					// transmission > 0 (and recompiles when that changes)
+					this.transmission = sceneRefraction ? 1 : 0;
+					// compare with the define, see physicalDispersion
+					const defined = "GEM_SCENE_REFRACTION" in this.defines;
+					if (sceneRefraction === defined) return;
+					if (sceneRefraction) {
+						this.defines.GEM_SCENE_REFRACTION = "";
+					} else {
+						delete this.defines.GEM_SCENE_REFRACTION;
+					}
+					this.needsUpdate = true;
+				},
+			},
 			gemEnvMapIntensity: {
 				get: function () {
 					return uniforms.gemEnvMapIntensity.value;
@@ -603,6 +638,7 @@ export class GemMaterial extends MeshPhysicalMaterial {
 		this.dispersionMode = params.dispersionMode || "path";
 		this.internalLight = params.internalLight || "legacy";
 		this.lighting = params.lighting || "all";
+		this.sceneRefraction = params.sceneRefraction || false;
 		this.gemEnvMapIntensity = params.gemEnvMapIntensity ?? 1;
 		this.tracingOpacity = params.tracingOpacity || 0;
 		this.attenuationColor.copy(
@@ -645,6 +681,7 @@ export class GemMaterial extends MeshPhysicalMaterial {
 		this.dispersionMode = source.dispersionMode;
 		this.internalLight = source.internalLight;
 		this.lighting = source.lighting;
+		this.sceneRefraction = source.sceneRefraction;
 		this.gemEnvMapIntensity = source.gemEnvMapIntensity;
 		this.tracingOpacity = source.tracingOpacity;
 		// MeshPhysicalMaterial.copy already sets both after it replaces the

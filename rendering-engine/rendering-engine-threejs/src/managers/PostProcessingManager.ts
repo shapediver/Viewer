@@ -2442,7 +2442,7 @@ export class PostProcessingManager implements IManager {
 		this._renderingEngine.renderer.toneMapping = THREE.NoToneMapping;
 		this._renderingEngine.renderer.setClearColor(convertedClearColor);
 		this._renderingEngine.renderer.setClearAlpha(
-			this._renderingEngine.clearAlpha,
+			this._renderingEngine.rendererClearAlpha,
 		);
 		this._renderingEngine.renderer.autoClear = false;
 
