@@ -492,7 +492,7 @@ export class NodeBoundsHierarchy {
 			this._leaves.length === this._entries.length &&
 			guards.bounds.isValid()
 		) {
-			if (guards.instances.isValid()) {
+			if (guards.instances.isValid() && !this.instanceSlotsWritten()) {
 				const stats = testStats();
 				if (stats)
 					stats.validationsSkipped =
@@ -508,6 +508,23 @@ export class NodeBoundsHierarchy {
 			guards.bounds.markBuilt();
 			guards.instances.markBuilt();
 		}
+	}
+
+	/**
+	 * Whether the slots of an instanced mesh were written since its last
+	 * scan. The engine reorders the slots of a mesh nearest first while the
+	 * camera turns (SS-10489), which no change channel records. One version
+	 * compare per instanced mesh.
+	 */
+	private instanceSlotsWritten(): boolean {
+		for (const container of this._containers.values())
+			for (const state of container.meshes)
+				if (
+					state.mesh.instanceMatrix !== state.attribute ||
+					state.mesh.instanceMatrix.version !== state.version
+				)
+					return true;
+		return false;
 	}
 
 	private validateAll(): void {

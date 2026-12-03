@@ -415,9 +415,13 @@ export class RenderingManager implements IManager {
 		renderer.shadowMap.type = THREE.BasicShadowMap;
 		renderer.shadowMap.autoUpdate = false;
 		renderer.localClippingEnabled = true;
-		// Performance: Disable object sorting to save CPU cycles per frame
-		// Objects are sorted by material/program by default which is usually sufficient
-		renderer.sortObjects = false;
+		// SS-10489: three.js sorts the draws by renderOrder, then (opaque
+		// only) material, then depth (opaque near to far, transparent far
+		// to near). Off, the
+		// draws followed the scene tree: renderOrder had no effect, separate
+		// transparent objects blended in tree order and the GPU shaded hidden
+		// surfaces. Batches and instanced meshes are one draw each here.
+		renderer.sortObjects = true;
 		renderer.setSize(canvas.width, canvas.height);
 		renderer.setClearColor(new THREE.Color("#ffffff"), 1);
 		this._maxTextureUnits = renderer
@@ -2157,6 +2161,10 @@ export class RenderingManager implements IManager {
 			this.compileForDraw(scene, camera, null, sceneDraw);
 			this._compiledFor = sceneDraw;
 		}
+		// SS-10489: instances nearest first for this frame's camera, once
+		// per frame (the passes drawn after this, such as the shadow map
+		// and the effects, reuse the order)
+		this._renderingEngine.instanceGroupManager.updateDepthOrder(camera);
 
 		const draw = () => {
 			// the uniforms are shared by all viewports, so set them for each draw
