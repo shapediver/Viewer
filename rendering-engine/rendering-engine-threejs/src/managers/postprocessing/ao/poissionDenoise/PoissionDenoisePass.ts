@@ -302,19 +302,23 @@ export class PoissionDenoisePass extends Pass {
 			this.fullscreenMaterial as ShaderMaterial
 		).uniforms.resolution.value.set(width, height);
 
-		const defines = (this.fullscreenMaterial as ShaderMaterial).defines;
-		if (
+		const material = this.fullscreenMaterial as ShaderMaterial;
+		const defines = material.defines;
+		const upsample =
 			this.inputSize.x > 0 &&
-			(this.inputSize.x < width || this.inputSize.y < height)
-		)
-			defines.UPSAMPLE = "";
+			(this.inputSize.x < width || this.inputSize.y < height);
+		let changed = upsample !== "UPSAMPLE" in defines;
+		if (upsample) defines.UPSAMPLE = "";
 		else delete defines.UPSAMPLE;
 
+		// The disk is in texels: the shader divides it by the resolution
+		// uniform, so the source only depends on samples, rings and radius
+		// and a new size needs no new program.
 		const poissonDisk = this.generateDenoiseSamples(
 			this.samples,
 			this.rings,
 			this.radius,
-			new Vector2(1 / width, 1 / height),
+			new Vector2(1, 1),
 		);
 
 		const sampleDefine = `const int samples = ${this.samples};\n`;
@@ -322,9 +326,13 @@ export class PoissionDenoisePass extends Pass {
 		const poissonDiskConstant =
 			this.generatePoissonDiskConstant(poissonDisk);
 
-		(this.fullscreenMaterial as ShaderMaterial).fragmentShader =
+		const fragmentShader =
 			sampleDefine + poissonDiskConstant + "\n" + finalFragmentShader;
-		(this.fullscreenMaterial as ShaderMaterial).needsUpdate = true;
+		if (material.fragmentShader !== fragmentShader) {
+			material.fragmentShader = fragmentShader;
+			changed = true;
+		}
+		if (changed) material.needsUpdate = true;
 	}
 
 	// #endregion Public Methods (4)

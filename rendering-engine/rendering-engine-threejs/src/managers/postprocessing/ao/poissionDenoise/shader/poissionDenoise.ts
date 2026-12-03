@@ -158,7 +158,8 @@ void main() {
     #endif
 
     for (int i = 0; i < samples; i++) {
-        vec2 offset = rotationMatrix * poissonDisk[i];
+        // the disk is in texels, so one program fits every size
+        vec2 offset = rotationMatrix * (poissonDisk[i] / resolution);
         vec2 neighborUv = vUv + offset;
         #ifdef UPSAMPLE
             neighborUv = inputTexelCenter(neighborUv);
