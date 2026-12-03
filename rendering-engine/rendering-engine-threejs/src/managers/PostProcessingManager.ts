@@ -165,6 +165,16 @@ class AntiAliasingPass extends EffectPass {
 	}
 }
 
+/**
+ * How often a frame without a previous frame is drawn again when it stays on
+ * screen (SS-10767; six drawings in all). The first drawing has nothing to
+ * reflect; each further drawing reflects the one before, so the reflections
+ * in reflections settle before the frame is shown or enters a mean. One more
+ * drawing alone left the first frame of a still image visibly brighter on
+ * metal that reflects metal.
+ */
+const SSR_SETTLE_DRAWS = 5;
+
 export class PostProcessingManager implements IManager {
 	// #region Properties (23)
 
@@ -2461,6 +2471,13 @@ export class PostProcessingManager implements IManager {
 	}
 
 	/**
+	 * Whether the next frame stays on screen, as a frame of an accumulated
+	 * still image does (SS-10767, set by the rendering manager): without a
+	 * previous frame, it is then drawn until its reflections have settled.
+	 */
+	public settleReflections = false;
+
+	/**
 	 * @param single true when this frame is drawn on its own (a screenshot),
 	 * not as one frame of the render loop
 	 */
@@ -2495,7 +2512,7 @@ export class PostProcessingManager implements IManager {
 		this._renderingEngine.renderer.toneMapping = THREE.NoToneMapping;
 		this._renderingEngine.renderer.setClearColor(convertedClearColor);
 		this._renderingEngine.renderer.setClearAlpha(
-			this._renderingEngine.clearAlpha,
+			this._renderingEngine.rendererClearAlpha,
 		);
 		this._renderingEngine.renderer.autoClear = false;
 
@@ -2510,11 +2527,30 @@ export class PostProcessingManager implements IManager {
 		// screenshot, whose previous frame may show the scene before a change.
 		const ssrState = this._ssrEffect?.effect.takeFrameState() ?? "none";
 		if (ssrState === "invalid" || (single && ssrState === "valid")) {
-			// the HDR mean takes the second drawing of this frame only
-			this._hdrAccumulationPass?.discardLastFrame();
-			this._temporalAntiAliasingPass?.discardLastFrame();
-			this._composer.render();
-			this._ssrEffect!.effect.takeFrameState();
+			// A frame without a previous frame that stays on screen (a frame of
+			// a still image, a screenshot) is drawn several times, so that its
+			// reflections do not show an image without reflections (SS-10767).
+			// Other frames (moving, resizing) are followed by more frames that
+			// settle them. Every drawing uses the noise offset of the frame,
+			// and the HDR mean and the temporal filter take the last one only.
+			const noise =
+				this._renderingEngine.materialLoader.screenSSRUniforms
+					.sdvSSRNoise;
+			const offset = noise.value;
+			const draws =
+				ssrState === "invalid" && (this.settleReflections || single)
+					? SSR_SETTLE_DRAWS
+					: 1;
+			for (let i = 0; i < draws; i++) {
+				this._hdrAccumulationPass?.discardLastFrame();
+				this._temporalAntiAliasingPass?.discardLastFrame();
+				noise.value = offset;
+				this._composer.render();
+				// still nothing to reflect (no depth yet): drawing again
+				// would not change the frame
+				if (this._ssrEffect!.effect.takeFrameState() === "invalid")
+					break;
+			}
 		}
 		GemMaterial.hdrOutputUniform.value = 0;
 

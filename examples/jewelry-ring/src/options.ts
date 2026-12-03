@@ -34,6 +34,8 @@ export interface IControl {
 	old: Value;
 	/** false: a scene choice that the presets leave as it is */
 	preset?: false;
+	/** a scene choice: the value of this example, if not the engine default */
+	initial?: Value;
 	/** true: a change reloads the page with the new value in the URL */
 	reload?: true;
 }
@@ -52,6 +54,8 @@ export const CONTROLS: readonly IControl[] = [
 		target: "viewport",
 		old: "DEFAULT_STUDIO",
 		preset: false,
+		// the map of the jewelry preset (SS-10473)
+		initial: "JEWELRY_HIGH_CONTRAST",
 	},
 	{
 		id: "gemEnv",
@@ -63,6 +67,8 @@ export const CONTROLS: readonly IControl[] = [
 		target: "materials",
 		old: "GEM_STUDIO",
 		preset: false,
+		// one map for the metal and the stones (SS-10473)
+		initial: "JEWELRY_HIGH_CONTRAST",
 	},
 
 	// environment map options
@@ -225,6 +231,15 @@ export const CONTROLS: readonly IControl[] = [
 		hint: "Which lights shade the stones",
 		target: "viewport",
 		old: "all",
+	},
+	{
+		id: "gemSceneRefraction",
+		label: "Scene behind stones",
+		group: "Gems",
+		kind: "boolean",
+		hint: "Stones show the prongs, bezels and band behind them (screen space; other stones and the background still show the environment). Off on mobile devices.",
+		target: "viewport",
+		old: false,
 	},
 	{
 		id: "gemIntensity",
@@ -713,6 +728,14 @@ export const CONTROLS: readonly IControl[] = [
 /** The values of the old look: every control at its engine default. */
 const OLD: State = Object.fromEntries(CONTROLS.map((c) => [c.id, c.old]));
 
+/** The scene choices of this example, the same for every preset. */
+const SCENE: State = Object.fromEntries(
+	CONTROLS.filter((c) => c.preset === false).map((c) => [
+		c.id,
+		c.initial ?? c.old,
+	]),
+);
+
 /**
  * The values of the `jewelry` preset as this example has always applied
  * them. They are read from the preset, so they follow it when it changes.
@@ -749,6 +772,7 @@ const reference = (): State => {
 		physicalFresnel: material.physicalGemFresnel,
 		gemInternalLight: material.gemInternalLight,
 		gemLighting: material.gemLighting,
+		gemSceneRefraction: material.gemSceneRefraction,
 		gemIntensity: material.gemEnvironmentMapIntensity,
 		hdr: postprocessing.hdr,
 		toneMapping: rendering.toneMapping,
@@ -895,6 +919,13 @@ export const getPreset = (id: string | null): IPreset =>
 	PRESETS.find((p) => p.id === id) ??
 	PRESETS.find((p) => p.id === DEFAULT_PRESET)!;
 
+/**
+ * Whether an environment map is given as the address of a .hdr file:
+ * https, or a file that `capture.mjs` serves from localhost.
+ */
+export const isEnvironmentMapUrl = (text: string): boolean =>
+	text.startsWith("https://") || text.startsWith("http://localhost:");
+
 /** Reads the value of a control from its URL parameter. */
 export const parseValue = (
 	control: IControl,
@@ -915,7 +946,7 @@ export const parseValue = (
 			const option = control.options?.find((o) => String(o) === text);
 			if (option !== undefined) return option;
 			// environment maps also accept the address of a .hdr file
-			return control.preset === false && text.startsWith("https://")
+			return control.preset === false && isEnvironmentMapUrl(text)
 				? text
 				: undefined;
 		}
@@ -934,7 +965,7 @@ export const readState = (
 	parameters: URLSearchParams,
 ): {state: State; preset: IPreset} => {
 	const preset = getPreset(parameters.get("preset"));
-	const state: State = {...OLD, ...preset.values};
+	const state: State = {...OLD, ...preset.values, ...SCENE};
 	for (const control of CONTROLS) {
 		const text = parameters.get(control.id);
 		if (text === null) continue;
@@ -963,7 +994,8 @@ export const readState = (
 export const differences = (state: State, preset: IPreset): string[] =>
 	CONTROLS.filter(
 		(c) =>
-			state[c.id] !== (c.preset === false ? c.old : preset.values[c.id]),
+			state[c.id] !==
+			(c.preset === false ? SCENE[c.id] : preset.values[c.id]),
 	).map((c) => c.id);
 
 /**

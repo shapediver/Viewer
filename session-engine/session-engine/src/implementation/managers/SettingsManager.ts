@@ -315,6 +315,7 @@ export class SettingsManager {
 				gemDispersionMode?: string;
 				gemInternalLight?: string;
 				gemLighting?: string;
+				gemSceneRefraction?: boolean;
 				gemEnvironmentMapIntensity?: number;
 				gemClampColor?: boolean;
 				gemTracing?: string;
@@ -331,6 +332,7 @@ export class SettingsManager {
 			currentMaterial.gemDispersionMode = material.gemDispersionMode;
 			currentMaterial.gemInternalLight = material.gemInternalLight;
 			currentMaterial.gemLighting = material.gemLighting;
+			currentMaterial.gemSceneRefraction = material.gemSceneRefraction;
 			currentMaterial.gemEnvironmentMapIntensity =
 				material.gemEnvironmentMapIntensity;
 			currentMaterial.gemClampColor = material.gemClampColor;

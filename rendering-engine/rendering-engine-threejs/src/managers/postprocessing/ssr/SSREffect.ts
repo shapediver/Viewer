@@ -264,7 +264,8 @@ export class SSREffect extends Effect {
 
 	/**
 	 * Forgets the previous frame, for example after a change of the scene:
-	 * the next frame is then drawn twice instead of reflecting the old scene.
+	 * the next frame is then drawn again instead of reflecting the old scene,
+	 * several times when it stays on screen (see PostProcessingManager.render).
 	 */
 	public invalidate(): void {
 		this._hasPrevious = false;

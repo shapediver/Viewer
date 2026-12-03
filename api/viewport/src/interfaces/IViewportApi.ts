@@ -357,6 +357,12 @@ export interface IViewportApi {
 	 */
 	gemLighting: "all" | "firstSurface" | "environment";
 	/**
+	 * Whether light leaving gems shows the opaque scene behind them, such as prongs, bezels and the band, refracted in screen space. (default: false, the legacy look)
+	 * Without it, the light leaving a stone only shows the environment map. Other gems, transparent objects and the background color behind a stone are not part of the scene it shows; there the environment map is used as before. With `environmentMapAsBackground`, the visible background is refracted like the scene.
+	 * The opaque scene is drawn a second time per frame (three.js's transmission pass), and the gems are drawn after the opaque objects and before all other transparent objects. Has no effect on mobile devices.
+	 */
+	gemSceneRefraction: boolean;
+	/**
 	 * Factor on the environment reflections that gems trace, on top of `environmentMapIntensity`. Must be 0 or larger. (default: 1, the legacy look)
 	 * It applies to all gems, also to gems whose material has its own environment map. Use it to match the brightness of the stones to the rest of the scene for a given environment map.
 	 */

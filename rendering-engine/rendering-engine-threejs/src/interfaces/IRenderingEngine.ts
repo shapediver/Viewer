@@ -70,6 +70,7 @@ export interface IRenderingEngineThreeJS extends IRenderingEngine {
 	gemDispersionMode: "path" | "exit";
 	gemInternalLight: "legacy" | "lossy";
 	gemLighting: "all" | "firstSurface" | "environment";
+	gemSceneRefraction: boolean;
 	physicallyCorrectLights: boolean;
 	postRenderCallback?: (
 		renderer: THREE.WebGLRenderer,

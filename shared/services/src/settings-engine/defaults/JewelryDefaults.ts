@@ -19,7 +19,10 @@ export const JewelryDefaults: () => ISettings = () => {
 		environment: {
 			clearAlpha: 1.0,
 			clearColor: "rgb(66, 66, 66)",
-			map: "jewelry_studio",
+			// a white studio with tube lights and a chandelier overhead,
+			// built from christmas_photo_studio: light and dark bands on
+			// polished metal and sparkle in the stones (SS-10473)
+			map: "jewelry_high_contrast",
 			mapAsBackground: false,
 			mapResolution: "1024",
 			rotation: {x: 0, y: 0, z: 0, w: 1},
@@ -161,8 +164,8 @@ export const JewelryDefaults: () => ISettings = () => {
 			// renderer (SS-10607)
 			accumulationMode: "hdr",
 			// SS-10762: frames drawn while the camera moves use a fraction
-			// of the pixels. PLACEHOLDER until the nightly run measures
-			// 1 / 0.7 / 0.5 at pixel ratio 1 and 2
+			// of the pixels. 0.7 gives 45 f/s on a 4K head view where full
+			// size gives 24 f/s (measured on an NVIDIA Quadro T2000)
 			renderScaleWhileMoving: 0.7,
 			renderScaleFilter: "bilinear",
 		},

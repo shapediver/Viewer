@@ -140,6 +140,7 @@ export class SettingsManager implements IManager {
 				gemDispersionMode?: unknown;
 				gemInternalLight?: unknown;
 				gemLighting?: unknown;
+				gemSceneRefraction?: unknown;
 				gemEnvironmentMapIntensity?: unknown;
 				gemClampColor?: unknown;
 				gemTracing?: unknown;
@@ -171,6 +172,7 @@ export class SettingsManager implements IManager {
 				material.gemLighting === "environment"
 					? material.gemLighting
 					: "all";
+			const sceneRefraction = material.gemSceneRefraction === true;
 			const gemIntensity =
 				typeof material.gemEnvironmentMapIntensity === "number" &&
 				material.gemEnvironmentMapIntensity >= 0
@@ -216,6 +218,8 @@ export class SettingsManager implements IManager {
 				this._renderingEngine.gemInternalLight = internalLight;
 			if (this._renderingEngine.gemLighting !== gemLighting)
 				this._renderingEngine.gemLighting = gemLighting;
+			if (this._renderingEngine.gemSceneRefraction !== sceneRefraction)
+				this._renderingEngine.gemSceneRefraction = sceneRefraction;
 			if (
 				this._renderingEngine.gemEnvironmentMapIntensity !==
 				gemIntensity
@@ -519,6 +523,7 @@ export class SettingsManager implements IManager {
 			gemDispersionMode?: string;
 			gemInternalLight?: string;
 			gemLighting?: string;
+			gemSceneRefraction?: boolean;
 			gemEnvironmentMapIntensity?: number;
 			gemClampColor?: boolean;
 			gemTracing?: string;
@@ -536,6 +541,8 @@ export class SettingsManager implements IManager {
 		materialGem.gemDispersionMode = this._renderingEngine.gemDispersionMode;
 		materialGem.gemInternalLight = this._renderingEngine.gemInternalLight;
 		materialGem.gemLighting = this._renderingEngine.gemLighting;
+		materialGem.gemSceneRefraction =
+			this._renderingEngine.gemSceneRefraction;
 		materialGem.gemEnvironmentMapIntensity =
 			this._renderingEngine.gemEnvironmentMapIntensity;
 		materialGem.gemClampColor = this._renderingEngine.gemClampColor;

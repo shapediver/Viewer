@@ -2,6 +2,7 @@ import * as SDV from "@shapediver/viewer";
 import {
 	CONTROLS,
 	type IPreset,
+	isEnvironmentMapUrl,
 	readState,
 	type State,
 	type Value,
@@ -39,7 +40,7 @@ import {createPanel, type IPanel, PANEL_WIDTH} from "./panel";
 const urlParameters = new URLSearchParams(location.search);
 const environmentMap = (name: Value): string => {
 	const text = String(name);
-	if (text.startsWith("https://")) return text;
+	if (isEnvironmentMapUrl(text)) return text;
 	return text in SDV.ENVIRONMENT_MAP
 		? SDV.ENVIRONMENT_MAP[text as keyof typeof SDV.ENVIRONMENT_MAP]
 		: SDV.ENVIRONMENT_MAP.DEFAULT_STUDIO;
@@ -155,6 +156,8 @@ const VIEWPORT_SETTERS: {
 		(v.gemInternalLight = value as SDV.IViewportApi["gemInternalLight"]),
 	gemLighting: (v, value) =>
 		(v.gemLighting = value as SDV.IViewportApi["gemLighting"]),
+	// SS-10512: the opaque scene behind the stones, refracted in screen space
+	gemSceneRefraction: (v, value) => (v.gemSceneRefraction = value as boolean),
 	gemIntensity: (v, value) =>
 		(v.gemEnvironmentMapIntensity = value as number),
 	gemClampColor: (v, value) => (v.gemClampColor = value as boolean),

@@ -228,6 +228,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	private _gemDispersionMode: "path" | "exit" = "path";
 	private _gemInternalLight: "legacy" | "lossy" = "legacy";
 	private _gemLighting: "all" | "firstSurface" | "environment" = "all";
+	private _gemSceneRefraction: boolean = false;
 	private _gemEnvironmentMapIntensity: number = 1;
 	private _gemClampColor: boolean = true;
 	private _postRenderingCallback?:
@@ -1277,6 +1278,40 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 		this.noteSetting("materialSettings", this.gemLighting, value);
 		this._gemLighting = value;
 		this._materialLoader.assignGemLighting(value);
+	}
+
+	/**
+	 * Whether light leaving a gem shows the opaque scene behind it (prongs,
+	 * bezel, band) in screen space, see `GemMaterial.sceneRefraction`. Off by
+	 * default. Has no effect on mobile devices (cost not measured there).
+	 */
+	public get gemSceneRefraction(): boolean {
+		return this._gemSceneRefraction;
+	}
+
+	public set gemSceneRefraction(value: boolean) {
+		this.noteSetting("materialSettings", this.gemSceneRefraction, value);
+		this._gemSceneRefraction = value;
+		this._materialLoader.assignGemSceneRefraction(
+			this.gemSceneRefractionActive,
+		);
+	}
+
+	/** Whether {@link gemSceneRefraction} is on and applies on this device. */
+	public get gemSceneRefractionActive(): boolean {
+		return this._gemSceneRefraction && !this._systemInfo.isMobile;
+	}
+
+	/**
+	 * The clear alpha the renderer draws with. With
+	 * {@link gemSceneRefractionActive} it stays below 1: three.js then clears
+	 * its transmission texture to alpha 0.5, which tells the gems where no
+	 * opaque object was drawn. 1 - 1/1024 still gives 255 in an 8-bit canvas.
+	 */
+	public get rendererClearAlpha(): number {
+		return this.gemSceneRefractionActive
+			? Math.min(this._clearAlpha, 1 - 1 / 1024)
+			: this._clearAlpha;
 	}
 
 	public get pointSize(): number {

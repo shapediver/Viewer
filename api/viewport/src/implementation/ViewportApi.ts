@@ -1003,6 +1003,24 @@ export class ViewportApi implements IViewportApi {
 		this.#applyUpdate("gemLighting");
 	}
 
+	public get gemSceneRefraction(): boolean {
+		return this.#renderingEngine.gemSceneRefraction;
+	}
+
+	public set gemSceneRefraction(value: boolean) {
+		const scope = "gemSceneRefraction";
+		this.#inputValidator.validateAndError(
+			`ViewportApi.${scope}`,
+			value,
+			"boolean",
+		);
+		this.#renderingEngine.gemSceneRefraction = value;
+		this.#logger.debug(
+			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
+		);
+		this.#applyUpdate("gemSceneRefraction");
+	}
+
 	public get gemTracing(): "sphere" | "facets" {
 		return this.#renderingEngine.gemTracing;
 	}
