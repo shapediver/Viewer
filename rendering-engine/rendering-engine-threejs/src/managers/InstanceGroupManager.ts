@@ -90,6 +90,19 @@ function uploadSlot(attribute: THREE.BufferAttribute, index: number): void {
 	attribute.needsUpdate = true;
 }
 
+/** Whether a slot of the mesh already holds `matrix` (as stored, float32). */
+function slotMatrixEquals(
+	mesh: THREE.InstancedMesh,
+	index: number,
+	matrix: ArrayLike<number>,
+): boolean {
+	const array = mesh.instanceMatrix.array as Float32Array;
+	const offset = index * 16;
+	for (let i = 0; i < 16; i++)
+		if (array[offset + i] !== Math.fround(matrix[i])) return false;
+	return true;
+}
+
 /**
  * Uploads the first `count` slots of an instance attribute in the next
  * frame. A range, not an empty list: three.js uploads only the ranges when
@@ -1445,11 +1458,13 @@ export class InstanceGroupManager {
 		const idx = group.nodeToIndex.get(nodeId);
 		if (idx !== undefined) {
 			const visibleMatrix = this._getVisibleMatrix(group, nodeId);
+			// A drag moves an instance in every frame: count it like a
+			// highlight, so the group re-sorts only after many moves. A
+			// pass that refreshes an unmoved instance does not count.
+			if (!slotMatrixEquals(group.defaultMesh, idx, visibleMatrix))
+				this._noteSlotChange(group);
 			this._setSlotMatrix(group.defaultMesh, idx, visibleMatrix);
 			uploadSlot(group.defaultMesh.instanceMatrix, idx);
-			// A drag moves an instance in every frame: count it like a
-			// highlight, so the group re-sorts only after many moves.
-			this._noteSlotChange(group);
 			this._growBounds(
 				group,
 				group.defaultMesh,
