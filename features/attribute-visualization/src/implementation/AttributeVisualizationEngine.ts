@@ -3,30 +3,26 @@ import {
 	addListener,
 	type ITreeNode,
 	type IViewportApi,
-	sceneTree,
-} from "@shapediver/viewer";
+	sceneTree} from "@shapediver/viewer";
 import {
 	MaterialGemData,
 	MaterialShadowData,
 	MaterialSpecularGlossinessData,
 	MaterialStandardData,
 	MaterialUnlitData,
-	SDTFItemData,
-} from "@shapediver/viewer.shared.node-tree";
+	SDTFItemData} from "@shapediver/viewer.shared.node-tree";
 import {EVENTTYPE, UuidGenerator} from "@shapediver/viewer.shared.services";
 import {
 	type IMaterialAbstractData,
 	type ISDTFItemData,
 	type ISDTFOverview,
-	SdtfPrimitiveTypeGuard,
-} from "@shapediver/viewer.shared.types";
+	SdtfPrimitiveTypeGuard} from "@shapediver/viewer.shared.types";
 import {mat4} from "gl-matrix";
 import {
 	type IAttribute,
 	type IDefaultAttribute,
 	type INumberAttribute,
-	type IStringAttribute,
-} from "../interfaces/IAttribute";
+	type IStringAttribute} from "../interfaces/IAttribute";
 import {type IAttributeVisualizationEngine} from "../interfaces/IAttributeVisualizationEngine";
 import {type ILayer} from "../interfaces/ILayer";
 import {AttributeVisualizationUtils} from "./AttributeVisualizationUtils";
@@ -36,7 +32,9 @@ const IDENTITY_MATRIX: mat4 = mat4.create();
 
 type SDTFOverviewEntry = ISDTFOverview[string][number];
 
-export class AttributeVisualizationEngine implements IAttributeVisualizationEngine {
+export class AttributeVisualizationEngine
+	implements IAttributeVisualizationEngine
+{
 	// #region Properties (7)
 
 	readonly #uuidGenerator: UuidGenerator = UuidGenerator.instance;
@@ -65,15 +63,6 @@ export class AttributeVisualizationEngine implements IAttributeVisualizationEngi
 	/** Pre-cached overview lookups keyed by "attributeKey:typeHint" */
 	#overviewCache: Map<string, SDTFOverviewEntry> = new Map();
 	#updateScheduled: boolean = false;
-	/**
-	 * The materials handed out since the visualization was last set up, by
-	 * what they look like. Every visit of an item gets the same material for
-	 * the same look, so the viewer finds it in its material cache instead of
-	 * building a new one.
-	 */
-	#materials: Map<string, IMaterialAbstractData> = new Map();
-	/** The copies of the default material made for the current setup. */
-	#materialCopies: WeakSet<IMaterialAbstractData> = new WeakSet();
 
 	// #endregion Properties (7)
 
@@ -247,41 +236,8 @@ export class AttributeVisualizationEngine implements IAttributeVisualizationEngi
 			: new MaterialStandardData({color, opacity});
 	}
 
-	/**
-	 * The material handed out before that looks the same, or this one. The
-	 * callback only builds unlit and standard materials from a color and an
-	 * opacity, or copies of the default material that differ in opacity.
-	 */
-	private reuseMaterial(
-		material: IMaterialAbstractData,
-	): IMaterialAbstractData {
-		let key: string;
-		if (this.#materialCopies.has(material))
-			key = "copy|" + material.opacity;
-		else if (material instanceof MaterialUnlitData)
-			key =
-				"unlit|" +
-				JSON.stringify(material.color) +
-				"|" +
-				material.opacity;
-		else if (material instanceof MaterialStandardData)
-			key =
-				"standard|" +
-				JSON.stringify(material.color) +
-				"|" +
-				material.opacity;
-		else return material;
-		const existing = this.#materials.get(key);
-		if (existing) return existing;
-		this.#materials.set(key, material);
-		return material;
-	}
-
 	private constructAttributeVisualization() {
-		// the settings may have changed: materials are made anew
-		this.#materials.clear();
-		this.#materialCopies = new WeakSet();
-		const visualize = (
+		this.#viewport.visualizeAttributes = (
 			_overview: ISDTFOverview,
 			itemData?: ISDTFItemData,
 		) => {
@@ -443,16 +399,6 @@ export class AttributeVisualizationEngine implements IAttributeVisualizationEngi
 				};
 			}
 		};
-		this.#viewport.visualizeAttributes = (
-			overview: ISDTFOverview,
-			itemData?: ISDTFItemData,
-		) => {
-			const result = visualize(overview, itemData);
-			return {
-				matrix: result.matrix,
-				material: this.reuseMaterial(result.material),
-			};
-		};
 
 		// Use the viewport's updateNode helper to directly re-convert each
 		// affected node, which re-runs injectAttributeData (and our visualizeAttributes
@@ -463,14 +409,6 @@ export class AttributeVisualizationEngine implements IAttributeVisualizationEngi
 	}
 
 	private createMaterialCopy(
-		material: IMaterialAbstractData,
-	): IMaterialAbstractData {
-		const copy = this.copyMaterial(material);
-		this.#materialCopies.add(copy);
-		return copy;
-	}
-
-	private copyMaterial(
 		material: IMaterialAbstractData,
 	): IMaterialAbstractData {
 		if (material instanceof MaterialGemData) {
