@@ -5,6 +5,7 @@
  */
 module.exports = {
 	projects: [
+		"<rootDir>/features/attribute-visualization",
 		"<rootDir>/features/interaction",
 		"<rootDir>/rendering-engine/intersection-engine",
 		"<rootDir>/rendering-engine/rendering-engine-threejs",
