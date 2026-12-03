@@ -2,7 +2,7 @@
 
 Instructions for every coding agent (Claude Code, Cursor, Codex, Copilot). Keep this file tool-neutral; tool-specific notes go in that tool's file (`CLAUDE.md` for Claude Code).
 
-Base branch: `staging` (task branches start from `origin/staging`; `development` doesn't have this agent setup yet).
+Base branch: `development` (task branches start from `origin/development` and PRs target `development`). Use `staging` only for a fix that is explicitly meant for the current release line.
 
 Packages publish from `dist/` (`main` → `dist/index.js`). Examples and other packages consume built output, not `src/`: after editing a package, run `pnpm build` in it before anything downstream sees the change.
 
