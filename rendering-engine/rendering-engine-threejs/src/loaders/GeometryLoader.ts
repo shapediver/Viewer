@@ -149,26 +149,38 @@ export class GeometryLoader implements ILoader {
 	): THREE.Object3D {
 		// Base material for the batch. Effect materials (interaction
 		// highlights) are per occurrence and applied as overrides below.
-		const incomingMaterialData: IMaterialAbstractData | null =
-			this._renderingEngine.type === RENDERER_TYPE.ATTRIBUTES
-				? geometry.attributeMaterial
-				: geometry.material;
+		const renderingEngine = this._renderingEngine;
+		const instanceGroupManager = renderingEngine.instanceGroupManager;
+		const attributes = renderingEngine.type === RENDERER_TYPE.ATTRIBUTES;
+		const incomingMaterialData: IMaterialAbstractData | null = attributes
+			? geometry.attributeMaterial
+			: geometry.material;
 
-		const existingMesh =
-			this._renderingEngine.instanceGroupManager.getDefaultMesh(
-				geometry.instanceHash,
-				geometry,
-			);
+		// the group key is built once for the occurrence
+		const groupKey = instanceGroupManager.getGroupKey(geometry);
+		const existingMesh = instanceGroupManager.getDefaultMesh(
+			geometry.instanceHash,
+			geometry,
+			groupKey,
+		);
 
-		const primitiveCacheKey =
-			geometry.primitive.id + "_" + geometry.primitive.version;
+		const geometryId = geometry.id;
+		const occurrenceKey = `${parentNode.id}:${geometryId}`;
+		// A new occurrence has no override and was registered with this
+		// material: only a re-load has to check them.
+		const reload = instanceGroupManager.hasOccurrence(
+			geometryId,
+			occurrenceKey,
+		);
+		const primitive = geometry.primitive;
+		const primitiveCacheKey = primitive.id + "_" + primitive.version;
 		let bufferGeometry: THREE.BufferGeometry;
 		if (existingMesh) {
 			bufferGeometry = existingMesh.geometry;
 		} else {
 			const cachedPrimitive = this._primitiveCache[primitiveCacheKey];
 			if (!cachedPrimitive) {
-				bufferGeometry = this.loadPrimitive(geometry.primitive);
+				bufferGeometry = this.loadPrimitive(primitive);
 			} else {
 				// Instanced meshes share the geometry – no clone needed.
 				// The new group holds one primitive-cache retain until it is
@@ -182,8 +194,7 @@ export class GeometryLoader implements ILoader {
 			mode: geometry.mode,
 			useVertexTangents: bufferGeometry.attributes.tangent !== undefined,
 			useVertexColors:
-				bufferGeometry.attributes.color !== undefined &&
-				this._renderingEngine.type !== RENDERER_TYPE.ATTRIBUTES,
+				bufferGeometry.attributes.color !== undefined && !attributes,
 			useFlatShading: bufferGeometry.attributes.normal === undefined,
 			useMorphTargets: false,
 			useMorphNormals: false,
@@ -206,10 +217,7 @@ export class GeometryLoader implements ILoader {
 			material.userData.sourceMaterialUuid = loadedMaterial.uuid;
 			material.needsUpdate = false;
 			this._renderingEngine.materialLoader.trackMaterial(
-				"gpu-instance/" +
-					this._renderingEngine.instanceGroupManager.getGroupKey(
-						geometry,
-					),
+				"gpu-instance/" + groupKey,
 				material,
 				incomingMaterialData,
 				materialSettings,
@@ -217,16 +225,15 @@ export class GeometryLoader implements ILoader {
 		}
 
 		// Delegate to InstanceGroupManager
-		const instancedMesh =
-			this._renderingEngine.instanceGroupManager.addNode(
-				parentNode,
-				geometry,
-				bufferGeometry,
-				material,
-			);
+		const instancedMesh = instanceGroupManager.addNode(
+			parentNode,
+			geometry,
+			bufferGeometry,
+			material,
+			groupKey,
+		);
 
 		// Apply/remove the per-occurrence interaction material.
-		const occurrenceKey = `${parentNode.id}:${geometry.id}`;
 		const occurrenceEffect = geometry.effectMaterialFor(parentNode.id);
 		if (occurrenceEffect) {
 			// the group clones it once and keeps the clone
@@ -234,14 +241,14 @@ export class GeometryLoader implements ILoader {
 				occurrenceEffect,
 				materialSettings,
 			);
-			this._renderingEngine.instanceGroupManager.setMaterialOverride(
-				geometry.id,
+			instanceGroupManager.setMaterialOverride(
+				geometryId,
 				effectMaterial,
 				occurrenceKey,
 			);
-		} else {
-			this._renderingEngine.instanceGroupManager.clearMaterialOverride(
-				geometry.id,
+		} else if (reload) {
+			instanceGroupManager.clearMaterialOverride(
+				geometryId,
 				occurrenceKey,
 			);
 			// Color-only variants keep unique material ids; instanceColor
@@ -249,8 +256,8 @@ export class GeometryLoader implements ILoader {
 			// material was replaced after it joined the batch.
 			if (
 				incomingMaterialData &&
-				this._renderingEngine.instanceGroupManager.hasOccurrenceMaterialChanged(
-					geometry.id,
+				instanceGroupManager.hasOccurrenceMaterialChanged(
+					geometryId,
 					incomingMaterialData.id,
 					occurrenceKey,
 				)
@@ -260,8 +267,8 @@ export class GeometryLoader implements ILoader {
 						incomingMaterialData,
 						materialSettings,
 					);
-				this._renderingEngine.instanceGroupManager.setMaterialOverride(
-					geometry.id,
+				instanceGroupManager.setMaterialOverride(
+					geometryId,
 					overrideMaterial,
 					occurrenceKey,
 				);
@@ -270,7 +277,7 @@ export class GeometryLoader implements ILoader {
 
 		// Store the InstancedMesh in geometry.convertedObject so IntersectionEngine
 		// and effects can reach it via geometryData.convertedObject[viewportId].
-		geometry.convertedObject[this._renderingEngine.id] = instancedMesh;
+		geometry.convertedObject[renderingEngine.id] = instancedMesh;
 
 		// Return a lightweight placeholder that lives in the SDObject children.
 		// It carries enough userData for the cleanup path and effect managers.
@@ -278,12 +285,11 @@ export class GeometryLoader implements ILoader {
 		placeholder.matrixAutoUpdate = false;
 		placeholder.userData.isInstanced = true;
 		placeholder.userData.instanceHash = geometry.instanceHash;
-		placeholder.userData.instanceGroupKey =
-			this._renderingEngine.instanceGroupManager.getGroupKey(geometry);
+		placeholder.userData.instanceGroupKey = groupKey;
 		placeholder.userData.instanceNode = parentNode; // strong ref for effects
 		placeholder.userData.instanceGeometry = geometry;
-		placeholder.userData.instanceNodeKey = `${parentNode.id}:${geometry.id}`;
-		placeholder.userData.cacheKey = geometry.id + "_" + geometry.version;
+		placeholder.userData.instanceNodeKey = occurrenceKey;
+		placeholder.userData.cacheKey = geometryId + "_" + geometry.version;
 		placeholder.userData.primitiveCacheKey = primitiveCacheKey;
 		return placeholder;
 	}

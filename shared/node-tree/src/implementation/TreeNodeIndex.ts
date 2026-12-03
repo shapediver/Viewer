@@ -61,10 +61,13 @@ export class TreeNodeIndex<T> {
 	 * node of `changes.nodes` is computed again.
 	 */
 	public apply(changes: ISceneChanges, root: ITreeNode): void {
+		// Nodes found below the root in this call: the walk of a node up to
+		// the root stops at one, instead of going all the way per node.
+		const attached = new Set<ITreeNode>([root]);
 		for (const id of changes.removedNodeIds) {
 			const entry = this._entries.get(id);
 			if (!entry) continue;
-			if (this.isAttached(entry.node, root)) {
+			if (this.isAttached(entry.node, attached)) {
 				// Its converted object left a parent and the node is still in the
 				// tree: it moved, so its place in tree order can have changed.
 				this.reposition(entry);
@@ -73,7 +76,7 @@ export class TreeNodeIndex<T> {
 			} else this.remove(id);
 		}
 		for (const node of changes.nodes)
-			if (this.isAttached(node, root)) this.update(node);
+			if (this.isAttached(node, attached)) this.update(node);
 	}
 
 	/**
@@ -124,10 +127,21 @@ export class TreeNodeIndex<T> {
 		this._editCount = currentEditCount();
 	}
 
-	private isAttached(node: ITreeNode, root: ITreeNode): boolean {
+	/**
+	 * Whether the node is below the root. `attached` holds the root and the
+	 * nodes found below it so far; the nodes walked on the way are added.
+	 */
+	private isAttached(node: ITreeNode, attached: Set<ITreeNode>): boolean {
+		const walked: ITreeNode[] = [];
 		let current: ITreeNode = node;
-		while (current.parent) current = current.parent;
-		return current === root;
+		while (!attached.has(current)) {
+			const parent = current.parent;
+			if (!parent) return false;
+			walked.push(current);
+			current = parent;
+		}
+		for (const below of walked) attached.add(below);
+		return true;
 	}
 
 	private remove(id: string): void {

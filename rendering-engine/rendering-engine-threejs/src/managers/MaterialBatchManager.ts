@@ -526,6 +526,9 @@ export class MaterialBatchManager {
 		for (const child of converted.children) {
 			if (
 				child.userData.SDtype === SD_DATA_TYPE.GEOMETRY &&
+				// an instancing placeholder first: it is never batched, and
+				// a scene of instances has one per node
+				child.userData.isInstanced !== true &&
 				child.userData.SDid === geometry.id &&
 				child.userData.SDversion === geometry.version &&
 				// A removed node keeps its meshes, and its data still points at them.
@@ -534,8 +537,7 @@ export class MaterialBatchManager {
 					!(child instanceof THREE.InstancedMesh) &&
 					!(child instanceof THREE.SkinnedMesh)) ||
 					// Line, LineSegments and LineLoop. Points are not lines.
-					child instanceof THREE.Line) &&
-				child.userData.isInstanced !== true
+					child instanceof THREE.Line)
 			)
 				return child;
 		}

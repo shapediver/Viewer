@@ -176,11 +176,13 @@ export function setBatchHidden(mesh: Object3D, hidden: boolean): void {
 export class SDObject extends Object3D implements ISDObject {
 	// #region Constructors (1)
 
-	#SDid: string;
-	#SDversion: string;
-	#SDtype: SD_DATA_TYPE;
-	#appliedTransformation?: mat4;
-	readonly #appliedMatrix = new THREE.Matrix4();
+	// TypeScript `private`, not `#private`: at the ES6 target every access of
+	// a `#field` is a helper call, and a scene update reads these per node.
+	private _sdId: string;
+	private _sdVersion: string;
+	private _sdType: SD_DATA_TYPE;
+	private _appliedTransformation?: mat4;
+	private readonly _appliedMatrix = new THREE.Matrix4();
 
 	/**
 	 * State of the last scene tree update of this node, used to skip
@@ -248,7 +250,7 @@ export class SDObject extends Object3D implements ISDObject {
 	 *   (three.js objects), so the walk always goes through it.
 	 */
 	public SDmatrixDirty = false;
-	#alwaysWalk = false;
+	private _alwaysWalk = false;
 
 	/**
 	 * State of the render-list cut (SS-10606), see the `visible` accessor
@@ -276,7 +278,7 @@ export class SDObject extends Object3D implements ISDObject {
 	public SDforceChildren = false;
 
 	/** The world matrix of the parent when this object was last walked. */
-	#parentMatrixWorld?: THREE.Matrix4;
+	private _parentMatrixWorld?: THREE.Matrix4;
 
 	constructor(
 		SDid: string,
@@ -284,12 +286,12 @@ export class SDObject extends Object3D implements ISDObject {
 		type: SD_DATA_TYPE = SD_DATA_TYPE.OBJECT,
 	) {
 		super();
-		this.#SDid = SDid;
-		this.#SDversion = SDversion;
-		this.#SDtype = type;
+		this._sdId = SDid;
+		this._sdVersion = SDversion;
+		this._sdType = type;
 		// The cached matrix belongs to the parent it was taken from.
 		this.addEventListener("removed", () => {
-			this.#parentMatrixWorld = undefined;
+			this._parentMatrixWorld = undefined;
 		});
 	}
 
@@ -308,8 +310,8 @@ export class SDObject extends Object3D implements ISDObject {
 		// did with matrixAutoUpdate.
 		this.matrix.compose(this.position, this.quaternion, this.scale);
 		this.matrixWorldNeedsUpdate = true;
-		this.#appliedTransformation = mat4.clone(transformation);
-		this.#appliedMatrix.copy(this.matrix);
+		this._appliedTransformation = mat4.clone(transformation);
+		this._appliedMatrix.copy(this.matrix);
 	}
 
 	/**
@@ -319,9 +321,9 @@ export class SDObject extends Object3D implements ISDObject {
 	 */
 	public hasTransformation(transformation: mat4): boolean {
 		return (
-			this.#appliedTransformation !== undefined &&
-			mat4.exactEquals(this.#appliedTransformation, transformation) &&
-			this.matrix.equals(this.#appliedMatrix)
+			this._appliedTransformation !== undefined &&
+			mat4.exactEquals(this._appliedTransformation, transformation) &&
+			this.matrix.equals(this._appliedMatrix)
 		);
 	}
 
@@ -343,8 +345,8 @@ export class SDObject extends Object3D implements ISDObject {
 		let realForce = force === true;
 		if (realForce && parent !== null && !(parent instanceof SDObject)) {
 			realForce =
-				this.#parentMatrixWorld === undefined ||
-				!this.#parentMatrixWorld.equals(parent.matrixWorld);
+				this._parentMatrixWorld === undefined ||
+				!this._parentMatrixWorld.equals(parent.matrixWorld);
 		}
 
 		if (
@@ -361,7 +363,7 @@ export class SDObject extends Object3D implements ISDObject {
 		if (this.SDforceChildren) this.walkForcingPlainChildren(realForce);
 		else super.updateMatrixWorld(realForce);
 		if (parent !== null && !(parent instanceof SDObject))
-			(this.#parentMatrixWorld ??= new THREE.Matrix4()).copy(
+			(this._parentMatrixWorld ??= new THREE.Matrix4()).copy(
 				parent.matrixWorld,
 			);
 	}
@@ -443,13 +445,13 @@ export class SDObject extends Object3D implements ISDObject {
 	 * the render-list walk is never cut there (SS-10606).
 	 */
 	public get SDalwaysWalk(): boolean {
-		return this.#alwaysWalk;
+		return this._alwaysWalk;
 	}
 
 	public set SDalwaysWalk(value: boolean) {
-		if (this.#alwaysWalk === value) return;
+		if (this._alwaysWalk === value) return;
 		const wasCut = this.SDcutState;
-		this.#alwaysWalk = value;
+		this._alwaysWalk = value;
 		if (this.SDcutState !== wasCut) noteDrawSetChange();
 		refreshWalkCount(this);
 	}
@@ -461,31 +463,31 @@ export class SDObject extends Object3D implements ISDObject {
 
 	/** Whether this object is cut inside a render that cuts. */
 	public get SDcutState(): boolean {
-		return this.SDwalkNeeded === 0 && !this.#alwaysWalk;
+		return this.SDwalkNeeded === 0 && !this._alwaysWalk;
 	}
 
 	public get SDid(): string {
-		return this.#SDid;
+		return this._sdId;
 	}
 
 	public set SDid(value: string) {
-		this.#SDid = value;
+		this._sdId = value;
 	}
 
 	public get SDversion(): string {
-		return this.#SDversion;
+		return this._sdVersion;
 	}
 
 	public set SDversion(value: string) {
-		this.#SDversion = value;
+		this._sdVersion = value;
 	}
 
 	public get SDtype(): SD_DATA_TYPE {
-		return this.#SDtype;
+		return this._sdType;
 	}
 
 	public set SDtype(value: SD_DATA_TYPE) {
-		this.#SDtype = value;
+		this._sdType = value;
 	}
 
 	public cloneObject(): SDObject {
