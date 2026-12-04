@@ -54,7 +54,11 @@ import {
 	SCENE_CHANGE_CHANNELS,
 	SCENE_DYNAMIC_REASONS,
 } from "./sceneTree/sceneState";
-import {injectAttributeData, mergeSDTFOverviews} from "./sceneTree/SDTFUtils";
+import {
+	createSDTFOverview,
+	injectAttributeData,
+	mergeSDTFOverviews,
+} from "./sceneTree/SDTFUtils";
 import {assignEnvironmentMapForThreeJsDataObject} from "./sceneTree/ThreeJsDataUtils";
 import {WorldMatrixMemo} from "./sceneTree/WorldMatrixMemo";
 
@@ -1293,7 +1297,12 @@ export class SceneTreeManager implements IManager {
 		// Later passes keep it, and merge it again from the overview items
 		// when one of them changes (SS-10564).
 		if (this._renderingEngine.type === RENDERER_TYPE.ATTRIBUTES) {
-			if (this._newRendererType || !this._sdtfOverviewKept) {
+			if (this._newRendererType) {
+				// The pass visits every node and records its overview items.
+				this._sdtfOverviewItems.clear();
+				this._currentSDTFOverview = createSDTFOverview(rootTreeNode);
+				this._sdtfOverviewKept = true;
+			} else if (!this._sdtfOverviewKept) {
 				this.collectSDTFOverview(rootTreeNode);
 			}
 		} else {
