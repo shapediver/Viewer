@@ -1706,6 +1706,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 		this._sceneTracingManager.dispose();
 		this._instanceGroupManager.clear();
 		this._materialBatchManager.clear();
+		this._sceneTreeManager.dispose();
 		this._lightEngine.close();
 		this._cameraEngine.close();
 		this._renderingManager.dispose();

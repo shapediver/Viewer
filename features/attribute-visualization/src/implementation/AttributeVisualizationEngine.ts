@@ -134,11 +134,11 @@ export class AttributeVisualizationEngine implements IAttributeVisualizationEngi
 		// attributed item is recoloured when the overview of a shown
 		// attribute or the set of layers changed, because the colours depend
 		// on the value ranges.
-		const cb = () => {
+		const cb = (forceRecolour = false) => {
 			this.updateContributions();
 			const overview = this.mergeOverview();
 			const changed = !this.sameOverview(this.#overview, overview);
-			let recolourAll = false;
+			let recolourAll = forceRecolour;
 			if (changed) {
 				const previousOverview = this.#overview;
 				const previousLayers = this.layerValues(previousOverview);
@@ -165,8 +165,17 @@ export class AttributeVisualizationEngine implements IAttributeVisualizationEngi
 			for (const l in this.#listeners) this.#listeners[l]();
 		};
 
-		addListener(EVENTTYPE.SESSION.SESSION_CUSTOMIZED, cb);
-		addListener(EVENTTYPE.SESSION.SESSION_SDTF_DELAYED_LOADED, cb);
+		addListener(EVENTTYPE.SESSION.SESSION_CUSTOMIZED, () => cb());
+		// The sdTF data was added to nodes that stay: their serial and structure
+		// version did not change, so the cached contributions are stale. The
+		// event gives only the session id and session nodes can sit under any
+		// group, so all cached contributions are dropped, then everything is
+		// recoloured.
+		addListener(EVENTTYPE.SESSION.SESSION_SDTF_DELAYED_LOADED, () => {
+			this.#contributions.clear();
+			this.#ownContributions.clear();
+			cb(true);
+		});
 	}
 
 	// #endregion Constructors (1)

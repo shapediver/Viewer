@@ -1,11 +1,10 @@
-import {ResOutput} from "@shapediver/sdk.geometry-api-sdk-v2";
+import {ResOutput, ResOutputContent} from "@shapediver/sdk.geometry-api-sdk-v2";
 import {GlobalAccessObjects} from "@shapediver/viewer.shared.global-access-objects";
 import {
 	AbstractMaterialData,
 	GeometryData,
 	type ITreeNode,
 	Tree,
-	TreeNode,
 } from "@shapediver/viewer.shared.node-tree";
 import {
 	EventEngine,
@@ -20,10 +19,20 @@ import {
 } from "@shapediver/viewer.shared.types";
 
 import {type ISessionTreeNode} from "../interfaces/ISessionTreeNode";
+import {attachSdtf} from "./attachSdtf";
 import {OutputManager} from "./managers/OutputManager";
 import {OutputDelayException} from "./OutputDelayException";
 import {SessionOutputData} from "./SessionOutputData";
 import {SessionTreeNode} from "./SessionTreeNode";
+
+/** The content of an output as of the creation of its node. */
+export interface IOutputSnapshot {
+	version: string;
+	/** The format of every content, by index. */
+	formats: string[];
+	sdtfContents: {index: number; content: ResOutputContent}[];
+	outputInfo: {id: string; name?: string; displayname?: string};
+}
 
 /** The result of loading the outputs of a session. */
 export interface ILoadedResult {
@@ -54,7 +63,19 @@ export class OutputLoader {
 	private readonly _performanceEvaluator: PerformanceEvaluator =
 		PerformanceEvaluator.instance;
 
-	private _reloadSdtf = false;
+	/** The output nodes that have their sdTF data (attached or as a data-only child). */
+	private readonly _sdtfAttached: WeakSet<ITreeNode> = new WeakSet();
+	/** The content of the output per output node, as of its creation. */
+	private readonly _snapshots: WeakMap<ITreeNode, IOutputSnapshot> =
+		new WeakMap();
+	/**
+	 * The child of an output node per content index. It is `undefined` for a
+	 * content that is not a child: a skipped sdTF or one attached to the glTF.
+	 */
+	private readonly _contentChildren: WeakMap<
+		ITreeNode,
+		(ITreeNode | undefined)[]
+	> = new WeakMap();
 
 	/**
 	 * The output loader takes care of loading the outputs of a session, storing them and returning stored or newly loaded nodes.
@@ -63,8 +84,94 @@ export class OutputLoader {
 	 */
 	constructor(private readonly _outputManager: OutputManager) {}
 
-	public set reloadSdtf(value: boolean) {
-		this._reloadSdtf = value;
+	/** @internal Whether the sdTF data of the output node was loaded. */
+	public hasSdtf(node: ITreeNode): boolean {
+		return this._sdtfAttached.has(node);
+	}
+
+	/** @internal Marks the output node as having its sdTF data. */
+	public markSdtf(node: ITreeNode): void {
+		this._sdtfAttached.add(node);
+	}
+
+	/**
+	 * @internal The content of the output as it was when the node was created.
+	 * Late loads of sdTF use it, never the live output (its version and
+	 * content change in place).
+	 */
+	public getSnapshot(node: ITreeNode): IOutputSnapshot | undefined {
+		return this._snapshots.get(node);
+	}
+
+	/**
+	 * @internal Loads the sdTF contents of a snapshot, for a late load of sdTF.
+	 *
+	 * @param snapshot the snapshot of the output node
+	 * @returns the loaded wrappers with the index of their content
+	 */
+	public async loadSdtfContents(
+		snapshot: IOutputSnapshot,
+	): Promise<{index: number; node: ITreeNode}[]> {
+		const loadContent = this._globalAccessObjects.loadContent;
+		if (!loadContent) return [];
+
+		const info = snapshot.outputInfo;
+		return Promise.all(
+			snapshot.sdtfContents.map(({index, content}) =>
+				loadContent(
+					content,
+					{
+						id: info.id,
+						name: info.name,
+						displayname: info.displayname,
+						version: snapshot.version,
+					},
+					this._outputManager.jwtToken,
+					info.id + "_" + snapshot.version + "_" + index,
+					this._outputManager.sessionId,
+				).then((node) => ({index, node})),
+			),
+		);
+	}
+
+	/**
+	 * @internal Adds the loaded sdTF wrappers to an output node. The data goes
+	 * onto the nodes of the glTF wrappers of the output, in place. With several
+	 * glTF contents, chunks are matched in every one of them; the overview and
+	 * nodes without a match go onto the first one with a scene. An output without glTF
+	 * content, or whose glTF wrappers have no scene, keeps the sdTF wrapper as a child (data-only output).
+	 *
+	 * @param outputNode the output node, it needs a snapshot
+	 * @param sdtfWrappers the loaded sdTF wrappers with the index of their content
+	 */
+	public attachSdtfWrappers(
+		outputNode: ITreeNode,
+		sdtfWrappers: {index: number; node: ITreeNode}[],
+	): void {
+		const formats = this._snapshots.get(outputNode)?.formats;
+		if (!formats || sdtfWrappers.length === 0) return;
+		const children = this._contentChildren.get(outputNode) ?? [];
+		this._contentChildren.set(outputNode, children);
+		const gltfWrappers: ITreeNode[] = [];
+		for (let i = 0; i < formats.length; i++) {
+			const child = children[i];
+			if (child && (formats[i] === "glb" || formats[i] === "gltf"))
+				gltfWrappers.push(child);
+		}
+
+		// glTF wrappers without a scene have no node to carry the data: treat
+		// the output like a data-only output, the sdTF wrapper stays a child
+		const hasScene = gltfWrappers.some((w) => w.children.length > 0);
+
+		for (const {index, node} of sdtfWrappers) {
+			if (!hasScene) {
+				outputNode.addChild(node);
+				children[index] = node;
+			} else {
+				attachSdtf(gltfWrappers, node);
+			}
+		}
+		this.markSdtf(outputNode);
 	}
 
 	public getCurrentOutputVersions(): {[key: string]: string} {
@@ -168,12 +275,16 @@ export class OutputLoader {
 		const outputInfo: {
 			[key: string]: {
 				version: string;
-				contentFormat: string[];
 				material?: string;
 			};
 		} = {};
 		const promises: Promise<ITreeNode>[] = [];
-		const promisesNodes: ISessionTreeNode[] = [];
+		// parallel to the promises: the output node, content index and format
+		const promisesInfo: {
+			node: ISessionTreeNode;
+			index: number;
+			format: string;
+		}[] = [];
 		let maxDelay = 0;
 		let changeOfMaterialDatabase = false;
 		const createdNow = new Set<ITreeNode>();
@@ -230,24 +341,11 @@ export class OutputLoader {
 			outputInfo[outputID] = {
 				version: outputs[outputID].version,
 				material: outputs[outputID].material,
-				contentFormat: outputs[outputID].content
-					? outputs[outputID].content!.map((c) => c.format)
-					: [],
 			};
 
 			currentNodes[outputID] = {};
 			if (!this._loadedOutputNodes[outputID])
 				this._loadedOutputNodes[outputID] = {};
-
-			if (this._reloadSdtf && outputs[outputID].content) {
-				const sdtfContents = outputs[outputID].content?.filter(
-					(c) => c.format === "sdtf",
-				);
-				if (sdtfContents && sdtfContents.length > 0)
-					delete this._loadedOutputNodes[outputID][
-						outputInfo[outputID].version
-					];
-			}
 
 			if (outputsFreeze[outputID]) {
 				currentNodes[outputID][outputInfo[outputID].version] =
@@ -268,6 +366,26 @@ export class OutputLoader {
 				);
 				currentNodes[outputID][outputInfo[outputID].version].data.push(
 					new SessionOutputData(outputs[outputID]),
+				);
+				// the node's own content: the live output changes in place
+				const snapshotContent = outputs[outputID].content ?? [];
+				this._snapshots.set(
+					currentNodes[outputID][outputInfo[outputID].version],
+					{
+						version: outputInfo[outputID].version,
+						formats: snapshotContent.map((c) => c.format),
+						sdtfContents: snapshotContent.flatMap(
+							(content, index) =>
+								content.format === "sdtf"
+									? [{index, content}]
+									: [],
+						),
+						outputInfo: {
+							id: outputs[outputID].id,
+							name: outputs[outputID].name,
+							displayname: outputs[outputID].displayname,
+						},
+					},
 				);
 				if (outputs[outputID].content) {
 					for (
@@ -310,11 +428,13 @@ export class OutputLoader {
 									this._outputManager.sessionId,
 								),
 							);
-						promisesNodes.push(
-							currentNodes[outputID][
+						promisesInfo.push({
+							node: currentNodes[outputID][
 								outputInfo[outputID].version
 							],
-						);
+							index: i,
+							format: outputs[outputID].content![i].format,
+						});
 					}
 				}
 			} else {
@@ -340,8 +460,38 @@ export class OutputLoader {
 		listenerTokens.forEach((t) => this._eventEngine.removeListener(t));
 
 		// all promises are resolved, await in the next lines is just for structural purposes
-		for (let i = 0; i < promises.length; i++)
-			promisesNodes[i].addChild(await promises[i]);
+		const loadedByNode = new Map<
+			ISessionTreeNode,
+			{index: number; format: string; node: ITreeNode}[]
+		>();
+		for (let i = 0; i < promises.length; i++) {
+			const info = promisesInfo[i];
+			const list = loadedByNode.get(info.node) ?? [];
+			list.push({
+				index: info.index,
+				format: info.format,
+				node: await promises[i],
+			});
+			loadedByNode.set(info.node, list);
+		}
+
+		// The non-sdTF wrappers are the children of the output node, in content
+		// order. The sdTF data goes onto the glTF wrapper instead of becoming a
+		// second tree, or stays a child for an output without glTF content.
+		for (const [outputNode, list] of loadedByNode) {
+			const children: (ITreeNode | undefined)[] = [];
+			const sdtfWrappers: {index: number; node: ITreeNode}[] = [];
+			for (const {index, format, node} of list) {
+				if (format === "sdtf") {
+					sdtfWrappers.push({index, node});
+				} else {
+					outputNode.addChild(node);
+					children[index] = node;
+				}
+			}
+			this._contentChildren.set(outputNode, children);
+			this.attachSdtfWrappers(outputNode, sdtfWrappers);
+		}
 
 		// the output nodes of the result, none of them is moved
 		const outputNodes: {[key: string]: ISessionTreeNode} = {};
@@ -363,32 +513,6 @@ export class OutputLoader {
 			this._lastOutputNodes[outputID] = {};
 			this._lastOutputNodes[outputID][outputInfo[outputID].version] =
 				currentNodes[outputID][outputInfo[outputID].version];
-		}
-
-		for (const outputID in outputInfo) {
-			if (!currentNodes[outputID][outputInfo[outputID].version]) continue;
-			if (
-				currentNodes[outputID][outputInfo[outputID].version].children
-					.length > 1
-			) {
-				for (
-					let i = 0, len = outputInfo[outputID].contentFormat!.length;
-					i < len;
-					i++
-				) {
-					if (
-						outputInfo[outputID].contentFormat[i] === "sdtf" &&
-						this._outputManager.loadSdtf === true
-					) {
-						this.mergeContentNodes(
-							currentNodes[outputID][
-								outputInfo[outputID].version
-							],
-						);
-						break;
-					}
-				}
-			}
 		}
 
 		// we assign materials if there are any in the output
@@ -560,15 +684,19 @@ export class OutputLoader {
 						sessionOutputData.responseOutput.content;
 					if (sessionOutputContent === undefined) continue;
 
+					// the child per content index: a skipped or attached sdTF
+					// content is not a child, so the indexes of `children` shift
+					const contentChildren =
+						this._contentChildren.get(outputNode) ??
+						outputNode.children;
 					const materialNodes = [];
 					const geometryNodes = [];
 					for (let i = 0; i < sessionOutputContent.length; i++) {
+						const child = contentChildren[i];
 						if (sessionOutputContent[i].format === "material") {
-							if (outputNode.children[i])
-								materialNodes.push(outputNode.children[i]);
+							if (child) materialNodes.push(child);
 						} else {
-							if (outputNode.children[i])
-								geometryNodes.push(outputNode.children[i]);
+							if (child) geometryNodes.push(child);
 						}
 					}
 
@@ -591,44 +719,5 @@ export class OutputLoader {
 				}
 			}
 		}
-	}
-
-	private mergeContentNodes(node: ISessionTreeNode) {
-		if (!(node.children.length > 1)) return;
-
-		const children = [];
-		while (node.children.length > 0) {
-			children.push(...node.children[0].children);
-			node.removeChild(node.children[0]);
-		}
-
-		const mergeNodes = (node1: ITreeNode, node2: ITreeNode) => {
-			for (let i = 0; i < node1.data.length; i++)
-				node2.data.push(node1.data[i]);
-
-			for (let i = 0; i < node1.children.length; i++) {
-				let childNode;
-				for (let j = 0; j < node2.children.length; j++) {
-					if (node1.children[i].name === node2.children[j].name) {
-						childNode = node2.children[j];
-						break;
-					}
-				}
-				if (!childNode) {
-					childNode = new TreeNode(node1.children[i].name);
-					childNode.originalName =
-						node1.children[i].originalName ||
-						node1.children[i].name;
-					node2.addChild(childNode);
-				}
-
-				mergeNodes(node1.children[i], childNode);
-			}
-		};
-
-		const newChild = new TreeNode("content_array");
-		node.addChild(newChild);
-		for (let i = 0; i < children.length; i++)
-			mergeNodes(children[i], newChild);
 	}
 }

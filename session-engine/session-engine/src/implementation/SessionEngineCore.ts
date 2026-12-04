@@ -205,9 +205,24 @@ export class SessionEngineCore {
 		this._loadSdtf = value;
 		if (this._initialized === true && this._loadSdtf === true) {
 			(async () => {
-				this._outputManager.reloadSdtf = true;
-				await this._outputManager.updateOutputs();
-				this._outputManager.reloadSdtf = false;
+				try {
+					await this._outputManager.attachSdtf();
+				} catch (e) {
+					// Like loadOutputs: handleError refreshes the JWT or re-inits the
+					// session, then the load runs once more. What it rethrows was
+					// reported already (SESSION_ERROR); the event still fires.
+					try {
+						await this._utilsManager.handleError(e, false);
+						try {
+							await this._outputManager.attachSdtf();
+						} catch (e2) {
+							await this._utilsManager.handleError(e2, true);
+						}
+					} catch {
+						/* handleError already reported it */
+					}
+				}
+				if (this.closed) return;
 				this._eventEngine.emitEvent(
 					EVENTTYPE.SESSION.SESSION_SDTF_DELAYED_LOADED,
 					{sessionId: this.id},

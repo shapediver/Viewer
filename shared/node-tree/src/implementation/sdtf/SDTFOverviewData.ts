@@ -23,6 +23,11 @@ export class SDTFOverviewData
 
 	// #endregion Constructors (1)
 
+	/** @internal sdTF data is not drawn by WebGL: no change kind. */
+	public get changeKind(): undefined {
+		return undefined;
+	}
+
 	// #region Public Accessors (1)
 
 	public get overview(): ISDTFOverview {
