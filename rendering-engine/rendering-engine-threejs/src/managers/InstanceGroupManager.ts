@@ -270,6 +270,9 @@ export class InstanceGroupManager {
 				: false;
 			instancedMesh.renderOrder = geometry.renderOrder;
 			instancedMesh.userData.instanceHash = instanceHash;
+			// Renderer type the shared material was built for; a switch
+			// rebuilds it. Read by the loader for every occurrence.
+			instancedMesh.userData.rendererType = this._renderingEngine.type;
 			instancedMesh.userData.instanceNodes = [] as (
 				| ITreeNode
 				| undefined
@@ -310,6 +313,16 @@ export class InstanceGroupManager {
 			this._renderingEngine.renderingManager.requestCompile(
 				instancedMesh,
 			);
+		} else if (material && group.defaultMesh.material !== material) {
+			// renderer type switch: the loader built a material for the new
+			// type and tracks it after this call
+			this._setGroupMaterial(group, material, false);
+			group.defaultMesh.userData.rendererType =
+				this._renderingEngine.type;
+			group.sharedMaterialId = geometry.material?.id;
+			group.defaultMesh.receiveShadow = !(material instanceof GemMaterial)
+				? geometry.receiveShadow
+				: false;
 		}
 
 		const geometryId = geometry.id;
@@ -591,37 +604,10 @@ export class InstanceGroupManager {
 			(group) => group.instanceHash === instanceHash,
 		);
 		groups.forEach((group, index) => {
-			const groupMaterial = index === 0 ? material : material.clone();
-			this._renderingEngine.renderingManager.noteMaterialSwap(
-				group.defaultMesh.castShadow,
-				group.defaultMesh.material,
-				groupMaterial,
+			this._setGroupMaterial(
+				group,
+				index === 0 ? material : material.clone(),
 			);
-			group.sharedMaterialSourceUuid = material.userData
-				.sourceMaterialUuid as string | undefined;
-			this._disposeMaterial(group.defaultMesh.material as THREE.Material);
-			group.defaultMesh.material = groupMaterial;
-			this._trackMaterial(
-				groupMaterial,
-				`gpu-instance/${group.groupKey}`,
-			);
-			group.defaultMesh.material.needsUpdate = true;
-			this._renderingEngine.renderingManager.requestCompile(
-				group.defaultMesh,
-			);
-			group.effectMeshes.forEach((mesh) => {
-				if (mesh.userData.hasMaterialOverride) return;
-				this._disposeMaterial(mesh.material as THREE.Material);
-				mesh.material = groupMaterial.clone();
-				this._trackMaterial(
-					mesh.material as THREE.Material,
-					`gpu-instance/${group.groupKey}/${[
-						...mesh.userData.effectKeys,
-					].join("|")}`,
-				);
-				(mesh.material as THREE.Material).needsUpdate = true;
-				this._renderingEngine.renderingManager.requestCompile(mesh);
-			});
 		});
 	}
 
@@ -1932,6 +1918,45 @@ export class InstanceGroupManager {
 		this._renderingEngine.geometryLoader.removeFromPrimitiveCache(
 			group.primitiveCacheKey,
 		);
+	}
+
+	/** Swap the shared material of a group and of its non-override effect meshes. */
+	private _setGroupMaterial(
+		group: InstanceGroup,
+		groupMaterial: THREE.Material,
+		track = true,
+	): void {
+		this._renderingEngine.renderingManager.noteMaterialSwap(
+			group.defaultMesh.castShadow,
+			group.defaultMesh.material,
+			groupMaterial,
+		);
+		group.sharedMaterialSourceUuid = groupMaterial.userData
+			.sourceMaterialUuid as string | undefined;
+		this._disposeMaterial(group.defaultMesh.material as THREE.Material);
+		group.defaultMesh.material = groupMaterial;
+		if (track)
+			this._trackMaterial(
+				groupMaterial,
+				`gpu-instance/${group.groupKey}`,
+			);
+		group.defaultMesh.material.needsUpdate = true;
+		this._renderingEngine.renderingManager.requestCompile(
+			group.defaultMesh,
+		);
+		group.effectMeshes.forEach((mesh) => {
+			if (mesh.userData.hasMaterialOverride) return;
+			this._disposeMaterial(mesh.material as THREE.Material);
+			mesh.material = groupMaterial.clone();
+			this._trackMaterial(
+				mesh.material as THREE.Material,
+				`gpu-instance/${group.groupKey}/${[
+					...mesh.userData.effectKeys,
+				].join("|")}`,
+			);
+			(mesh.material as THREE.Material).needsUpdate = true;
+			this._renderingEngine.renderingManager.requestCompile(mesh);
+		});
 	}
 
 	private _trackMaterial(material: THREE.Material, cacheKey: string): void {

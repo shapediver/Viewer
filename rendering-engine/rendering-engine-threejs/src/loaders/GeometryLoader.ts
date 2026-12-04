@@ -200,13 +200,18 @@ export class GeometryLoader implements ILoader {
 			useMorphNormals: false,
 		};
 		// Only build the shared batch material when the group does not exist
-		// yet — an unused clone would leak on every re-conversion.
+		// yet or was built for another renderer type (the first re-loaded
+		// occurrence after a switch rebuilds it, the rest see a matching
+		// type) — an unused clone would leak on every re-conversion.
 		// The base color moves into the per-instance color, so the batch
 		// material is whitened — but only when actual material data supplied
 		// that color. The fallback default material keeps its own color, and
 		// the instance colors stay at neutral white.
 		let material: THREE.Material | undefined;
-		if (!existingMesh) {
+		if (
+			!existingMesh ||
+			existingMesh.userData.rendererType !== renderingEngine.type
+		) {
 			const loadedMaterial = this._renderingEngine.materialLoader.load(
 				incomingMaterialData || geometry,
 				materialSettings,
@@ -216,12 +221,6 @@ export class GeometryLoader implements ILoader {
 				: loadedMaterial.clone();
 			material.userData.sourceMaterialUuid = loadedMaterial.uuid;
 			material.needsUpdate = false;
-			this._renderingEngine.materialLoader.trackMaterial(
-				"gpu-instance/" + groupKey,
-				material,
-				incomingMaterialData,
-				materialSettings,
-			);
 		}
 
 		// Delegate to InstanceGroupManager
@@ -232,6 +231,15 @@ export class GeometryLoader implements ILoader {
 			material,
 			groupKey,
 		);
+		// Tracked after addNode: a replaced group material is released under
+		// the same cache key first.
+		if (material)
+			this._renderingEngine.materialLoader.trackMaterial(
+				"gpu-instance/" + groupKey,
+				material,
+				incomingMaterialData,
+				materialSettings,
+			);
 
 		// Apply/remove the per-occurrence interaction material.
 		const occurrenceEffect = geometry.effectMaterialFor(parentNode.id);
