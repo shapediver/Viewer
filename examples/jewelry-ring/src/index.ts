@@ -190,6 +190,16 @@ const VIEWPORT_SETTERS: {
 	renderScale: (v, value) => (v.renderScaleWhileMoving = Number(value)),
 	renderScaleFilter: (v, value) =>
 		(v.renderScaleFilter = value as "bilinear" | "bicubic" | "sharp"),
+	// the scale steps down while moving frames are slow (SS-10743)
+	renderScaleMin: (v, value) => (v.renderScaleWhileMovingMin = Number(value)),
+	// no six drawings in the first still frame (SS-10743, SS-10767)
+	settleSpread: (v, value) =>
+		(v.settleReflectionsOverFrames = value as boolean),
+	// the damping ends at this many pixels per frame instead of coasting
+	// about a second further below a pixel (SS-10743)
+	dampingStopPixels: (v, value) => {
+		if (v.camera) v.camera.dampingStopPixels = Number(value);
+	},
 	maxRenderingSize: (v, value) => {
 		const [width, height] = String(value).split("x").map(Number);
 		v.maximumRenderingSize = {width, height};
@@ -320,13 +330,6 @@ const VIEWPORT_SETTERS: {
 		(<SDV.IPerspectiveCameraApi>viewport.camera).fov = 25;
 	// the ring turns as far per mouse movement as in the reference
 	if (viewport.camera) viewport.camera.rotationSpeed = 2;
-	// The damping ends at half a pixel per frame instead of coasting about a
-	// second further below a pixel, so the still image starts sooner (SS-10743).
-	// `?dampingStopPixels=0` restores the full damping.
-	if (viewport.camera)
-		viewport.camera.dampingStopPixels = Number(
-			urlParameters.get("dampingStopPixels") ?? 0.5,
-		);
 
 	// Comparison shots, selected with `?shot=<name>` or the camera buttons of
 	// the panel. They are defined relative to the bounding box of the ring

@@ -10,49 +10,48 @@ import {collectErrors, openScenePage} from "../rendering-options/scene";
  * during which the still image cannot start.
  */
 
-/** Drags the camera, then returns the ms from the release to CAMERA_END. */
+/**
+ * Drags the camera, then returns the ms from the release to CAMERA_END.
+ * The page runs on Playwright's clock, which also drives the animation
+ * frames: the coasting is timed in page time, 16 ms per frame, however long
+ * a frame takes to draw (a software renderer needs about a second).
+ */
 const dragAndCoast = async (page: Page, stopPixels: number) => {
-	// a software renderer draws a frame of this scene in about a second: too
-	// few frames to time the coasting
-	test.skip(
-		await page.evaluate(() => {
-			const gl = document.createElement("canvas").getContext("webgl2");
-			const info = gl?.getExtension("WEBGL_debug_renderer_info");
-			const renderer =
-				gl && info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : "";
-			return /swiftshader|llvmpipe|software/i.test(String(renderer));
-		}),
-		"needs a GPU: the coasting is timed in frames",
-	);
 	await page.evaluate(async (value) => {
 		const w = <any>window;
 		w.viewer.camera.dampingStopPixels = value;
 		await w.viewer.camera.set([0, 0.325, 1.3], [0, 0, 0], {duration: 0});
 		await w.rendered();
+		w.cameraEnd = undefined;
+		const token = w.SDV.addListener(
+			w.SDV.EVENTTYPE.CAMERA.CAMERA_END,
+			() => {
+				w.SDV.removeListener(token);
+				w.cameraEnd = performance.now();
+			},
+		);
 	}, stopPixels);
+	const now = await page.evaluate(() => Date.now());
+	await page.clock.pauseAt(now + 1000);
 	const box = (await page.locator("#canvas").boundingBox())!;
 	const x = box.x + box.width / 2;
 	const y = box.y + box.height / 2;
 	await page.mouse.move(x, y);
 	await page.mouse.down();
-	for (let step = 1; step <= 20; step++)
+	for (let step = 1; step <= 20; step++) {
 		await page.mouse.move(x + step * 8, y);
-	await page.evaluate(() => {
-		const w = <any>window;
-		w.cameraEnd = new Promise<number>((resolve) => {
-			const token = w.SDV.addListener(
-				w.SDV.EVENTTYPE.CAMERA.CAMERA_END,
-				() => {
-					w.SDV.removeListener(token);
-					resolve(performance.now());
-				},
-			);
-		});
-	});
+		await page.clock.runFor(16);
+	}
 	const released = await page.evaluate(() => performance.now());
 	await page.mouse.up();
-	const ended = await page.evaluate(() => (<any>window).cameraEnd);
-	return ended - released;
+	let ended: number | undefined;
+	for (let waited = 0; waited < 4000 && ended === undefined; waited += 48) {
+		await page.clock.runFor(48);
+		ended = await page.evaluate(() => (<any>window).cameraEnd);
+	}
+	await page.clock.resume();
+	expect(ended, "CAMERA_END after the drag").toBeDefined();
+	return ended! - released;
 };
 
 test.describe("Camera damping that ends below a pixel", () => {
@@ -75,6 +74,15 @@ test.describe("Camera damping that ends below a pixel", () => {
 		const page = await openScenePage(browser);
 		try {
 			const errors = collectErrors(page);
+			await page.clock.install();
+			// few pixels per frame; the damping counts pixels of the canvas
+			// on screen (CSS size), which stays 640x480
+			await page.evaluate(() => {
+				(<any>window).viewer.maximumRenderingSize = {
+					width: 64,
+					height: 48,
+				};
+			});
 			const full = await dragAndCoast(page, 0);
 			const early = await dragAndCoast(page, 0.5);
 			// the default damping (0.1 per frame) coasts 60 to 80 frames down
