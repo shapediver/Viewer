@@ -1073,6 +1073,21 @@ export class ViewportApi implements IViewportApi {
 
 	/**
 	 * @internal
+	 * Draw the instances of opaque GPU-instanced meshes nearest first
+	 * (SS-10489). On by default; off keeps the slot order they have. For A/B
+	 * runs and tests. Not part of the public API and subject to change
+	 * without notice.
+	 */
+	public get instanceDepthOrder(): boolean {
+		return this.#renderingEngine.instanceDepthOrder;
+	}
+
+	public set instanceDepthOrder(value: boolean) {
+		this.#renderingEngine.instanceDepthOrder = value;
+	}
+
+	/**
+	 * @internal
 	 * GPU instancing for this viewport. On by default. Turning it back on scans
 	 * already-loaded geometry so a later conversion can batch it. Not part of
 	 * the public API and subject to change without notice.
@@ -1084,6 +1099,7 @@ export class ViewportApi implements IViewportApi {
 			instanceCount: number;
 			effectMeshCount: number;
 			drawCallCount: number;
+			depthOrderSorts: number;
 		};
 	} {
 		const manager = this.#renderingEngine.instanceGroupManager;

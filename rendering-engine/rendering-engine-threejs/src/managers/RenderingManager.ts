@@ -29,6 +29,7 @@ import {RenderPass} from "postprocessing";
 import * as Stats from "stats.js";
 import * as THREE from "three";
 import {GemMaterial} from "../materials/GemMaterial";
+import {shadowShapeKey} from "../materials/shadowShape";
 import {renderInScope} from "../objects/SDObject";
 import {RenderingEngine} from "../RenderingEngine";
 import {
@@ -43,6 +44,7 @@ import {SSAARenderPass} from "./postprocessing/SSAARenderPass";
 import {SSREffect} from "./postprocessing/ssr/SSREffect";
 import {StillFrameAccumulator} from "./postprocessing/StillFrameAccumulator";
 import {updateMorphWeights} from "./sceneTree/SceenTreeManagerUtils";
+import {SHADOW_MAP_CHANNEL_INDICES} from "./sceneTree/sceneState";
 import {SceneTreeManager} from "./SceneTreeManager";
 
 /** Objects waiting for a compile at which the set is first pruned. */
@@ -236,6 +238,13 @@ export class RenderingManager implements IManager {
 	private _beautyShadowState?: [number, number];
 	private _updateShadowMapInNextRender: boolean = false;
 	/**
+	 * SS-10566: the largest revision of a shadow map channel
+	 * (SHADOW_MAP_CHANNELS) that a shadow map redraw was requested for.
+	 */
+	private _shadowMapRevision = 0;
+	/** SS-10566: rises on every redraw of the shadow map. */
+	private _shadowMapVersion = 0;
+	/**
 	 * SS-10553: "moving" from CAMERA_START, "stopping" after CAMERA_END until
 	 * the beauty rendering starts. Both count as a moving camera.
 	 */
@@ -413,9 +422,13 @@ export class RenderingManager implements IManager {
 		renderer.shadowMap.type = THREE.BasicShadowMap;
 		renderer.shadowMap.autoUpdate = false;
 		renderer.localClippingEnabled = true;
-		// Performance: Disable object sorting to save CPU cycles per frame
-		// Objects are sorted by material/program by default which is usually sufficient
-		renderer.sortObjects = false;
+		// SS-10489: three.js sorts the draws by renderOrder, then (opaque
+		// only) material, then depth (opaque near to far, transparent far
+		// to near). Off, the
+		// draws followed the scene tree: renderOrder had no effect, separate
+		// transparent objects blended in tree order and the GPU shaded hidden
+		// surfaces. Batches and instanced meshes are one draw each here.
+		renderer.sortObjects = true;
 		renderer.setSize(canvas.width, canvas.height);
 		renderer.setClearColor(new THREE.Color("#ffffff"), 1);
 		this._maxTextureUnits = renderer
@@ -1409,6 +1422,7 @@ export class RenderingManager implements IManager {
 			this._renderingEngine.renderer.shadowMap.type =
 				THREE.BasicShadowMap;
 			this._renderingEngine.renderer.shadowMap.needsUpdate = true;
+			this._shadowMapVersion++;
 			this._renderingEngine.materialLoader.updateMaterials();
 
 			this._eventEngine.addListener(
@@ -1505,6 +1519,34 @@ export class RenderingManager implements IManager {
 	}
 
 	/**
+	 * SS-10566: rises on every redraw of the shadow map, for example to
+	 * restart an accumulation that depends on it.
+	 *
+	 * @internal
+	 */
+	public get shadowMapVersion(): number {
+		return this._shadowMapVersion;
+	}
+
+	/**
+	 * SS-10566: an object now draws `after` instead of `before`. The shadow
+	 * map is drawn again if the object casts a shadow and the swap changes
+	 * the shadow's shape (not for a color change).
+	 */
+	public noteMaterialSwap(
+		castShadow: boolean,
+		before: THREE.Material | THREE.Material[] | null | undefined,
+		after: THREE.Material | THREE.Material[] | null | undefined,
+	): void {
+		if (
+			castShadow &&
+			before !== after &&
+			shadowShapeKey(before) !== shadowShapeKey(after)
+		)
+			this.updateShadowMap();
+	}
+
+	/**
 	 * Rebuild materials only when the shadow map is actually switched on or off.
 	 * Camera start/stop and the beauty fade keep BasicShadowMap and must not
 	 * come through here.
@@ -1554,9 +1596,25 @@ export class RenderingManager implements IManager {
 		} as IViewportSceneStateEvent);
 	}
 
+	/**
+	 * SS-10566: requests a shadow map redraw when a change that can move a
+	 * shadow (SHADOW_MAP_CHANNELS) was applied since the last request. The
+	 * request stays until a frame is painted.
+	 */
+	private checkShadowMapRevisions(): void {
+		const revisions = this._renderingEngine.sceneTreeManager.revisionValues;
+		let revision = this._shadowMapRevision;
+		for (let i = 0; i < SHADOW_MAP_CHANNEL_INDICES.length; i++)
+			if (revisions[SHADOW_MAP_CHANNEL_INDICES[i]] > revision)
+				revision = revisions[SHADOW_MAP_CHANNEL_INDICES[i]];
+		if (revision === this._shadowMapRevision) return;
+		this._shadowMapRevision = revision;
+		this._updateShadowMapInNextRender = true;
+	}
+
 	private activateBeautyRenderShaders() {
+		// SS-10566: the shadow map does not depend on the camera or the fade
 		this._renderingEngine.renderer.shadowMap.type = THREE.BasicShadowMap;
-		this._renderingEngine.renderer.shadowMap.needsUpdate = true;
 		// Fade starts at the hard-shadow end of the blend. setShaderProperties
 		// advances the same uniforms; new materials read the stored weight.
 		this._renderingEngine.materialLoader.updateSoftShadow(
@@ -1596,7 +1654,6 @@ export class RenderingManager implements IManager {
 			);
 			const sceneChanges =
 				this._renderingEngine.sceneTreeManager.takeSceneChanges();
-			this.updateShadowMap();
 			this._animationEngine.updateAnimationData(sceneChanges);
 			this.render();
 			this._eventEngine.emitEvent(EVENTTYPE_VIEWPORT.VIEWPORT_UPDATED, {
@@ -1666,6 +1723,7 @@ export class RenderingManager implements IManager {
 		}
 
 		// animation loop - part 4: evaluating state
+		this.checkShadowMapRevisions();
 		const states = this.evaluateRenderingState();
 
 		// The post-processing was switched on or off since the last compile,
@@ -1739,8 +1797,6 @@ export class RenderingManager implements IManager {
 		// A draw would wait for programs that are still compiling. Keep the
 		// frame that is on screen (or the logo) until they are ready.
 		const compiling = !this.shadersCompiled();
-		if (compiling && states.updateShadowMap)
-			this._updateShadowMapInNextRender = true;
 
 		// toggle the blurring
 		this.toggleBusyMode(states.busyMode);
@@ -1829,6 +1885,9 @@ export class RenderingManager implements IManager {
 		// while the finished beauty frame is still the one on screen.
 		this.applyInteractiveShaders();
 
+		// SS-10566: a request waits for a frame that draws the map. One made
+		// after evaluateRenderingState read it waits for the next frame.
+		if (states.updateShadowMap) this._updateShadowMapInNextRender = false;
 		this.paintFrame(
 			deltaTime,
 			{
@@ -1876,6 +1935,7 @@ export class RenderingManager implements IManager {
 		} = this.calculateSize();
 		if (!(width > 0) || !(height > 0)) return;
 
+		this.checkShadowMapRevisions();
 		const updateShadowMap =
 			this._runningAnimation === true ||
 			this._continuousShadowMapUpdate === true ||
@@ -2058,6 +2118,10 @@ export class RenderingManager implements IManager {
 			}
 			updateShadowMap = true;
 			this._renderingEngine.sceneTreeManager.updateTransformations();
+			// SS-10566: this frame draws the map with the rotation it just
+			// recorded; the next frame does not need to draw it for that
+			this.checkShadowMapRevisions();
+			this._updateShadowMapInNextRender = false;
 		}
 
 		// animation loop - part 10: adjust the anchor elements
@@ -2087,8 +2151,10 @@ export class RenderingManager implements IManager {
 
 		// update shadowMap if need
 		if (updateShadowMap) {
-			if (this._renderingEngine.renderer.shadowMap.enabled)
+			if (this._renderingEngine.renderer.shadowMap.enabled) {
 				this._renderingEngine.renderer.shadowMap.needsUpdate = true;
+				this._shadowMapVersion++;
+			}
 			this._renderingEngine.environmentGeometryManager.contactShadow?.render();
 		}
 
@@ -2127,6 +2193,10 @@ export class RenderingManager implements IManager {
 			this.compileForDraw(scene, camera, null, sceneDraw);
 			this._compiledFor = sceneDraw;
 		}
+		// SS-10489: instances nearest first for this frame's camera, once
+		// per frame (the passes drawn after this, such as the shadow map
+		// and the effects, reuse the order)
+		this._renderingEngine.instanceGroupManager.updateDepthOrder(camera);
 
 		const draw = () => {
 			// the uniforms are shared by all viewports, so set them for each draw
@@ -2617,7 +2687,6 @@ export class RenderingManager implements IManager {
 		}
 		this._restoreInteractiveShaders = false;
 		this._renderingEngine.renderer.shadowMap.type = THREE.BasicShadowMap;
-		this._renderingEngine.renderer.shadowMap.needsUpdate = true;
 		this._interactiveBlend = blend;
 		this._renderingEngine.materialLoader.updateSoftShadow(
 			this._lightSizeUVStart,
@@ -2709,10 +2778,9 @@ export class RenderingManager implements IManager {
 			this._runningAnimation === true ||
 			this._continuousShadowMapUpdate === true ||
 			this._updateShadowMapInNextRender === true
-		) {
-			this._updateShadowMapInNextRender = false;
+		)
+			// cleared when the frame is painted
 			updateShadowMap = true;
-		}
 
 		// special case, autorotation
 		if (this._renderingEngine.cameraEngine.camera) {

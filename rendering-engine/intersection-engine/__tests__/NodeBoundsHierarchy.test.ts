@@ -3,6 +3,7 @@ import {
 	type INodeBoundsEntry,
 	NodeBoundsHierarchy,
 } from "../src/implementation/NodeBoundsHierarchy";
+import {setPickGuards} from "../src/implementation/PickGuards";
 
 /**
  * The hierarchy reads only `id`, `parent` and `convertedObject` of a tree
@@ -343,6 +344,50 @@ describe("NodeBoundsHierarchy: instances", () => {
 			hierarchy.candidates(rayAlongZ(100, 100), {line: 1, points: 1}),
 		).toEqual([0, 1, 2, 3, 4]);
 		expect(hierarchy.instanceSlots(0)).toBeUndefined();
+	});
+
+	test("a reorder of the slots is seen while the pick guards stay valid", () => {
+		// a camera turn re-sorts the slots (SS-10489) and records no change
+		const valid = {
+			isValid: () => true,
+			markBuilt: () => {},
+			invalidate: () => {},
+		};
+		setPickGuards(VIEWPORT, () => ({bounds: valid, instances: valid}));
+		try {
+			const {mesh, entries} = instancedScene(4);
+			const hierarchy = new NodeBoundsHierarchy(VIEWPORT);
+			hierarchy.setNodes(entries);
+			const thresholds = {line: 1, points: 1};
+			expect(hierarchy.candidates(rayAlongZ(6, 0), thresholds)).toEqual([
+				3,
+			]);
+			expect(hierarchy.instanceSlots(3)).toEqual([
+				expect.objectContaining({mesh, slot: 3}),
+			]);
+			// reverse the slots, as the instance group manager does
+			const matrices = [0, 1, 2, 3].map((i) => {
+				const matrix = new THREE.Matrix4();
+				mesh.getMatrixAt(i, matrix);
+				return matrix;
+			});
+			const keys = [...mesh.userData.instanceKeys];
+			const nodes = [...mesh.userData.instanceNodes];
+			for (let i = 0; i < 4; i++) {
+				mesh.setMatrixAt(i, matrices[3 - i]);
+				mesh.userData.instanceKeys[i] = keys[3 - i];
+				mesh.userData.instanceNodes[i] = nodes[3 - i];
+			}
+			mesh.instanceMatrix.needsUpdate = true;
+			expect(hierarchy.candidates(rayAlongZ(6, 0), thresholds)).toEqual([
+				3,
+			]);
+			expect(hierarchy.instanceSlots(3)).toEqual([
+				expect.objectContaining({mesh, slot: 0}),
+			]);
+		} finally {
+			setPickGuards(VIEWPORT, undefined);
+		}
 	});
 });
 

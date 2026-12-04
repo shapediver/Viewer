@@ -1066,7 +1066,13 @@ export class GeometryLoader implements ILoader {
 		for (const object of allObjects)
 			this._renderingEngine.pulseEffectManager.clear(object);
 		geometryObjects.forEach((geometryObject) => {
+			const before = geometryObject.material;
 			this.applyMaterial(geometryObject, material);
+			this._renderingEngine.renderingManager.noteMaterialSwap(
+				geometryObject.castShadow,
+				before,
+				geometryObject.material,
+			);
 			geometryObject.receiveShadow =
 				material instanceof GemMaterial
 					? false

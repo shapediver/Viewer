@@ -1439,6 +1439,23 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 		this._renderingManager.render();
 	}
 
+	/**
+	 * Draw the instances of opaque GPU-instanced meshes nearest first
+	 * (SS-10489). Default true; false keeps the slot order they have (A/B
+	 * runs and tests).
+	 *
+	 * @internal
+	 */
+	public get instanceDepthOrder(): boolean {
+		return this._instanceGroupManager.depthOrder;
+	}
+
+	public set instanceDepthOrder(value: boolean) {
+		if (this._instanceGroupManager.depthOrder === value) return;
+		this._instanceGroupManager.depthOrder = value;
+		this._renderingManager.render();
+	}
+
 	public get shadows(): boolean {
 		return this._shadows;
 	}
@@ -2146,7 +2163,8 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 		this._sceneTreeManager.updateSceneTree(this._tree.root);
 		const sceneChanges =
 			this._sceneTreeManager.takeSceneChanges(unknownWithoutPass);
-		this._renderingManager.updateShadowMap();
+		// SS-10566: the shadow map is drawn again when a recorded change can
+		// move a shadow (RenderingManager.checkShadowMapRevisions)
 		this._animationEngine.updateAnimationData(sceneChanges);
 		this._renderingManager.render();
 		this._eventEngine.emitEvent(EVENTTYPE_VIEWPORT.VIEWPORT_UPDATED, {
