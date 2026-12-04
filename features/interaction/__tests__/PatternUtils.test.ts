@@ -16,6 +16,7 @@ jest.mock("../src/implementation/InteractionData", () => ({
 import {ChunkData, type ITreeNode, SessionOutputData} from "@shapediver/viewer";
 
 import {
+	checkNodeNameMatch,
 	gatherNodesForPattern,
 	getNodeName,
 	matchNodesWithPatterns,
@@ -28,6 +29,7 @@ type FakeNode = {
 	data: unknown[];
 	children: FakeNode[];
 	parent?: FakeNode;
+	getPath: () => string;
 };
 
 let nextId = 0;
@@ -42,6 +44,7 @@ const node = (
 		originalName,
 		data,
 		children,
+		getPath: () => (n.parent ? n.parent.getPath() + "." : "") + n.name,
 	};
 	children.forEach((c) => (c.parent = n));
 	return n;
@@ -197,4 +200,50 @@ describe("getNodeName", () => {
 		const n = node(undefined, [], [new Chunk("chunk")]);
 		expect(getNodeName(n as unknown as ITreeNode, false)).toBe("unnamed");
 	});
+});
+
+// SS-10791: sdTF data is attached to the glTF nodes, so the chunk and item
+// nodes sit below the scene node, not below `content_array`. The name
+// filters must give the same result for both shapes.
+describe("checkNodeNameMatch for the glTF tree and the old content_array tree", () => {
+	const Output = SessionOutputData as unknown as new (o: unknown) => unknown;
+	const outputData = () => new Output({id: "outId", name: "Out"});
+
+	/** output > transformation > ShapeDiverScene > chunk > item */
+	const gltfTree = () => {
+		const item = node("item");
+		const chunk = node("chunk", [item]);
+		const scene = node("ShapeDiverScene", [chunk]);
+		const transformation = node(undefined, [scene]);
+		const output = node(undefined, [transformation], [outputData()]);
+		node("session", [output]);
+		return {chunk, item};
+	};
+	/** output > content_array > chunk > item (as the old merge built it) */
+	const oldTree = () => {
+		const item = node("item");
+		const chunk = node("chunk", [item]);
+		const contentArray = node("content_array", [chunk]);
+		const output = node(undefined, [contentArray], [outputData()]);
+		node("session", [output]);
+		return {chunk, item};
+	};
+
+	const check = (n: FakeNode, name: string, strict: boolean) =>
+		checkNodeNameMatch(n as unknown as ITreeNode, name, strict);
+
+	for (const strict of [true, false]) {
+		it(`gives the same match in both trees (strict: ${strict})`, () => {
+			const trees = [gltfTree(), oldTree()];
+			const results = trees.map(({chunk, item}) => [
+				check(chunk, "chunk", strict),
+				check(item, "chunk.item", strict),
+				check(item, "item", strict),
+				check(chunk, "chunk.item", strict),
+			]);
+			expect(results[0]).toEqual(results[1]);
+			// the names of the chunk and the item match
+			expect(results[0].slice(0, 2)).toEqual([true, true]);
+		});
+	}
 });

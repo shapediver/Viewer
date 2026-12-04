@@ -24,7 +24,11 @@ import {type ISessionTreeNode} from "../../interfaces/ISessionTreeNode";
 import {commitResult} from "../commitResult";
 import {Output} from "../dto/Output";
 import {OutputDelayException} from "../OutputDelayException";
-import {type ILoadedResult, OutputLoader} from "../OutputLoader";
+import {
+	type ILoadedResult,
+	type IOutputSnapshot,
+	OutputLoader,
+} from "../OutputLoader";
 import {SessionData} from "../SessionData";
 import {SessionEngineCore} from "../SessionEngineCore";
 import {SessionTreeNode} from "../SessionTreeNode";
@@ -46,9 +50,18 @@ export class OutputManager {
 	private readonly _uuidGenerator = UuidGenerator.instance;
 
 	private _allowOutputLoading: boolean = true;
+	/** The running late load of sdTF, shared by concurrent calls. */
+	private _attachSdtfPromise?: Promise<void>;
 	private _detachedNode?: SessionTreeNode;
+	/** The running `loadOutputs` calls, awaited by `attachSdtf`. */
+	private readonly _runningLoads = new Set<Promise<unknown>>();
 	/** The output nodes the last result put into the session node. */
 	private _placedOutputNodes: {[outputId: string]: ITreeNode} = {};
+	/** The running sdTF loads by output node. */
+	private readonly _sdtfLoads = new WeakMap<
+		ITreeNode,
+		Promise<{index: number; node: ITreeNode}[]>
+	>();
 
 	constructor(sessionEngineCore: SessionEngineCore) {
 		this._outputLoader = new OutputLoader(this);
@@ -87,12 +100,133 @@ export class OutputManager {
 		return this._outputsFreeze;
 	}
 
-	public get reloadSdtf(): boolean {
-		return this._outputLoader.reloadSdtf;
+	/**
+	 * @internal Late load of sdTF: downloads the sdTF contents of the outputs
+	 * that are in the scene without them and adds their data to the nodes that
+	 * are there. No node is replaced, no output version changes. An output that
+	 * was replaced (or got its sdTF from a customization) while loading is
+	 * skipped: the customization loads the sdTF itself. A second call while a
+	 * load runs gets the promise of that load. Result loads that run at the
+	 * time of the call are awaited first (later ones see `loadSdtf` true): they load the sdTF themselves, and the nodes
+	 * are not placed before they are done.
+	 */
+	public attachSdtf(): Promise<void> {
+		if (this._attachSdtfPromise) return this._attachSdtfPromise;
+		const promise = this.waitForRunningLoads()
+			.then(() =>
+				this.loadAndAttachSdtf(
+					Object.keys(this.outputs),
+					() => this._placedOutputNodes,
+				),
+			)
+			.finally(() => {
+				if (this._attachSdtfPromise === promise)
+					this._attachSdtfPromise = undefined;
+			});
+		this._attachSdtfPromise = promise;
+		return promise;
 	}
 
-	public set reloadSdtf(value: boolean) {
-		this._outputLoader.reloadSdtf = value;
+	/**
+	 * Waits once for the `loadOutputs` calls that run now, not for later ones
+	 * (no loop, so back-to-back customizations do not hold the event back):
+	 * they start with `loadSdtf` true and load the sdTF themselves.
+	 */
+	private async waitForRunningLoads(): Promise<void> {
+		await Promise.allSettled([...this._runningLoads]);
+	}
+
+	/**
+	 * Downloads the sdTF contents of the given outputs whose node has no sdTF
+	 * data yet and attaches them to the nodes, in place. The content comes from
+	 * the snapshot of the node itself (not from the live output, which changes
+	 * in place), so the data always matches the node's version. A node that is
+	 * no longer the current one of its output after loading (`getNodes`) is
+	 * skipped. The outputs that loaded are attached even if another one failed;
+	 * then the first error is thrown (for `handleError`) and the failed output
+	 * stays unmarked. A load that runs for a node is shared by every caller.
+	 *
+	 * @param outputIds the outputs to load
+	 * @param getNodes the current output nodes, read again after loading
+	 */
+	private async loadAndAttachSdtf(
+		outputIds: string[],
+		getNodes: () => {[key: string]: ITreeNode},
+	): Promise<void> {
+		const loader = this._outputLoader;
+		const nodes = getNodes();
+		const pending = outputIds.flatMap((outputId) => {
+			const node = nodes[outputId];
+			const snapshot = node ? loader.getSnapshot(node) : undefined;
+			if (
+				!node ||
+				!snapshot ||
+				loader.hasSdtf(node) ||
+				snapshot.sdtfContents.length === 0
+			)
+				return [];
+			return [{outputId, snapshot, node}];
+		});
+		if (pending.length === 0) return;
+
+		const settled = await Promise.allSettled(
+			pending.map(async (p) => ({
+				...p,
+				wrappers: await this.loadSdtfShared(p.node, p.snapshot),
+			})),
+		);
+
+		if (this._sessionEngineCore.closed) return;
+		const current = getNodes();
+		let failure: {reason: unknown} | undefined;
+		for (const result of settled) {
+			if (result.status === "rejected") {
+				failure ??= {reason: result.reason};
+				continue;
+			}
+			const {outputId, node, wrappers} = result.value;
+			if (current[outputId] !== node || loader.hasSdtf(node)) continue;
+			loader.attachSdtfWrappers(node, wrappers);
+		}
+		if (failure) throw failure.reason;
+	}
+
+	/**
+	 * The hrefs of a content belong to a session: after a re-init the live
+	 * output has new hrefs for the same version, the snapshot the old, dead
+	 * ones. For the same version the sdTF contents come from the live output;
+	 * a different version (newer live output) never is used, the snapshot is.
+	 */
+	private withLiveHrefs(snapshot: IOutputSnapshot): IOutputSnapshot {
+		const live = this.outputs[snapshot.outputInfo.id];
+		if (!live || live.version !== snapshot.version || !live.content)
+			return snapshot;
+		const sdtfContents = snapshot.sdtfContents.map((s) => {
+			const content = live.content![s.index];
+			return content && content.format === "sdtf"
+				? {index: s.index, content}
+				: s;
+		});
+		return {...snapshot, sdtfContents};
+	}
+
+	/** Loads the sdTF of a node once, concurrent callers share the running load. */
+	private loadSdtfShared(
+		node: ITreeNode,
+		snapshot: IOutputSnapshot,
+	): Promise<{index: number; node: ITreeNode}[]> {
+		let running = this._sdtfLoads.get(node);
+		if (!running) {
+			const created = this._outputLoader
+				.loadSdtfContents(this.withLiveHrefs(snapshot))
+				.finally(() => {
+					if (this._sdtfLoads.get(node) === created)
+						this._sdtfLoads.delete(node);
+				});
+			running = created;
+			this._sdtfLoads.set(node, created);
+		}
+		return running;
 	}
 
 	/**
@@ -226,6 +360,25 @@ export class OutputManager {
 		}
 	}
 
+	/**
+	 * A result that was loaded while `loadSdtf` was still false has output
+	 * nodes without their sdTF data. If `loadSdtf` turned true meanwhile, the
+	 * data is loaded here, before the commit, so the nodes are never placed
+	 * without it. `attachSdtf` waits for this load and then skips the nodes,
+	 * because they have their data (`hasSdtf`). Call it last before the synchronous commit of
+	 * the result (after `applyMaterials`): `loadSdtf` can turn true during any
+	 * earlier await, and no await may sit between this check and the commit.
+	 * Normally no node is missing its data and nothing is awaited.
+	 */
+	private async attachMissingSdtf(result: ILoadedResult): Promise<void> {
+		if (!this.loadSdtf) return;
+		// loadAndAttachSdtf skips the nodes that have their data already
+		await this.loadAndAttachSdtf(
+			Object.keys(result.outputNodes),
+			() => result.outputNodes,
+		);
+	}
+
 	/** Material outputs and material database for a result, after the cancel check. */
 	private applyMaterials(result: ILoadedResult): Promise<void> {
 		return this._outputLoader.applyMaterials(
@@ -270,10 +423,24 @@ export class OutputManager {
 	 * @param outputs the outputs to load
 	 * @returns promise with a scene graph node
 	 */
-	public async loadOutputs(
+	public loadOutputs(
 		cancelRequest: () => boolean = () => false,
 		taskEventInfo: ITaskEventDescription,
 		retry = false,
+	): Promise<ISessionTreeNode> {
+		const running = this.runLoadOutputs(
+			cancelRequest,
+			taskEventInfo,
+			retry,
+		).finally(() => this._runningLoads.delete(running));
+		this._runningLoads.add(running);
+		return running;
+	}
+
+	private async runLoadOutputs(
+		cancelRequest: () => boolean,
+		taskEventInfo: ITaskEventDescription,
+		retry: boolean,
 	): Promise<ISessionTreeNode> {
 		this._sessionEngineCore.utilsManager.checkAvailability();
 
@@ -304,6 +471,8 @@ export class OutputManager {
 				if (cancelRequest()) return new SessionTreeNode();
 				await this.applyMaterials(result);
 				if (cancelRequest()) return new SessionTreeNode();
+				await this.attachMissingSdtf(result);
+				if (cancelRequest()) return new SessionTreeNode();
 				this._detachedNode = commitResult(
 					kept,
 					result.outputNodes,
@@ -323,6 +492,9 @@ export class OutputManager {
 			node.data.push(sessionData);
 			if (cancelRequest()) return node;
 			await this.applyMaterials(result);
+			if (cancelRequest()) return node;
+			await this.attachMissingSdtf(result);
+			if (cancelRequest()) return node;
 			this._placedOutputNodes = {...result.outputNodes};
 			this.updateExcludeViewports(node);
 			return node;

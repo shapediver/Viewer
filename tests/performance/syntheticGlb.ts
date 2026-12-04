@@ -27,6 +27,12 @@ export function syntheticGlb(options: {
 	randomJitter?: boolean;
 	/** Extra external buffers, written as data URIs after the GLB body. */
 	extraDataUriBuffers?: number;
+	/**
+	 * Names the root node (the given string) and each mesh group by its mesh
+	 * index ("0".."meshes-1"), so that an sdTF with a chunk of that name and
+	 * one item per mesh matches the tree. Without it the nodes have no names.
+	 */
+	rootName?: string;
 }): Buffer {
 	const {meshes, instancesPerMesh, gridSize} = options;
 	const vertexCount = gridSize * gridSize;
@@ -126,9 +132,16 @@ export function syntheticGlb(options: {
 		});
 	}
 
-	const nodes: object[] = [{children: [] as number[]}];
+	const named = options.rootName !== undefined;
+	const nodes: object[] = [
+		named
+			? {name: options.rootName, children: [] as number[]}
+			: {children: [] as number[]},
+	];
 	for (let m = 0; m < meshes; m++) {
-		const group = {children: [] as number[]};
+		const group = named
+			? {name: String(m), children: [] as number[]}
+			: {children: [] as number[]};
 		(nodes[0] as {children: number[]}).children.push(nodes.length);
 		nodes.push(group);
 		for (let i = 0; i < instancesPerMesh; i++) {

@@ -87,6 +87,7 @@ export class SceneTreeManager implements IManager {
 	>();
 	/** `_currentSDTFOverview` is current for the attribute visualization. */
 	private _sdtfOverviewKept = false;
+	private _sdtfLoadedToken?: string;
 	private _directionalLightData: DirectionalLight[] = [];
 	private _hiddenCamera: THREE.PerspectiveCamera =
 		new THREE.PerspectiveCamera();
@@ -250,7 +251,27 @@ export class SceneTreeManager implements IManager {
 		this._suspendSceneUpdates = value;
 	}
 
-	public init(): void {}
+	public init(): void {
+		// The late load of sdTF adds item data without a version change, so
+		// the kept overview is stale. Rebuild it now: a following
+		// `updateAttributeVisualization` hands it to the callback (SS-10791).
+		this._sdtfLoadedToken = this._eventEngine.addListener(
+			EVENTTYPE.SESSION.SESSION_SDTF_DELAYED_LOADED,
+			() => {
+				this._sdtfOverviewKept = false;
+				if (this._renderingEngine.type !== RENDERER_TYPE.ATTRIBUTES)
+					return;
+				this.collectSDTFOverview(this._tree.root);
+			},
+		);
+	}
+
+	/** Removes the event listener, on close of the viewport. */
+	public dispose(): void {
+		if (this._sdtfLoadedToken === undefined) return;
+		this._eventEngine.removeListener(this._sdtfLoadedToken);
+		this._sdtfLoadedToken = undefined;
+	}
 
 	/**
 	 * Convert the data of the scene graph node into the format of the implementation.
@@ -1276,10 +1297,13 @@ export class SceneTreeManager implements IManager {
 		// Later passes keep it, and merge it again from the overview items
 		// when one of them changes (SS-10564).
 		if (this._renderingEngine.type === RENDERER_TYPE.ATTRIBUTES) {
-			if (this._newRendererType || !this._sdtfOverviewKept) {
+			if (this._newRendererType) {
+				// The pass visits every node and records its overview items.
 				this._sdtfOverviewItems.clear();
 				this._currentSDTFOverview = createSDTFOverview(rootTreeNode);
 				this._sdtfOverviewKept = true;
+			} else if (!this._sdtfOverviewKept) {
+				this.collectSDTFOverview(rootTreeNode);
 			}
 		} else {
 			this._currentSDTFOverview = {};
@@ -1746,6 +1770,28 @@ export class SceneTreeManager implements IManager {
 		if (items) this._sdtfOverviewItems.set(treeNode.id, items);
 		else this._sdtfOverviewItems.delete(treeNode.id);
 		if (!this._newRendererType) this.mergeSDTFOverview();
+	}
+
+	/**
+	 * Records the overview items of every node below `root` and merges the
+	 * overview from them, so a later change of one item merges with the
+	 * others. Subtrees excluded from this viewport are skipped, as their
+	 * items are never refreshed or removed here.
+	 */
+	private collectSDTFOverview(root: ITreeNode): void {
+		this._sdtfOverviewItems.clear();
+		const visit = (node: ITreeNode) => {
+			if (node.excludeViewports.includes(this._viewportId)) return;
+			let items: {item: SDTFOverviewData; version: string}[] | undefined;
+			for (const d of node.data)
+				if (d instanceof SDTFOverviewData)
+					(items ??= []).push({item: d, version: d.version});
+			if (items) this._sdtfOverviewItems.set(node.id, items);
+			for (const child of node.children) visit(child);
+		};
+		visit(root);
+		this.mergeSDTFOverview();
+		this._sdtfOverviewKept = true;
 	}
 
 	/** The overview, merged from the recorded overview items. */
