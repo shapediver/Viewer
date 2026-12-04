@@ -1019,6 +1019,182 @@ export class SceneTreeManager implements IManager {
 		}
 	}
 
+	/**
+	 * Refreshes the attribute visualization of the given nodes and their
+	 * descendants. A node only gets its materials and colors applied (no
+	 * matrices, bounding boxes or children), unless the subtree of the node
+	 * needs a full `updateNode`: a node has a change not applied yet (data,
+	 * transformation, visibility, children), a geometry data item has no
+	 * converted child at its version, an `sdtf` matrix changed or is
+	 * missing, or its GPU instancing would change. All nodes get
+	 * `updateNode` when the renderer type is not `ATTRIBUTES`, the renderer
+	 * type or GPU instancing changed and `update` has not run since, or a
+	 * pass runs (`_batchDepth > 0`). When the refresh can run, a given node
+	 * that an earlier node's subtree covers is skipped. The material
+	 * batches are reconciled once at the end (at the outermost
+	 * call when nested).
+	 */
+	public updateAttributeVisualization(nodes: ITreeNode[]): void {
+		if (nodes.length === 0) return;
+		const viewportId = this._viewportId;
+		const manager = this._renderingEngine.instanceGroupManager;
+		const canRefresh =
+			this._renderingEngine.type === RENDERER_TYPE.ATTRIBUTES &&
+			!this._newRendererType &&
+			this._renderingEngine.type === this._lastRendererType &&
+			manager.enabled === this._lastInstancingEnabled &&
+			this._batchDepth === 0;
+
+		const outer = this._deferBatch;
+		this._deferBatch = true;
+		try {
+			// the nodes of the subtrees refreshed or walked so far
+			const seen = new Set<ITreeNode>();
+			// In the given order, as `updateNodes`: the last node decides the
+			// color of a geometry that several nodes share (GPU instancing).
+			for (const node of nodes) {
+				if (canRefresh) {
+					if (seen.has(node)) continue;
+					if (this.refreshAttributeMaterials(node, seen)) continue;
+				}
+				this.updateNode(
+					node,
+					node.convertedObject[viewportId] as THREE.Object3D,
+				);
+			}
+		} finally {
+			this._deferBatch = outer;
+			if (!outer && this._batchDepth === 0)
+				this._renderingEngine.materialBatchManager.rebuild();
+		}
+	}
+
+	/**
+	 * Applies the attribute materials of a node and its descendants that are
+	 * already converted (the geometry usually sits on a descendant of the node
+	 * that carries the SDTF data). Nodes in `seen` are left out, and the
+	 * nodes walked are added to it. Returns false when the node needs a full
+	 * `updateNode`: a node of the subtree is not converted yet, has a change
+	 * not applied yet (data, transformation, visibility, children), a geometry
+	 * data item has no converted child at its version, an `sdtf` matrix
+	 * changed or is missing, or its GPU instancing would change. The instancing decision
+	 * reads the pose that is drawn (no world matrices are computed). A
+	 * matrix changed in place without a setter is not seen; the next update
+	 * applies it. Materials of nodes checked before the failing one may
+	 * already be set in the data (`attributeMaterial`); `updateNode` sets
+	 * them again.
+	 */
+	private refreshAttributeMaterials(
+		root: ITreeNode,
+		seen: Set<ITreeNode>,
+	): boolean {
+		const manager = this._renderingEngine.instanceGroupManager;
+		const visited: ITreeNode[] = [];
+		const existing: {
+			node: ITreeNode;
+			geometry: GeometryData;
+			child: THREE.Object3D;
+			material: GeometryData["attributeMaterial"];
+		}[] = [];
+		const stack: ITreeNode[] = [root];
+		while (stack.length > 0) {
+			const node = stack.pop()!;
+			if (seen.has(node)) continue;
+			seen.add(node);
+			const convertedObject = node.convertedObject[this._viewportId] as
+				| SDObject
+				| undefined;
+			if (!convertedObject) return false;
+			// a change not applied yet: `updateNode` applies it
+			const applied = convertedObject.SDappliedSerial;
+			if (
+				applied === 0 ||
+				convertedObject.SDstructureVersion !== node.structureVersion ||
+				convertedObject.visible !== this.isNodeVisible(node) ||
+				changedKindsSince(node, applied) & ~MOVE_BITS
+			)
+				return false;
+			// A move recorded but already drawn (adding the `sdtf` entry records
+			// one, and `nodeMatrix` leaves that entry out) stays recorded: the
+			// next `updateNode` reports it. Any other move needs `updateNode`.
+			const moves =
+				changedKindsSince(
+					node,
+					Math.max(applied, convertedObject.SDmovesReportedSerial),
+				) & MOVE_BITS;
+			if (moves && !convertedObject.hasTransformation(node.nodeMatrix))
+				return false;
+			visited.push(node);
+			for (let i = node.children.length - 1; i >= 0; i--)
+				stack.push(node.children[i]);
+			for (const dataItem of node.data) {
+				if (!(dataItem instanceof GeometryData)) continue;
+				const child = convertedObject.children.find(
+					(c) =>
+						c.userData.SDtype === SD_DATA_TYPE.GEOMETRY &&
+						c.userData.SDid === dataItem.id &&
+						c.userData.SDversion === dataItem.version,
+				);
+				if (!child) return false;
+				const before = node.getTransformation("sdtf")?.matrix;
+				const values = before ? Array.from(before) : undefined;
+				injectAttributeData(
+					this._renderingEngine,
+					this._currentSDTFOverview,
+					node,
+					dataItem,
+				);
+				const after = node.getTransformation("sdtf")?.matrix;
+				if (!values || !after || after.length !== values.length)
+					return false;
+				for (let i = 0; i < values.length; i++)
+					if (after[i] !== values[i]) return false;
+				// an instanced child was not mirrored; a mesh child is drawn
+				// with the matrix it has
+				const shouldInstance = this.shouldUseGpuInstancing(
+					dataItem,
+					node,
+					child.userData.isInstanced
+						? false
+						: child.matrixWorld.determinant() < 0,
+				);
+				if (!!child.userData.isInstanced !== shouldInstance)
+					return false;
+				if (
+					child.userData.isInstanced &&
+					child.userData.instanceGroupKey !==
+						manager.getGroupKey(dataItem)
+				)
+					return false;
+				existing.push({
+					node,
+					geometry: dataItem,
+					child,
+					material: dataItem.attributeMaterial,
+				});
+			}
+		}
+		// The batches write no matrices here and take the marked nodes'
+		// matrices as current.
+		this._renderingEngine.materialBatchManager.refreshMaterials(() => {
+			for (const {node, geometry, child, material} of existing) {
+				// a geometry shared by nodes holds the last node's material
+				geometry.attributeMaterial = material;
+				this._renderingEngine.geometryLoader.updateGeometryMaterial(
+					geometry,
+					node,
+				);
+				this._renderingEngine.renderingManager.requestCompile(child);
+			}
+			// `updateNode` reports and marks every node it visits.
+			for (const node of visited) {
+				this._changedNodes.add(node);
+				this._renderingEngine.materialBatchManager.markNode(node);
+			}
+		});
+		return true;
+	}
+
 	public updateSceneTree(rootTreeNode: ITreeNode): void {
 		const instancingChanged =
 			this._renderingEngine.instanceGroupManager.enabled !==
@@ -1647,9 +1823,15 @@ export class SceneTreeManager implements IManager {
 		if (overviewChanged && !this._newRendererType) this.mergeSDTFOverview();
 	}
 
+	/**
+	 * `mirrored`, when given, tells whether the pose that is drawn is
+	 * mirrored and replaces the world matrix determinant (no world matrix
+	 * is computed then).
+	 */
 	private shouldUseGpuInstancing(
 		geometry: GeometryData,
 		node: ITreeNode,
+		mirrored?: boolean,
 	): boolean {
 		if (
 			!geometry.instantiable ||
@@ -1664,6 +1846,7 @@ export class SceneTreeManager implements IManager {
 		// which the instancing path does not set up.
 		if (!attributes && geometry.material instanceof MaterialGemData)
 			return false;
+		if (mirrored !== undefined) return !mirrored;
 
 		const matrix = INSTANCING_MATRIX.fromArray(this.worldMatrixOf(node));
 		const offset = geometry.instanceOffsetMatrix;
