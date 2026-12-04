@@ -249,7 +249,7 @@ export class RenderingManager implements IManager {
 	/**
 	 * SS-10743: the render scale of moving frames chosen from their frame
 	 * times, between renderScaleWhileMovingMin and renderScaleWhileMoving.
-	 * Kept from one movement to the next.
+	 * Each movement starts again at renderScaleWhileMoving.
 	 */
 	private _adaptiveScale?: number;
 	private _adaptiveScaleSamples: number[] = [];
@@ -2292,8 +2292,17 @@ export class RenderingManager implements IManager {
 					resized ||
 					updateShadowMap ||
 					hdr !== this._accumulatedInHdr
-				)
+				) {
 					accumulator.restart();
+					// SS-10743: a change during the spread settle frames
+					// starts their count again (not a shadow map that
+					// updates on every frame: the spread would never end)
+					if (
+						this._settleFramesLeft > 0 &&
+						(shadowStateChanged || resized)
+					)
+						this._settleFramesLeft = SETTLE_SPREAD_FRAMES;
+				}
 				this._accumulatedInHdr = hdr;
 				if (accumulator.count < frames) {
 					// SS-10610: the reflection noise follows the frame's place
@@ -2307,9 +2316,12 @@ export class RenderingManager implements IManager {
 					// Not when the frame before started a mean too (a shadow
 					// map that updates on every frame restarts it each time).
 					const startsMean = accumulator.count === 0;
-					// SS-10743: the settle drawings spread over frames
+					// SS-10743: the settle drawings spread over frames, only
+					// when there are reflections to settle
 					const spread =
-						this._renderingEngine.settleReflectionsOverFrames;
+						this._renderingEngine.settleReflectionsOverFrames &&
+						renderPostProcessing &&
+						this.reflectionsEffect() !== undefined;
 					if (startsMean && !this._previousFrameStartedMean) {
 						postProcessingManager.invalidateHistory();
 						this._settleFramesLeft = spread
@@ -2360,7 +2372,8 @@ export class RenderingManager implements IManager {
 					// SS-10743: the next frame starts the mean again from the
 					// reflections of this one (no new invalidation: this frame
 					// started a mean too)
-					if (this._settleFramesLeft > 0) {
+					if (!spread) this._settleFramesLeft = 0;
+					else if (this._settleFramesLeft > 0) {
 						this._settleFramesLeft--;
 						accumulator.restart();
 					}
@@ -2778,6 +2791,11 @@ export class RenderingManager implements IManager {
 		this._adaptiveScale = current;
 		if (this._cameraMotion !== "moving") {
 			this._adaptiveScaleSamples = [];
+			// each movement starts again at renderScaleWhileMoving: on a
+			// 60 Hz screen the frames never come faster than 14 ms, so a
+			// slow phase (the first drag after a load) would otherwise lower
+			// the scale for good
+			if (this._cameraMotion === "none") this._adaptiveScale = max;
 			return;
 		}
 		const samples = this._adaptiveScaleSamples;

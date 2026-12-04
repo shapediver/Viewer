@@ -735,9 +735,13 @@ export class CameraControlsLogic implements ICameraControlsLogic {
 		const pixels = this._controls.dampingStopPixels;
 		if (pixels > 0 && unitsPerPixel > 0 && isFinite(unitsPerPixel)) {
 			const threshold = Math.max(1e-5, pixels * unitsPerPixel);
-			return (
+			// at least one frame: a step already below the threshold must
+			// keep a positive duration, which the smoothing of the next
+			// input step reads (movementSmoothness)
+			return Math.max(
+				1,
 				(Math.log(threshold) - Math.log(Math.abs(value))) /
-				Math.log(damping)
+					Math.log(damping),
 			);
 		}
 		return (
