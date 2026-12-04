@@ -67,10 +67,11 @@ const customize = () => {
 
 const createEngine = (overview: ISDTFOverview = OVERVIEW) => {
 	mockListeners.length = 0;
+	const refresh = jest.fn();
 	const viewport: {visualizeAttributes?: Visualize} & Record<string, any> = {
 		createSDTFOverview: () => overview,
 		updateNode: () => {},
-		updateNodes: () => {},
+		updateAttributeVisualization: refresh,
 	};
 	const engine = new AttributeVisualizationEngine(viewport as any);
 	const visualize = (attributes?: ISDTFItemData["attributes"]) =>
@@ -78,7 +79,7 @@ const createEngine = (overview: ISDTFOverview = OVERVIEW) => {
 			OVERVIEW,
 			attributes ? ({attributes} as ISDTFItemData) : undefined,
 		).material;
-	return {engine, visualize};
+	return {engine, visualize, refresh, viewport};
 };
 
 /** Lets the engine apply the settings it scheduled. */
@@ -189,7 +190,9 @@ describe("AttributeVisualizationEngine materials (SS-10774)", () => {
 	});
 
 	test("a customization keeps the materials unless the overview changed", async () => {
-		// the scene tree of the mock is empty, so its overview is empty too
+		// explicit `values`: the overview does not matter, the materials are
+		// kept by design (the scene tree of the mock is empty, so its
+		// overview is empty too)
 		const same = createEngine({});
 		same.engine.updateAttributes([ZONE]);
 		await settle();
@@ -201,13 +204,18 @@ describe("AttributeVisualizationEngine materials (SS-10774)", () => {
 
 		// the values of a shown attribute changed: the colours are made anew
 		const changed = createEngine();
-		changed.engine.updateAttributes([ZONE]);
+		// the values come from the overview
+		changed.engine.updateAttributes([
+			{...ZONE, values: undefined} as unknown as IStringAttribute,
+		]);
 		await settle();
 		const b = changed.visualize({zone: {typeHint: "string", value: "a"}});
 		customize();
-		expect(
-			changed.visualize({zone: {typeHint: "string", value: "a"}}),
-		).not.toBe(b);
+		const after = changed.visualize({
+			zone: {typeHint: "string", value: "a"},
+		});
+		expect(after).not.toBe(b);
+		expect(after.color).not.toEqual(b.color);
 	});
 
 	test("standard materials are shared as well", async () => {
@@ -219,5 +227,219 @@ describe("AttributeVisualizationEngine materials (SS-10774)", () => {
 		const a1 = visualize({zone: {typeHint: "string", value: "a"}});
 		expect(a1).toBeInstanceOf(MaterialStandardData);
 		expect(visualize({zone: {typeHint: "string", value: "a"}})).toBe(a1);
+	});
+});
+
+describe("AttributeVisualizationEngine unchanged updates (SS-10792)", () => {
+	const zoneA = {zone: {typeHint: "string", value: "a"}};
+
+	test("an unchanged updateAttributes schedules no pass", async () => {
+		const {engine, refresh} = createEngine();
+		engine.updateAttributes([ZONE]);
+		await settle();
+		expect(refresh).toHaveBeenCalledTimes(1);
+
+		// a new array with the same content
+		engine.updateAttributes([{...ZONE}]);
+		await settle();
+		expect(refresh).toHaveBeenCalledTimes(1);
+
+		// the first call after the constructor, with the same (empty) content
+		const fresh = createEngine();
+		await settle();
+		fresh.engine.updateAttributes([]);
+		await settle();
+		expect(fresh.refresh).toHaveBeenCalledTimes(1);
+	});
+
+	test("a changed updateAttributes runs a pass", async () => {
+		const {engine, refresh} = createEngine();
+		engine.updateAttributes([ZONE]);
+		await settle();
+		engine.updateAttributes([LOAD]);
+		await settle();
+		expect(refresh).toHaveBeenCalledTimes(2);
+	});
+
+	test("the same array changed in place runs a pass", async () => {
+		const {engine, refresh} = createEngine();
+		const attributes: IStringAttribute[] = [{...ZONE}];
+		engine.updateAttributes(attributes);
+		await settle();
+		attributes[0].visualization = ATTRIBUTE_VISUALIZATION.VIRIDIS;
+		engine.updateAttributes(attributes);
+		await settle();
+		expect(refresh).toHaveBeenCalledTimes(2);
+		// and now it is applied
+		engine.updateAttributes(attributes);
+		await settle();
+		expect(refresh).toHaveBeenCalledTimes(2);
+	});
+
+	test("updateAttributes after another setter runs a pass", async () => {
+		const {engine, refresh} = createEngine();
+		engine.updateAttributes([ZONE]);
+		await settle();
+		engine.updateDefaultLayer({
+			color: "#ff0000",
+			opacity: 1,
+			enabled: true,
+		});
+		engine.updateAttributes([ZONE]);
+		await settle();
+		expect(refresh).toHaveBeenCalledTimes(2);
+
+		engine.updateDefaultMaterial(
+			new MaterialUnlitData({color: "#00ff00", opacity: 1}),
+		);
+		await settle();
+		expect(refresh).toHaveBeenCalledTimes(3);
+		engine.updateAttributes([ZONE]);
+		await settle();
+		expect(refresh).toHaveBeenCalledTimes(3);
+	});
+
+	test("items with the same layer and value get the same material", async () => {
+		const {engine, visualize} = createEngine();
+		engine.updateAttributes([LOAD]);
+		await settle();
+		const one = visualize({load: {typeHint: "double", value: 1}});
+		expect(visualize({load: {typeHint: "double", value: 1}})).toBe(one);
+		// another layer is another look
+		engine.updateLayers({
+			x: {color: "#ff0000", opacity: 0.5, enabled: true},
+		});
+		await settle();
+		const inLayer = visualize({
+			layer: {typeHint: "string", value: "x"},
+			load: {typeHint: "double", value: 1},
+		});
+		expect(inLayer.opacity).toBe(0.5);
+		expect(inLayer).not.toBe(one);
+		expect(
+			visualize({
+				layer: {typeHint: "string", value: "x"},
+				load: {typeHint: "double", value: 1},
+			}),
+		).toBe(inLayer);
+	});
+
+	test("the gradient colours did not change", async () => {
+		const {engine, visualize} = createEngine();
+		engine.updateAttributes([LOAD]);
+		await settle();
+		const load = (value: number) =>
+			visualize({load: {typeHint: "double", value}}).color;
+		expect(load(0)).toBe("rgb(0, 255, 0)");
+		expect(load(1)).toBe("#33ff33ff");
+		expect(load(2.5)).toBe("#80ff80ff");
+		expect(load(3.7)).toBe("#bdffbdff");
+		expect(load(5)).toBe("#ffffffff");
+		expect(load(8)).toBe("#ff6666ff");
+		expect(load(9.5)).toBe("#ff1a1aff");
+		expect(load(10)).toBe("#ff0000ff");
+
+		engine.updateAttributes([
+			<INumberAttribute>{
+				...LOAD,
+				visualization: ATTRIBUTE_VISUALIZATION.VIRIDIS,
+			},
+		]);
+		await settle();
+		expect(load(0)).toBe("rgb(68, 1, 84)");
+		expect(load(1)).toBe("#412c7bff");
+		expect(load(2.5)).toBe("#2d658cff");
+		expect(load(3.7)).toBe("#21898aff");
+		expect(load(5)).toBe("#25ab79ff");
+		expect(load(8)).toBe("#dbe723ff");
+		expect(load(9.5)).toBe("#fdf36bff");
+		expect(load(10)).toBe("#fdffb3ff");
+	});
+
+	test("a material whose look stays the same is kept by a pass", async () => {
+		const {engine, visualize} = createEngine();
+		engine.updateAttributes([ZONE]);
+		await settle();
+		const a = visualize({zone: {typeHint: "string", value: "a"}});
+
+		// another attribute that is not on the item: the same colour
+		engine.updateAttributes([ZONE, LOAD]);
+		await settle();
+		expect(visualize(zoneA)).toBe(a);
+
+		// another gradient: another look
+		engine.updateAttributes([
+			<IStringAttribute>{
+				...ZONE,
+				visualization: ATTRIBUTE_VISUALIZATION.VIRIDIS,
+			},
+		]);
+		await settle();
+		const viridis = visualize(zoneA);
+		expect(viridis).not.toBe(a);
+		expect(viridis.color).not.toEqual(a.color);
+	});
+
+	test("a pending pass makes the next call read the attributes again", async () => {
+		// the overview of the values is read when the attributes are set
+		const {engine, visualize} = createEngine();
+		const zone = {
+			...ZONE,
+			values: undefined,
+		} as unknown as IStringAttribute;
+		engine.updateAttributes([zone]);
+		await settle();
+
+		// the same tick: another attribute, then the applied one again; the
+		// second call must not return early (a pass is pending), or the
+		// overview lookup would stay the one of the first
+		engine.updateAttributes([LOAD]);
+		engine.updateAttributes([zone]);
+		await settle();
+
+		// "a" is the first of the zone values: the gradient start. Without
+		// the overview it would be the middle (white).
+		expect(visualize(zoneA).color).toBe("rgb(0, 255, 0)");
+	});
+
+	test("a callback replaced on the viewport is set again by the next call", async () => {
+		const {engine, viewport, refresh} = createEngine();
+		engine.updateAttributes([ZONE]);
+		await settle();
+		expect(refresh).toHaveBeenCalledTimes(1);
+
+		// something else took over the callback
+		const replacement = () => ({
+			material: new MaterialUnlitData({color: "#123456", opacity: 1}),
+		});
+		viewport.visualizeAttributes = replacement;
+		engine.updateAttributes([ZONE]);
+		await settle();
+		// a pass ran and set the engine's own callback (a new one per pass)
+		expect(refresh).toHaveBeenCalledTimes(2);
+		expect(typeof viewport.visualizeAttributes).toBe("function");
+		expect(viewport.visualizeAttributes).not.toBe(replacement);
+	});
+
+	test("a layer-only look is kept by a pass", async () => {
+		const {engine, visualize} = createEngine();
+		await settle();
+		const before = visualize();
+		// the default layer changes in a way that does not show
+		engine.updateDefaultLayer({
+			color: "#000000",
+			opacity: 1,
+			enabled: true,
+		});
+		await settle();
+		expect(visualize()).toBe(before);
+
+		engine.updateDefaultLayer({
+			color: "#123456",
+			opacity: 1,
+			enabled: true,
+		});
+		await settle();
+		expect(visualize()).not.toBe(before);
 	});
 });
