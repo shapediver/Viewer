@@ -190,6 +190,16 @@ const VIEWPORT_SETTERS: {
 	renderScale: (v, value) => (v.renderScaleWhileMoving = Number(value)),
 	renderScaleFilter: (v, value) =>
 		(v.renderScaleFilter = value as "bilinear" | "bicubic" | "sharp"),
+	// the scale steps down while moving frames are slow (SS-10743)
+	renderScaleMin: (v, value) => (v.renderScaleWhileMovingMin = Number(value)),
+	// no six drawings in the first still frame (SS-10743, SS-10767)
+	settleSpread: (v, value) =>
+		(v.settleReflectionsOverFrames = value as boolean),
+	// the damping ends at this many pixels per frame instead of coasting
+	// about a second further below a pixel (SS-10743)
+	dampingStopPixels: (v, value) => {
+		if (v.camera) v.camera.dampingStopPixels = Number(value);
+	},
 	maxRenderingSize: (v, value) => {
 		const [width, height] = String(value).split("x").map(Number);
 		v.maximumRenderingSize = {width, height};

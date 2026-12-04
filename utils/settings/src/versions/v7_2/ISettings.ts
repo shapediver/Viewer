@@ -154,6 +154,22 @@ export interface ISettings extends IGlobalSettings {
 		 */
 		renderScaleFilter: "bilinear" | "bicubic" | "sharp";
 		/**
+		 * The lowest render scale while the camera moves, 0.25 to 1. When below
+		 * `renderScaleWhileMoving`, the scale steps down by 0.1 while moving frames come slower
+		 * than about 22 ms each, and back up while they are faster than 14 ms.
+		 * 1 (or any value >= `renderScaleWhileMoving`): the scale stays at `renderScaleWhileMoving`.
+		 * Settings converted from before 7.2 use 1.
+		 */
+		renderScaleWhileMovingMin: number;
+		/**
+		 * The first frame of a still image is drawn again over the next frames until its
+		 * screen-space reflections settle, instead of six times within one frame. Removes a
+		 * 66 to 88 ms hitch at each camera stop; the still image starts about 4 frames later.
+		 * false: drawn six times in one frame.
+		 * Settings converted from before 7.2 use false.
+		 */
+		settleReflectionsOverFrames: boolean;
+		/**
 		 * The largest drawing buffer on desktop devices, in physical pixels
 		 * (after the device pixel ratio). A larger viewport is rendered at this size and scaled up.
 		 * Settings converted from before 7.2 use 1920x1080.

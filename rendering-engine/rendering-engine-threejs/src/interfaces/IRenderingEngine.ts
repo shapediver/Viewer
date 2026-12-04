@@ -23,6 +23,8 @@ export interface IRenderingEngineThreeJS extends IRenderingEngine {
 	ambientOcclusionWhileMoving: boolean;
 	renderScaleWhileMoving: number;
 	renderScaleFilter: "bilinear" | "bicubic" | "sharp";
+	renderScaleWhileMovingMin: number;
+	settleReflectionsOverFrames: boolean;
 	automaticColorAdjustment: boolean;
 	beautyRenderBlendingDuration: number;
 	beautyRenderDelay: number;

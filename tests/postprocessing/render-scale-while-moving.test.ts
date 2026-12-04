@@ -542,6 +542,83 @@ test.describe("Render scale while the camera moves", () => {
 		});
 	});
 
+	test("renderScaleWhileMovingMin defaults to 1, is validated and clamped", async ({
+		browser,
+	}) => {
+		await withScene(browser, async (page) => {
+			const result = await page.evaluate(() => {
+				const viewer = (<any>window).viewer;
+				const initial = viewer.renderScaleWhileMovingMin;
+				let rejected = false;
+				try {
+					viewer.renderScaleWhileMovingMin = "0.5";
+				} catch {
+					rejected = true;
+				}
+				viewer.renderScaleWhileMovingMin = 0.1;
+				const low = viewer.renderScaleWhileMovingMin;
+				viewer.renderScaleWhileMovingMin = 3;
+				const high = viewer.renderScaleWhileMovingMin;
+				return {initial, rejected, low, high};
+			});
+			expect(result).toEqual({
+				initial: 1,
+				rejected: true,
+				low: 0.25,
+				high: 1,
+			});
+		});
+	});
+
+	// SS-10743: each frame is held 30 ms, slower than the 22 ms limit
+	for (const min of [0.5, 1])
+		test(`slow moving frames step the scale down to renderScaleWhileMovingMin ${min}`, async ({
+			browser,
+		}) => {
+			await withScene(browser, async (page) => {
+				await setOptions(page, {scale: 0.7});
+				const canvas = await page.evaluate(async (min) => {
+					const w = <any>window;
+					const viewer = w.viewer;
+					viewer.renderScaleWhileMovingMin = min;
+					// cheap frames, also on a software renderer (the drag of
+					// `drag` needs still frames, which it does not draw)
+					viewer.maximumRenderingSize = {width: 64, height: 48};
+					await w.rendered();
+					viewer.preRenderingCallback = () => {
+						const end = performance.now() + 30;
+						while (performance.now() < end);
+					};
+					w.recorded = {down: true, moving: [], after: []};
+					return viewer.canvas.width;
+				}, min);
+				const box = (await page.locator("#canvas").boundingBox())!;
+				const x = box.x + box.width / 2;
+				const y = box.y + box.height / 2;
+				await page.mouse.move(x, y);
+				await page.mouse.down();
+				// small steps without a pause: the camera never rests
+				for (let step = 1; step <= 60; step++)
+					await page.mouse.move(x + step, y + step * 0.5);
+				const widths = await page.evaluate(() => {
+					const w = <any>window;
+					w.recorded.down = false;
+					w.viewer.preRenderingCallback = () => {};
+					return w.recorded.moving.map(
+						([buffer]: number[]) => buffer,
+					);
+				});
+				await page.mouse.up();
+				// at least 2 rounds of 8 moving frames: 0.7, 0.6, 0.5
+				expect(widths.length).toBeGreaterThan(20);
+				const lowest = Math.round(canvas * Math.min(min, 0.7));
+				// never below the minimum, and it reaches it
+				for (const width of widths)
+					expect(width).toBeGreaterThanOrEqual(lowest);
+				expect(widths[widths.length - 1]).toBe(lowest);
+			});
+		});
+
 	test("a change during the drag does not start the beauty rendering at the small size", async ({
 		browser,
 	}) => {

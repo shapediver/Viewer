@@ -1,12 +1,14 @@
 import {
 	CAMERA_TYPE,
 	type ICamera,
-	type ICameraOptions} from "@shapediver/viewer.rendering-engine.camera-engine";
+	type ICameraOptions,
+} from "@shapediver/viewer.rendering-engine.camera-engine";
 import {Box, type IBox} from "@shapediver/viewer.shared.math";
 import {
 	InputValidator,
 	Logger,
-	ShapeDiverViewerValidationError} from "@shapediver/viewer.shared.services";
+	ShapeDiverViewerValidationError,
+} from "@shapediver/viewer.shared.services";
 
 import {vec2, vec3} from "gl-matrix";
 
@@ -155,6 +157,23 @@ export abstract class AbstractCameraApi implements ICameraApi {
 			`${this.scope}.${scope}: ${scope} was set to: ${value}`,
 		);
 		this.#viewportApi.render();
+	}
+
+	public get dampingStopPixels(): number {
+		return this.#camera.controls.dampingStopPixels;
+	}
+
+	public set dampingStopPixels(value: number) {
+		const scope = "dampingStopPixels";
+		this.#inputValidator.validateAndError(
+			`${this.scope}.${scope}`,
+			value,
+			"number",
+		);
+		this.#camera.controls.dampingStopPixels = Math.max(0, value);
+		this.#logger.debug(
+			`${this.scope}.${scope}: ${scope} was set to: ${value}`,
+		);
 	}
 
 	public get defaultPosition(): vec3 {

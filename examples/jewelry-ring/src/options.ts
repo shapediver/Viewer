@@ -426,6 +426,37 @@ export const CONTROLS: readonly IControl[] = [
 		old: "bilinear",
 	},
 	{
+		id: "renderScaleMin",
+		label: "Lowest render scale while moving",
+		group: "Rendering",
+		kind: "select",
+		options: ["1", "0.7", "0.5", "0.4", "0.25"],
+		hint: "the scale steps down to this value while moving frames are slow",
+		target: "viewport",
+		old: "1",
+	},
+	{
+		id: "settleSpread",
+		label: "Settle reflections over frames",
+		group: "Rendering",
+		kind: "boolean",
+		hint: "the first still frame is drawn again on the next frames instead of six times in one frame",
+		target: "viewport",
+		old: false,
+	},
+	{
+		id: "dampingStopPixels",
+		label: "Camera damping ends below (px)",
+		group: "Rendering",
+		kind: "select",
+		options: ["0", "0.25", "0.5", "1"],
+		hint: "0: the camera coasts until its step is below 1e-5",
+		target: "viewport",
+		old: "0",
+		preset: false,
+		initial: "0.5",
+	},
+	{
 		id: "maxRenderingSize",
 		label: "Maximum rendering size",
 		group: "Rendering",
@@ -791,6 +822,13 @@ const reference = (): State => {
 		renderScaleFilter:
 			(rendering as {renderScaleFilter?: string}).renderScaleFilter ??
 			"bilinear",
+		renderScaleMin: String(
+			(rendering as {renderScaleWhileMovingMin?: number})
+				.renderScaleWhileMovingMin ?? 1,
+		),
+		settleSpread:
+			(rendering as {settleReflectionsOverFrames?: boolean})
+				.settleReflectionsOverFrames === true,
 		maxRenderingSize: "3840x2160",
 	};
 	// the effects of the preset; properties it leaves out keep the default

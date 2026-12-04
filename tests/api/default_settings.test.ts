@@ -50,6 +50,8 @@ const readOptions = () => {
 		shadowFilter: viewport.shadowFilter,
 		renderScaleWhileMoving: viewport.renderScaleWhileMoving,
 		renderScaleFilter: viewport.renderScaleFilter,
+		renderScaleWhileMovingMin: viewport.renderScaleWhileMovingMin,
+		settleReflectionsOverFrames: viewport.settleReflectionsOverFrames,
 		aoExcludeGems: [...properties("ssao"), ...properties("hbao")].map(
 			(p) => p.excludeGems === true,
 		),
@@ -110,6 +112,8 @@ const OLD_LOOK = {
 	shadowFilter: "smooth",
 	renderScaleWhileMoving: 1,
 	renderScaleFilter: "bilinear",
+	renderScaleWhileMovingMin: 1,
+	settleReflectionsOverFrames: false,
 };
 
 const NEW_LOOK = {
@@ -125,6 +129,8 @@ const NEW_LOOK = {
 	// only the jewelry preset renders the frames of a moving camera smaller (SS-10762)
 	renderScaleWhileMoving: 1,
 	renderScaleFilter: "bilinear",
+	renderScaleWhileMovingMin: 1,
+	settleReflectionsOverFrames: false,
 	environmentMapPbrMode: "modern",
 	environmentMapOrientation: "threejs",
 	// only the jewelry preset uses the analytic DFG
@@ -237,6 +243,9 @@ test.describe("Default settings", () => {
 			// frames of a moving camera at 0.7 of the pixels (SS-10762)
 			renderScaleWhileMoving: 0.7,
 			renderScaleFilter: "sharp",
+			// SS-10743, SS-10767
+			renderScaleWhileMovingMin: 0.5,
+			settleReflectionsOverFrames: true,
 			aoExcludeGems: [true],
 			// the bloom algorithm of the reference renderer (SS-10655)
 			bloom: [

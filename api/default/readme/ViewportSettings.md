@@ -41,6 +41,18 @@
 >
 > Below 1, frames drawn while the camera moves use fewer pixels and are enlarged in the last pass of the post-processing, see {@link renderScaleFilter}. The drawing buffer, the canvas and screenshots stay at full size, and the frames return to full size when the beauty rendering starts after the camera stopped. An autorotating camera counts as moving and stays at the smaller size. With the post-processing option `temporalAntiAliasing` (`temporalAntiAliasingMobile` on mobile) on, its anti-aliased image is kept when the size switches. With `accumulationMode = "hdr"` and more than 1 accumulation frame, the frames after the stop fade to the still image over the first 7 frames (fewer with fewer accumulation frames). Otherwise the still image replaces the last moving frame at once. With `accumulationMode = "hdr"` and more than 1 accumulation frame but without temporal anti-aliasing (off, or with `"ssaa"` and no screen-space reflection or background-masked bloom), the viewer keeps a copy of the last moving frame and fades from it in the same way, at the cost of two more render targets of the drawing-buffer size and one copy per moving frame. A canvas resize, also one done by a screenshot, drops the kept image or copy. The screen-space reflection history still starts over. Points keep their size on screen while the scale is below 1. It has no effect without post-processing or with manual post-processing.
 
+### renderScaleWhileMovingMin
+
+> The lowest render scale while the camera moves, 0.25 to 1. (default: 1)
+>
+> When it is below {@link renderScaleWhileMoving}, the scale of the moving frames steps down by 0.1 while they come slower than about 22 ms each (median of 8 frames), and back up while they are faster than 14 ms. With 1, or any value from {@link renderScaleWhileMoving} up, the scale stays at {@link renderScaleWhileMoving}.
+
+### settleReflectionsOverFrames
+
+> Whether the first frame of an accumulated still image settles its screen-space reflections over the next frames. (default: false)
+>
+> With false, that frame is drawn six times within one frame. With true, it is drawn twice and then once more on each of the next 4 frames, each reflecting the one before: no long frame at the camera stop, the same still image, 4 frames later.
+
 ### renderScaleFilter
 
 > How the smaller frames of {@link renderScaleWhileMoving} are enlarged. (default: "bilinear")

@@ -211,6 +211,22 @@ export interface IViewportApi {
 	 */
 	renderScaleFilter: "bilinear" | "bicubic" | "sharp";
 	/**
+	 * The lowest render scale while the camera moves, 0.25 to 1 (default: 1; the property clamps other values, settings outside the range fail validation). (SS-10743)
+	 * When below {@link renderScaleWhileMoving}, the scale steps down by 0.1 while moving frames come
+	 * slower than about 22 ms each, and back up while they are faster than 14 ms.
+	 * 1 (or any value >= {@link renderScaleWhileMoving}): the scale stays at {@link renderScaleWhileMoving}.
+	 * Settings converted from before 7.2 use 1.
+	 */
+	renderScaleWhileMovingMin: number;
+	/**
+	 * The first frame of a still image is drawn again over the next frames until its screen-space
+	 * reflections settle, instead of six times within one frame (default: false). (SS-10767)
+	 * Removes a 66 to 88 ms hitch at each camera stop; the still image starts about 4 frames later.
+	 * false: drawn six times in one frame.
+	 * Settings converted from before 7.2 use false.
+	 */
+	settleReflectionsOverFrames: boolean;
+	/**
 	 * Where the frames of {@link accumulationFrames} are averaged. (default: "display", the legacy look)
 	 * "display" averages the finished frames on the canvas, after post-processing and tone mapping.
 	 * "hdr" averages the scene in the high dynamic range buffer of the post-processing, before bloom

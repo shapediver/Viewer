@@ -1,11 +1,13 @@
 import {Box, Sphere, Spherical} from "@shapediver/viewer.shared.math";
 import {
 	CAMERA_TYPE,
-	ORTHOGRAPHIC_CAMERA_DIRECTION} from "@shapediver/viewer.shared.types";
+	ORTHOGRAPHIC_CAMERA_DIRECTION,
+} from "@shapediver/viewer.shared.types";
 import {mat4, quat, vec2, vec3} from "gl-matrix";
 import {
 	type Adjustments,
-	type ICameraControls} from "../../interfaces/controls/ICameraControls";
+	type ICameraControls,
+} from "../../interfaces/controls/ICameraControls";
 import {type ICameraControlsLogic} from "../../interfaces/controls/ICameraControlsLogic";
 import {OrthographicCamera} from "../camera/OrthographicCamera";
 import {PerspectiveCamera} from "../camera/PerspectiveCamera";
@@ -222,15 +224,25 @@ export class CameraControlsLogic implements ICameraControlsLogic {
 					Math.min(0.99, this._adjustedSettings.damping()),
 				);
 
-			const framesOffsetX =
-				(Math.log(1 / Math.abs(offset[0])) - 5 * Math.log(10)) /
-				Math.log(damping);
-			const framesOffsetY =
-				(Math.log(1 / Math.abs(offset[1])) - 5 * Math.log(10)) /
-				Math.log(damping);
-			const framesOffsetZ =
-				(Math.log(1 / Math.abs(offset[2])) - 5 * Math.log(10)) /
-				Math.log(damping);
+			// world units of one pixel at the target
+			const unitsPerPixel = vec3.length(
+				this.panDeltaToOffset(vec2.fromValues(1, 0)),
+			);
+			const framesOffsetX = this.dampingFrames(
+				offset[0],
+				unitsPerPixel,
+				damping,
+			);
+			const framesOffsetY = this.dampingFrames(
+				offset[1],
+				unitsPerPixel,
+				damping,
+			);
+			const framesOffsetZ = this.dampingFrames(
+				offset[2],
+				unitsPerPixel,
+				damping,
+			);
 			this._damping.pan.time = 0;
 			this._damping.pan.duration =
 				Math.max(
@@ -504,12 +516,19 @@ export class CameraControlsLogic implements ICameraControlsLogic {
 			const damping =
 				1 -
 				Math.max(0.01, Math.min(1, this._adjustedSettings.damping()));
-			const framesTheta =
-				(Math.log(1 / Math.abs(spherical.theta)) - 5 * Math.log(10)) /
-				Math.log(damping);
-			const framesPhi =
-				(Math.log(1 / Math.abs(spherical.phi)) - 5 * Math.log(10)) /
-				Math.log(damping);
+			// a rotation by an angle moves content at the edge of the view
+			// by about angle * clientHeight / 2 pixels
+			const radiansPerPixel = 2 / this._controls.canvas.clientHeight;
+			const framesTheta = this.dampingFrames(
+				spherical.theta,
+				radiansPerPixel,
+				damping,
+			);
+			const framesPhi = this.dampingFrames(
+				spherical.phi,
+				radiansPerPixel,
+				damping,
+			);
 
 			this._damping.rotation.time = 0;
 			this._damping.rotation.duration =
@@ -678,9 +697,15 @@ export class CameraControlsLogic implements ICameraControlsLogic {
 			const damping =
 				1 -
 				Math.max(0.01, Math.min(1, this._adjustedSettings.damping()));
+			// a zoom step is a fraction of the distance: content at the edge
+			// of the view moves by about fraction * clientHeight / 2 pixels
+			const clientHeight = this._controls.canvas?.clientHeight ?? 0;
 			const framesDelta =
-				(Math.log(1 / Math.abs(this._dollyDelta)) - 5 * Math.log(10)) /
-				Math.log(damping);
+				this._controls.dampingStopPixels > 0 && clientHeight > 0
+					? this.dampingFrames(delta, 2 / clientHeight, damping)
+					: (Math.log(1 / Math.abs(this._dollyDelta)) -
+							5 * Math.log(10)) /
+						Math.log(damping);
 			this._damping.zoom.time = 0;
 			this._damping.zoom.duration = framesDelta * 16.6666;
 			this._damping.zoom.delta = delta;
@@ -695,7 +720,35 @@ export class CameraControlsLogic implements ICameraControlsLogic {
 
 	// #endregion Public Methods (7)
 
-	// #region Private Methods (3)
+	// #region Private Methods (4)
+
+	/**
+	 * Frames of damping until the step of one frame, value * damping^frames, falls
+	 * below 1e-5, or with dampingStopPixels below that many pixels (unitsPerPixel:
+	 * how much of the value moves the view by one pixel).
+	 */
+	private dampingFrames(
+		value: number,
+		unitsPerPixel: number,
+		damping: number,
+	): number {
+		const pixels = this._controls.dampingStopPixels;
+		if (pixels > 0 && unitsPerPixel > 0 && isFinite(unitsPerPixel)) {
+			const threshold = Math.max(1e-5, pixels * unitsPerPixel);
+			// at least one frame: a step already below the threshold must
+			// keep a positive duration, which the smoothing of the next
+			// input step reads (movementSmoothness)
+			return Math.max(
+				1,
+				(Math.log(threshold) - Math.log(Math.abs(value))) /
+					Math.log(damping),
+			);
+		}
+		return (
+			(Math.log(1 / Math.abs(value)) - 5 * Math.log(10)) /
+			Math.log(damping)
+		);
+	}
 
 	private panDeltaToOffset(panDelta: vec2): vec3 {
 		const offset = vec3.create();

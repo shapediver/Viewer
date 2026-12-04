@@ -76,6 +76,26 @@ const STILL_REFLECTION_FRAMES = 8;
  */
 const TEMPORAL_FADE_FRAMES = 8;
 
+/**
+ * SS-10743: with settleReflectionsOverFrames, the first frame of a still
+ * image is drawn on this many more frames before the mean goes on. The first
+ * frame draws twice (its reflections had no previous frame), so the frame
+ * that enters the mean is the sixth drawing, as with the settle drawings of
+ * SS-10767 in one frame.
+ */
+const SETTLE_SPREAD_FRAMES = 4;
+
+/**
+ * SS-10743: renderScaleWhileMovingMin. The moving frames' render scale is
+ * lowered by one step when the median time between this many moving frames
+ * is above ADAPTIVE_SCALE_SLOW ms, and raised by one step when it is below
+ * ADAPTIVE_SCALE_FAST ms (60 Hz: 16.7 ms per frame, a missed frame 33 ms).
+ */
+const ADAPTIVE_SCALE_SAMPLES = 8;
+const ADAPTIVE_SCALE_SLOW = 22;
+const ADAPTIVE_SCALE_FAST = 14;
+const ADAPTIVE_SCALE_STEP = 0.1;
+
 /** The part of a three.js WebGLProgram that the compile gate reads. */
 interface IProgramStatus {
 	isReady(): boolean;
@@ -224,6 +244,15 @@ export class RenderingManager implements IManager {
 	private _accumulatedInHdr = false;
 	/** SS-10610: the frame drawn last was the first frame of a mean. */
 	private _previousFrameStartedMean = false;
+	/** SS-10743: frames that still draw the first frame of the mean again. */
+	private _settleFramesLeft = 0;
+	/**
+	 * SS-10743: the render scale of moving frames chosen from their frame
+	 * times, between renderScaleWhileMovingMin and renderScaleWhileMoving.
+	 * Each movement starts again at renderScaleWhileMoving.
+	 */
+	private _adaptiveScale?: number;
+	private _adaptiveScaleSamples: number[] = [];
 	/**
 	 * SS-10738: the still frames with reflections drawn without a mean since
 	 * the last change, -1 right after a change, undefined when the frame drawn
@@ -1884,6 +1913,7 @@ export class RenderingManager implements IManager {
 		// Roll the beauty shaders back on the next interactive frame, not
 		// while the finished beauty frame is still the one on screen.
 		this.applyInteractiveShaders();
+		this.adaptRenderScale(deltaTime);
 
 		// SS-10566: a request waits for a frame that draws the map. One made
 		// after evaluateRenderingState read it waits for the next frame.
@@ -2262,8 +2292,17 @@ export class RenderingManager implements IManager {
 					resized ||
 					updateShadowMap ||
 					hdr !== this._accumulatedInHdr
-				)
+				) {
 					accumulator.restart();
+					// SS-10743: a change during the spread settle frames
+					// starts their count again (not a shadow map that
+					// updates on every frame: the spread would never end)
+					if (
+						this._settleFramesLeft > 0 &&
+						(shadowStateChanged || resized)
+					)
+						this._settleFramesLeft = SETTLE_SPREAD_FRAMES;
+				}
 				this._accumulatedInHdr = hdr;
 				if (accumulator.count < frames) {
 					// SS-10610: the reflection noise follows the frame's place
@@ -2277,8 +2316,18 @@ export class RenderingManager implements IManager {
 					// Not when the frame before started a mean too (a shadow
 					// map that updates on every frame restarts it each time).
 					const startsMean = accumulator.count === 0;
-					if (startsMean && !this._previousFrameStartedMean)
+					// SS-10743: the settle drawings spread over frames, only
+					// when there are reflections to settle
+					const spread =
+						this._renderingEngine.settleReflectionsOverFrames &&
+						renderPostProcessing &&
+						this.reflectionsEffect() !== undefined;
+					if (startsMean && !this._previousFrameStartedMean) {
 						postProcessingManager.invalidateHistory();
+						this._settleFramesLeft = spread
+							? SETTLE_SPREAD_FRAMES
+							: 0;
+					}
 					this._previousFrameStartedMean = startsMean;
 					this._stillReflectionFrames = undefined;
 					// SS-10744: the first frames of the HDR mean are shown as
@@ -2299,8 +2348,11 @@ export class RenderingManager implements IManager {
 							accumulator.count === 0,
 						);
 					// SS-10767: a frame of the mean stays on screen, so its
-					// reflections settle before it is drawn
-					postProcessingManager.settleReflections = true;
+					// reflections settle before it is drawn. SS-10743: with
+					// settleReflectionsOverFrames the first frame of the mean
+					// is drawn again on the next frames instead, each one
+					// reflecting the one before, so no frame is drawn six times.
+					postProcessingManager.settleReflections = !spread;
 					try {
 						draw();
 					} finally {
@@ -2317,12 +2369,21 @@ export class RenderingManager implements IManager {
 						accumulator.setCount(
 							postProcessingManager.hdrAccumulationCount,
 						);
+					// SS-10743: the next frame starts the mean again from the
+					// reflections of this one (no new invalidation: this frame
+					// started a mean too)
+					if (!spread) this._settleFramesLeft = 0;
+					else if (this._settleFramesLeft > 0) {
+						this._settleFramesLeft--;
+						accumulator.restart();
+					}
 				}
 				// otherwise the converged mean is already on the canvas
 				accumulationConverged = accumulator.count >= frames;
 			} else {
 				this._accumulator?.reset();
 				this._previousFrameStartedMean = false;
+				this._settleFramesLeft = 0;
 				// SS-10744: without a mean to fade to, the still image is
 				// drawn on its own
 				postProcessing.resetTemporalHistory();
@@ -2702,7 +2763,52 @@ export class RenderingManager implements IManager {
 	private renderScale(trackBeauty: boolean): number {
 		const scale = this._renderingEngine.renderScaleWhileMoving;
 		if (!trackBeauty || !(scale < 1)) return 1;
-		return this.cameraMoving() ? scale : 1;
+		return this.cameraMoving() ? (this._adaptiveScale ?? scale) : 1;
+	}
+
+	/**
+	 * SS-10743: with renderScaleWhileMovingMin below renderScaleWhileMoving,
+	 * lowers the scale of the moving frames while they come slower than the
+	 * display refreshes, and raises it again while they are fast. Only the
+	 * times between two moving frames count; a change of the scale resizes
+	 * the render targets, so the samples start over after it.
+	 */
+	private adaptRenderScale(deltaTime: number): void {
+		const max = this._renderingEngine.renderScaleWhileMoving;
+		const min = Math.max(
+			0.25,
+			Math.min(max, this._renderingEngine.renderScaleWhileMovingMin),
+		);
+		if (!(max < 1) || !(min < max)) {
+			this._adaptiveScale = undefined;
+			this._adaptiveScaleSamples = [];
+			return;
+		}
+		const current = Math.min(
+			max,
+			Math.max(min, this._adaptiveScale ?? max),
+		);
+		this._adaptiveScale = current;
+		if (this._cameraMotion !== "moving") {
+			this._adaptiveScaleSamples = [];
+			// each movement starts again at renderScaleWhileMoving: on a
+			// 60 Hz screen the frames never come faster than 14 ms, so a
+			// slow phase (the first drag after a load) would otherwise lower
+			// the scale for good
+			if (this._cameraMotion === "none") this._adaptiveScale = max;
+			return;
+		}
+		const samples = this._adaptiveScaleSamples;
+		samples.push(deltaTime);
+		if (samples.length < ADAPTIVE_SCALE_SAMPLES) return;
+		const median = samples.slice().sort((a, b) => a - b)[
+			Math.floor(samples.length / 2)
+		];
+		this._adaptiveScaleSamples = [];
+		if (median > ADAPTIVE_SCALE_SLOW)
+			this._adaptiveScale = Math.max(min, current - ADAPTIVE_SCALE_STEP);
+		else if (median < ADAPTIVE_SCALE_FAST)
+			this._adaptiveScale = Math.min(max, current + ADAPTIVE_SCALE_STEP);
 	}
 
 	/**

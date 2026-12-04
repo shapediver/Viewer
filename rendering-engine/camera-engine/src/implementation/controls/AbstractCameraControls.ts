@@ -31,6 +31,7 @@ export abstract class AbstractCameraControls implements ICameraControls {
 		max: vec3.fromValues(Infinity, Infinity, Infinity),
 	};
 	private _damping: number = 0.1;
+	private _dampingStopPixels: number = 0;
 	private _enableAutoRotation: boolean = false;
 	private _enableAzimuthRotation: boolean = true;
 	private _enableKeyPan: boolean = false;
@@ -197,6 +198,14 @@ export abstract class AbstractCameraControls implements ICameraControls {
 
 	public set damping(value: number) {
 		this._damping = value;
+	}
+
+	public get dampingStopPixels(): number {
+		return this._dampingStopPixels;
+	}
+
+	public set dampingStopPixels(value: number) {
+		this._dampingStopPixels = value;
 	}
 
 	public get enableAutoRotation(): boolean {

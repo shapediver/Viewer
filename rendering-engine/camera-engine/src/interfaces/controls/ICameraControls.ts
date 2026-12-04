@@ -29,6 +29,11 @@ export interface ICameraControls {
 	cubePositionRestriction: {min: vec3; max: vec3};
 	cubeTargetRestriction: {min: vec3; max: vec3};
 	damping: number;
+	/**
+	 * Damping ends once the step of one frame moves the view by less than this many
+	 * CSS pixels. 0: off, damping runs until the step is below 1e-5.
+	 */
+	dampingStopPixels: number;
 	enableAutoRotation: boolean;
 	enableAzimuthRotation: boolean;
 	enableKeyPan: boolean;

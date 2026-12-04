@@ -316,6 +316,44 @@ export class ViewportApi implements IViewportApi {
 		this.#applyUpdate("renderScaleFilter");
 	}
 
+	public get renderScaleWhileMovingMin(): number {
+		return this.#renderingEngine.renderScaleWhileMovingMin;
+	}
+
+	public set renderScaleWhileMovingMin(value: number) {
+		const scope = "renderScaleWhileMovingMin";
+		this.#inputValidator.validateAndError(
+			`ViewportApi.${scope}`,
+			value,
+			"number",
+		);
+		// a scale outside 0.25 to 1 is clamped, 1 is full size
+		const scale = Math.min(1, Math.max(0.25, value));
+		this.#renderingEngine.renderScaleWhileMovingMin = scale;
+		this.#logger.debug(
+			`ViewportApi.${scope}: ${scope} was set to: ${scale}`,
+		);
+		this.#applyUpdate("renderScaleWhileMovingMin");
+	}
+
+	public get settleReflectionsOverFrames(): boolean {
+		return this.#renderingEngine.settleReflectionsOverFrames;
+	}
+
+	public set settleReflectionsOverFrames(value: boolean) {
+		const scope = "settleReflectionsOverFrames";
+		this.#inputValidator.validateAndError(
+			`ViewportApi.${scope}`,
+			value,
+			"boolean",
+		);
+		this.#renderingEngine.settleReflectionsOverFrames = value;
+		this.#logger.debug(
+			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
+		);
+		this.#applyUpdate("settleReflectionsOverFrames");
+	}
+
 	public get accumulationMode(): "display" | "hdr" {
 		return this.#renderingEngine.accumulationMode;
 	}

@@ -56,6 +56,14 @@ export interface ICameraApi {
 	 */
 	damping: number;
 	/**
+	 * Ends the damping once the camera moves the view by less than this many pixels per frame,
+	 * so the still image starts sooner after the camera is let go. (default: 0)
+	 *
+	 * 0: off, the damping runs until the movement is far below a pixel.
+	 * About 0.5: ends at half a pixel per frame, without a visible jump.
+	 */
+	dampingStopPixels: number;
+	/**
 	 * The default position of the camera.
 	 */
 	defaultPosition: vec3;

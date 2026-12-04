@@ -88,6 +88,8 @@ describe("settings V7.2", () => {
 			shadowFilter: "smooth",
 			renderScaleWhileMoving: 1,
 			renderScaleFilter: "bilinear",
+			renderScaleWhileMovingMin: 1,
+			settleReflectionsOverFrames: false,
 			maximumRenderingSize: {width: 1920, height: 1080},
 			maximumRenderingSizeMobile: {width: 1280, height: 720},
 		});
@@ -270,6 +272,8 @@ describe("settings V7.2", () => {
 			(s) => delete (s.rendering as any).shadowFilter,
 			(s) => delete (s.rendering as any).renderScaleWhileMoving,
 			(s) => delete (s.rendering as any).renderScaleFilter,
+			(s) => delete (s.rendering as any).renderScaleWhileMovingMin,
+			(s) => delete (s.rendering as any).settleReflectionsOverFrames,
 			(s) => delete (s.rendering as any).maximumRenderingSize,
 			(s) => delete (s.rendering as any).maximumRenderingSizeMobile,
 			(s) =>
@@ -342,6 +346,10 @@ describe("settings V7.2", () => {
 			(s) => ((s.rendering as any).renderScaleWhileMoving = 1.5),
 			(s) => ((s.rendering as any).renderScaleWhileMoving = "0.5"),
 			(s) => ((s.rendering as any).renderScaleFilter = "lanczos"),
+			(s) => ((s.rendering as any).renderScaleWhileMovingMin = 0.1),
+			(s) => ((s.rendering as any).renderScaleWhileMovingMin = 1.5),
+			(s) => ((s.rendering as any).renderScaleWhileMovingMin = "0.5"),
+			(s) => ((s.rendering as any).settleReflectionsOverFrames = "true"),
 			(s) => ((s.rendering as any).maximumRenderingSize = 1920),
 			(s) => ((s.rendering as any).maximumRenderingSize = {width: 1920}),
 			(s) =>
@@ -413,6 +421,8 @@ describe("settings V7.2", () => {
 		expect(converted.rendering.shadowFilter).toBe("smooth");
 		expect(converted.rendering.renderScaleWhileMoving).toBe(1);
 		expect(converted.rendering.renderScaleFilter).toBe("bilinear");
+		expect(converted.rendering.renderScaleWhileMovingMin).toBe(1);
+		expect(converted.rendering.settleReflectionsOverFrames).toBe(false);
 		expect(converted.rendering.maximumRenderingSize).toStrictEqual({
 			width: 1920,
 			height: 1080,
@@ -475,6 +485,8 @@ describe("settings V7.2", () => {
 		settingsV7_1.rendering.shadowFilter = "hard";
 		settingsV7_1.rendering.renderScaleWhileMoving = 0.5;
 		settingsV7_1.rendering.renderScaleFilter = "bicubic";
+		settingsV7_1.rendering.renderScaleWhileMovingMin = 0.4;
+		settingsV7_1.rendering.settleReflectionsOverFrames = true;
 		settingsV7_1.rendering.accumulationMode = "hdr";
 		settingsV7_1.rendering.maximumRenderingSize = {
 			width: 3840,
@@ -526,6 +538,8 @@ describe("settings V7.2", () => {
 		expect(converted.rendering.shadowFilter).toBe("hard");
 		expect(converted.rendering.renderScaleWhileMoving).toBe(0.5);
 		expect(converted.rendering.renderScaleFilter).toBe("bicubic");
+		expect(converted.rendering.renderScaleWhileMovingMin).toBe(0.4);
+		expect(converted.rendering.settleReflectionsOverFrames).toBe(true);
 		expect(converted.rendering.maximumRenderingSize).toStrictEqual({
 			width: 3840,
 			height: 2160,
@@ -631,6 +645,12 @@ describe("settings V7.2", () => {
 			"renderScaleWhileMoving",
 		);
 		expect(converted.rendering).not.toHaveProperty("renderScaleFilter");
+		expect(converted.rendering).not.toHaveProperty(
+			"renderScaleWhileMovingMin",
+		);
+		expect(converted.rendering).not.toHaveProperty(
+			"settleReflectionsOverFrames",
+		);
 		expect(converted.rendering).not.toHaveProperty("maximumRenderingSize");
 		expect(converted.rendering).not.toHaveProperty(
 			"maximumRenderingSizeMobile",
@@ -764,6 +784,8 @@ describe("settings V7.2", () => {
 		settings.rendering.shadowFilter = "hard";
 		settings.rendering.renderScaleWhileMoving = 0.7;
 		settings.rendering.renderScaleFilter = "bicubic";
+		settings.rendering.renderScaleWhileMovingMin = 0.4;
+		settings.rendering.settleReflectionsOverFrames = true;
 		settings.rendering.maximumRenderingSize = {width: 2560, height: 1440};
 		settings.rendering.maximumRenderingSizeMobile = {
 			width: 960,
@@ -794,6 +816,8 @@ describe("settings V7.2", () => {
 		expect(converted.rendering.shadowFilter).toBe("hard");
 		expect(converted.rendering.renderScaleWhileMoving).toBe(0.7);
 		expect(converted.rendering.renderScaleFilter).toBe("bicubic");
+		expect(converted.rendering.renderScaleWhileMovingMin).toBe(0.4);
+		expect(converted.rendering.settleReflectionsOverFrames).toBe(true);
 		const sharp = <ISettingsV7_2>JSON.parse(
 			JSON.stringify({
 				...roundTripped,

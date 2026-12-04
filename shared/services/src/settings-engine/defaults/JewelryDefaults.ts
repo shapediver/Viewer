@@ -168,6 +168,10 @@ export const JewelryDefaults: () => ISettings = () => {
 			// size gives 24 f/s (measured on an NVIDIA Quadro T2000)
 			renderScaleWhileMoving: 0.7,
 			renderScaleFilter: "sharp",
+			// SS-10743: the scale steps down to 0.5 while moving frames are slow
+			renderScaleWhileMovingMin: 0.5,
+			// SS-10767: no 66 to 88 ms hitch at each camera stop
+			settleReflectionsOverFrames: true,
 		},
 		session: {},
 		material: {
