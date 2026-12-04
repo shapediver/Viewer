@@ -419,6 +419,8 @@ async function shadowDraws(
 		const perFrame: number[] = [];
 		for (let i = 0; i < 3; i++) {
 			draws = 0;
+			// SS-10566: render() alone does not draw the shadow map again
+			perf.renderer.shadowMap.needsUpdate = true;
 			perf.viewport.render();
 			await perf.nextFrame();
 			perFrame.push(draws);
@@ -436,6 +438,8 @@ async function shadowDraws(
 		const mesh: number[] = [];
 		for (let i = 0; i < 3; i++) {
 			draws = 0;
+			// SS-10566: render() alone does not draw the shadow map again
+			perf.renderer.shadowMap.needsUpdate = true;
 			perf.viewport.render();
 			await perf.nextFrame();
 			mesh.push(draws);
