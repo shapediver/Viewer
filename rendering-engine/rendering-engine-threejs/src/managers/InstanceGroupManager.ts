@@ -49,8 +49,6 @@ interface InstanceGroup {
 	materialOverrides: Map<string, THREE.Material>; // nodeId → material
 	sharedMaterialId?: string;
 	sharedMaterialSourceUuid?: string;
-	// Renderer type the shared material was built for; a switch rebuilds it.
-	sharedMaterialType: RENDERER_TYPE;
 	// Material id each occurrence was registered with. Color-only glTF
 	// variants keep distinct ids (the tint lives in instanceColor); a later
 	// assignment of a different material id is a real per-occurrence override.
@@ -272,6 +270,9 @@ export class InstanceGroupManager {
 				: false;
 			instancedMesh.renderOrder = geometry.renderOrder;
 			instancedMesh.userData.instanceHash = instanceHash;
+			// Renderer type the shared material was built for; a switch
+			// rebuilds it. Read by the loader for every occurrence.
+			instancedMesh.userData.rendererType = this._renderingEngine.type;
 			instancedMesh.userData.instanceNodes = [] as (
 				| ITreeNode
 				| undefined
@@ -301,7 +302,6 @@ export class InstanceGroupManager {
 				sharedMaterialId: geometry.material?.id,
 				sharedMaterialSourceUuid: material?.userData
 					.sourceMaterialUuid as string | undefined,
-				sharedMaterialType: this._renderingEngine.type,
 				nodeSourceMaterialIds: new Map(),
 				primitiveCacheKey:
 					geometry.primitive.id + "_" + geometry.primitive.version,
@@ -317,7 +317,8 @@ export class InstanceGroupManager {
 			// renderer type switch: the loader built a material for the new
 			// type and tracks it after this call
 			this._setGroupMaterial(group, material, false);
-			group.sharedMaterialType = this._renderingEngine.type;
+			group.defaultMesh.userData.rendererType =
+				this._renderingEngine.type;
 			group.sharedMaterialId = geometry.material?.id;
 			group.defaultMesh.receiveShadow = !(material instanceof GemMaterial)
 				? geometry.receiveShadow
@@ -608,11 +609,6 @@ export class InstanceGroupManager {
 				index === 0 ? material : material.clone(),
 			);
 		});
-	}
-
-	/** Renderer type the shared material of a group was built for. */
-	public getSharedMaterialType(groupKey: string): RENDERER_TYPE | undefined {
-		return this._groups.get(groupKey)?.sharedMaterialType;
 	}
 
 	/**

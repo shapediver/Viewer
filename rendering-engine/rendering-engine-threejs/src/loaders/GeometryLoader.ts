@@ -210,8 +210,7 @@ export class GeometryLoader implements ILoader {
 		let material: THREE.Material | undefined;
 		if (
 			!existingMesh ||
-			instanceGroupManager.getSharedMaterialType(groupKey) !==
-				renderingEngine.type
+			existingMesh.userData.rendererType !== renderingEngine.type
 		) {
 			const loadedMaterial = this._renderingEngine.materialLoader.load(
 				incomingMaterialData || geometry,
