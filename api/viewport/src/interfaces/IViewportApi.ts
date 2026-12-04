@@ -186,7 +186,17 @@ export interface IViewportApi {
 	 * return to full size when the beauty rendering starts after the camera stopped
 	 * (that is, {@link beautyRenderDelay} after the stop), as for {@link ambientOcclusionWhileMoving}.
 	 * An autorotating camera counts as moving and stays at the smaller size.
-	 * The temporal anti-aliasing history and the screen-space reflection history start over at each switch.
+	 * With the post-processing option `temporalAntiAliasing` (`temporalAntiAliasingMobile` on mobile) on,
+	 * its anti-aliased image is kept when the size switches. With `accumulationMode = "hdr"` and more
+	 * than 1 accumulation frame, the frames after the stop fade to the still image over the first 7 frames
+	 * (fewer with fewer accumulation frames).
+	 * Otherwise the still image replaces the last moving frame at once. With `accumulationMode = "hdr"` and
+	 * more than 1 accumulation frame but without temporal anti-aliasing (off, or with "ssaa" and no
+	 * screen-space reflection or background-masked bloom), the viewer keeps a copy of the last moving
+	 * frame and fades from it in the same way, at the cost of two more render targets of the
+	 * drawing-buffer size and one copy per moving frame. A canvas resize, also one done by a screenshot,
+	 * drops the kept image or copy. The screen-space reflection history still starts over.
+	 * Points keep their size on screen while the scale is below 1.
 	 * No effect without post-processing, and not while manual post-processing is on.
 	 * Settings converted from before 7.2 use 1.
 	 */
@@ -194,8 +204,12 @@ export interface IViewportApi {
 	/**
 	 * How the smaller frames of {@link renderScaleWhileMoving} are enlarged. (default: "bilinear")
 	 * "bicubic" is sharper and adds a pass at the end of the post-processing.
+	 * "sharp" is "bicubic" plus a sharpening in the same pass (fixed strength 0.5; the sharpening never
+	 * pushes a pixel past its brightest or darkest neighbour), applied to the smaller frames while the camera moves.
+	 * With `accumulationMode = "hdr"` and more than 1 accumulation frame it fades out over the frames
+	 * after the stop; otherwise it ends at the stop. Screenshots are not sharpened. The jewelry preset uses "sharp".
 	 */
-	renderScaleFilter: "bilinear" | "bicubic";
+	renderScaleFilter: "bilinear" | "bicubic" | "sharp";
 	/**
 	 * Where the frames of {@link accumulationFrames} are averaged. (default: "display", the legacy look)
 	 * "display" averages the finished frames on the canvas, after post-processing and tone mapping.

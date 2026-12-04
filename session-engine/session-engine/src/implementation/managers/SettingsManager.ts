@@ -274,7 +274,7 @@ export class SettingsManager {
 				softShadowsWhileMoving?: boolean;
 				shadowFilter?: "smooth" | "hard";
 				renderScaleWhileMoving?: number;
-				renderScaleFilter?: "bilinear" | "bicubic";
+				renderScaleFilter?: "bilinear" | "bicubic" | "sharp";
 				maximumRenderingSize?: {width: number; height: number};
 				maximumRenderingSizeMobile?: {width: number; height: number};
 			};

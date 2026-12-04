@@ -71,7 +71,7 @@ export type ISettingsV7_2 = Omit<
 		// not set = 1, the frames are drawn at full size while the camera moves
 		renderScaleWhileMoving?: number;
 		// not set = "bilinear"
-		renderScaleFilter?: "bilinear" | "bicubic";
+		renderScaleFilter?: "bilinear" | "bicubic" | "sharp";
 		// not set = "smooth", the shadow edge is smoothed
 		shadowFilter?: "smooth" | "hard";
 		// Without the two values a viewport keeps its maximum rendering size.

@@ -140,6 +140,13 @@ export class RenderingManager implements IManager {
 	 * viewport was hidden): the next frame counts as resized (SS-10519).
 	 */
 	private _resizedBeforeFrame: boolean = false;
+	/** SS-10796: the last resize changed the render scale only. */
+	private _scaleOnlyResize = false;
+	/**
+	 * SS-10796: a frame that is not a frame of the loop resized the canvas, so
+	 * the history of the temporal pass belongs to the old canvas.
+	 */
+	private _canvasResizedBeforeFrame = false;
 	/** Objects hidden at the last switch of the draw, not compiled for it. */
 	private _hiddenNotCompiled = new Set<THREE.Object3D>();
 	/** The grid and ground plane objects among them, shown without update. */
@@ -782,6 +789,15 @@ export class RenderingManager implements IManager {
 					pass.toScreen ? null : this._compileRenderTarget,
 				);
 				renderer.compile(pass.scene, pass.camera);
+				// the other materials of the pass, one after the other
+				if (pass.extra) {
+					const own = pass.extra.pass.fullscreenMaterial;
+					for (const material of pass.extra.materials) {
+						pass.extra.pass.fullscreenMaterial = material;
+						renderer.compile(pass.scene, pass.camera);
+					}
+					pass.extra.pass.fullscreenMaterial = own;
+				}
 			}
 		} finally {
 			renderer.toneMapping = toneMapping;
@@ -2004,6 +2020,15 @@ export class RenderingManager implements IManager {
 				this.renderPostProcessing() ? this.renderScale(trackBeauty) : 1,
 			);
 		const resized = canvasResized || scaleChanged;
+		// SS-10796: a scale switch keeps the filtered image of the temporal pass
+		// (not after a canvas resize by a screenshot: it left the pass idle)
+		if (canvasResized && !trackBeauty)
+			this._canvasResizedBeforeFrame = true;
+		this._scaleOnlyResize =
+			scaleChanged &&
+			!canvasResized &&
+			!(trackBeauty && this._canvasResizedBeforeFrame);
+		if (trackBeauty) this._canvasResizedBeforeFrame = false;
 		if (canvasResized)
 			this._renderingEngine.renderer.setSize(
 				adjustedWidth,
@@ -2013,6 +2038,7 @@ export class RenderingManager implements IManager {
 			this._renderingEngine.postProcessingManager.resize(
 				adjustedWidth,
 				adjustedHeight,
+				this._scaleOnlyResize,
 			);
 		}
 		if (canvasResized) {
@@ -2020,10 +2046,13 @@ export class RenderingManager implements IManager {
 				width + "px";
 			this._renderingEngine.renderer.domElement.style.height =
 				height + "px";
+		}
+		// SS-10785: points keep their size on screen while the frames render
+		// smaller than the drawing buffer
+		if (resized)
 			this._renderingEngine.materialLoader.assignPointSize(
 				this._renderingEngine.pointSize,
 			);
-		}
 		return resized;
 	}
 
@@ -2050,9 +2079,12 @@ export class RenderingManager implements IManager {
 
 		// animation loop - part 8: calculate the current size
 		let resized = this.applySize(size, options.trackBeauty);
+		// SS-10796: only the render scale changed
+		let scaleOnly = this._scaleOnlyResize;
 		// only a frame of the loop takes it: a screenshot in between does
 		// not restart the accumulation of the next shown frame
 		if (options.trackBeauty) {
+			if (this._resizedBeforeFrame) scaleOnly = false;
 			resized ||= this._resizedBeforeFrame;
 			this._resizedBeforeFrame = false;
 		}
@@ -2197,7 +2229,8 @@ export class RenderingManager implements IManager {
 			postProcessing.temporalAntiAliasingAvailable &&
 			!matrix &&
 			!updateShadowMap &&
-			!resized &&
+			// SS-10796: a switch of the render scale keeps the filtered image
+			(!resized || scaleOnly) &&
 			!this._runningAnimation;
 
 		// animation loop - part 12: actual rendering separation

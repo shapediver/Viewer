@@ -579,7 +579,7 @@ export class SettingsManager implements IManager {
 			softShadowsWhileMoving?: boolean;
 			shadowFilter?: "smooth" | "hard";
 			renderScaleWhileMoving?: number;
-			renderScaleFilter?: "bilinear" | "bicubic";
+			renderScaleFilter?: "bilinear" | "bicubic" | "sharp";
 		};
 		renderingAccumulation.ambientOcclusionWhileMoving =
 			this._renderingEngine.ambientOcclusionWhileMoving;
@@ -719,8 +719,9 @@ export class SettingsManager implements IManager {
 					? rendering.renderScaleWhileMoving
 					: 1;
 			this._renderingEngine.renderScaleFilter =
-				rendering.renderScaleFilter === "bicubic"
-					? "bicubic"
+				rendering.renderScaleFilter === "bicubic" ||
+				rendering.renderScaleFilter === "sharp"
+					? rendering.renderScaleFilter
 					: "bilinear";
 			this._renderingEngine.softShadowsWhileMoving =
 				rendering.softShadowsWhileMoving !== false;

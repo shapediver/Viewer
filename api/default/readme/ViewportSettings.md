@@ -39,13 +39,15 @@
 
 > The fraction of the drawing buffer's width and height that frames are rendered at while the camera moves, 0.25 to 1. (default: 1)
 >
-> Below 1, frames drawn while the camera moves use fewer pixels and are enlarged in the last pass of the post-processing, see {@link renderScaleFilter}. The drawing buffer, the canvas and screenshots stay at full size, and the frames return to full size when the beauty rendering starts after the camera stopped. An autorotating camera counts as moving and stays at the smaller size. The temporal anti-aliasing and reflection histories start over at each switch. It has no effect without post-processing or with manual post-processing.
+> Below 1, frames drawn while the camera moves use fewer pixels and are enlarged in the last pass of the post-processing, see {@link renderScaleFilter}. The drawing buffer, the canvas and screenshots stay at full size, and the frames return to full size when the beauty rendering starts after the camera stopped. An autorotating camera counts as moving and stays at the smaller size. With the post-processing option `temporalAntiAliasing` (`temporalAntiAliasingMobile` on mobile) on, its anti-aliased image is kept when the size switches. With `accumulationMode = "hdr"` and more than 1 accumulation frame, the frames after the stop fade to the still image over the first 7 frames (fewer with fewer accumulation frames). Otherwise the still image replaces the last moving frame at once. With `accumulationMode = "hdr"` and more than 1 accumulation frame but without temporal anti-aliasing (off, or with `"ssaa"` and no screen-space reflection or background-masked bloom), the viewer keeps a copy of the last moving frame and fades from it in the same way, at the cost of two more render targets of the drawing-buffer size and one copy per moving frame. A canvas resize, also one done by a screenshot, drops the kept image or copy. The screen-space reflection history still starts over. Points keep their size on screen while the scale is below 1. It has no effect without post-processing or with manual post-processing.
 
 ### renderScaleFilter
 
 > How the smaller frames of {@link renderScaleWhileMoving} are enlarged. (default: "bilinear")
 >
 > "bicubic" is sharper and adds one pass at the end of the post-processing.
+>
+> "sharp" is "bicubic" plus a sharpening in the same pass (fixed strength 0.5; the sharpening never pushes a pixel past its brightest or darkest neighbour), applied to the smaller frames while the camera moves. With `accumulationMode = "hdr"` and more than 1 accumulation frame it fades out over the frames after the stop; otherwise it ends at the stop. Screenshots are not sharpened. The jewelry preset uses "sharp".
 
 ### automaticResizing
 
