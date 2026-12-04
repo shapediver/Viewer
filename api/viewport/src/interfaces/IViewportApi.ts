@@ -939,6 +939,22 @@ export interface IViewportApi {
 	 */
 	updateNodes(nodes: ITreeNode[]): void;
 	/**
+	 * Apply the result of {@link IViewportApi.visualizeAttributes} again to the given scene tree nodes and their
+	 * descendants. Call it instead of {@link IViewportApi.updateNodes} after the callback, or what it reads, changed.
+	 *
+	 * Only materials and colors are updated. A given node gets a full {@link IViewportApi.updateNode} instead when a
+	 * node in its subtree has changes not applied yet (data, transformation, visibility, children) or geometry not
+	 * converted yet, when the callback returns a different matrix or none was applied before, or when GPU instancing
+	 * of an item would change. All given nodes do when `type` is not `RENDERER_TYPE.ATTRIBUTES`, when the renderer
+	 * type or GPU instancing changed and `update` has not run since, or when it is called during a viewport update.
+	 * The material batches are reconciled once; nested calls reconcile at the outermost call.
+	 * Like {@link IViewportApi.updateNodes}, it ignores `suspendSceneUpdates`. Only this viewport is affected.
+	 *
+	 * @param nodes The nodes to refresh.
+	 * @throws A `ShapeDiverViewerValidationError` if an entry is not a scene tree node. Nothing is updated then.
+	 */
+	updateAttributeVisualization(nodes: ITreeNode[]): void;
+	/**
 	 * Update the viewport with the current changes in transformation of given scene tree node and its descendants.
 	 * This carries out preparations for rendering. Call it after doing direct changes to the scene tree transformations.
 	 *

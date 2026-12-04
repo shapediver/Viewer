@@ -1,6 +1,7 @@
 import {
 	type IMaterialAbstractData,
-	type ISDTFOverview} from "@shapediver/viewer.shared.types";
+	type ISDTFOverview,
+} from "@shapediver/viewer.shared.types";
 import {type IAttribute} from "./IAttribute";
 import {type ILayer} from "./ILayer";
 
@@ -31,6 +32,9 @@ export interface IAttributeVisualizationEngine {
 	/**
 	 * Update the attributes that are used to visualize the geometry.
 	 * If an object is present in multiple of the attributes, only the first one will be used.
+	 * A call with the same attributes (same JSON) as the last visualization does nothing. After changing the layers
+	 * or the default material in place, call `updateLayers` or `updateDefaultMaterial`; after changing item data,
+	 * call `viewport.updateAttributeVisualization(nodes)`.
 	 * @param attributes
 	 */
 	updateAttributes(attributes: IAttribute[]): void;

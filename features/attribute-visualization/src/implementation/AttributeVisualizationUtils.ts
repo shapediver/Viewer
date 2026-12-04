@@ -707,14 +707,32 @@ const hslVisualization = (
 	};
 };
 
+/** The parsed step colours, so each colour is parsed once. */
+const colorArrayCache = new Map<
+	string,
+	ReturnType<Converter["toColorArray"]>
+>();
+
+const toColorArrayCached = (color: Color) => {
+	const key = typeof color === "string" ? "s" + color : JSON.stringify(color);
+	let array = colorArrayCache.get(key);
+	if (!array) {
+		array = getConverter().toColorArray(color);
+		// keep the cache small
+		if (colorArrayCache.size >= 1024) colorArrayCache.clear();
+		colorArrayCache.set(key, array);
+	}
+	return array;
+};
+
 const interpolateColors = (
 	color1: Color,
 	color2: Color,
 	factor: number,
 ): string => {
 	const converter = getConverter();
-	const colorArray1 = converter.toColorArray(color1);
-	const colorArray2 = converter.toColorArray(color2);
+	const colorArray1 = toColorArrayCached(color1);
+	const colorArray2 = toColorArrayCached(color2);
 
 	// Interpolate the colors
 	const r = colorArray1[0] + factor * (colorArray2[0] - colorArray1[0]);
