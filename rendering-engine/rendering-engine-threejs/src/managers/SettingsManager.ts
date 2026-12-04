@@ -580,6 +580,8 @@ export class SettingsManager implements IManager {
 			shadowFilter?: "smooth" | "hard";
 			renderScaleWhileMoving?: number;
 			renderScaleFilter?: "bilinear" | "bicubic";
+			renderScaleWhileMovingMin?: number;
+			settleReflectionsOverFrames?: boolean;
 		};
 		renderingAccumulation.ambientOcclusionWhileMoving =
 			this._renderingEngine.ambientOcclusionWhileMoving;
@@ -587,6 +589,10 @@ export class SettingsManager implements IManager {
 			this._renderingEngine.renderScaleWhileMoving;
 		renderingAccumulation.renderScaleFilter =
 			this._renderingEngine.renderScaleFilter;
+		renderingAccumulation.renderScaleWhileMovingMin =
+			this._renderingEngine.renderScaleWhileMovingMin;
+		renderingAccumulation.settleReflectionsOverFrames =
+			this._renderingEngine.settleReflectionsOverFrames;
 		renderingAccumulation.softShadowsWhileMoving =
 			this._renderingEngine.softShadowsWhileMoving;
 		renderingAccumulation.shadowFilter = this._renderingEngine.shadowFilter;
@@ -707,6 +713,8 @@ export class SettingsManager implements IManager {
 				shadowFilter?: unknown;
 				renderScaleWhileMoving?: unknown;
 				renderScaleFilter?: unknown;
+				renderScaleWhileMovingMin?: unknown;
+				settleReflectionsOverFrames?: unknown;
 			};
 			// a missing or invalid value is the old look (drawn while moving)
 			this._renderingEngine.ambientOcclusionWhileMoving =
@@ -722,6 +730,15 @@ export class SettingsManager implements IManager {
 				rendering.renderScaleFilter === "bicubic"
 					? "bicubic"
 					: "bilinear";
+			// a missing or invalid value is the old look (the scale stays)
+			this._renderingEngine.renderScaleWhileMovingMin =
+				typeof rendering.renderScaleWhileMovingMin === "number" &&
+				rendering.renderScaleWhileMovingMin >= 0.25 &&
+				rendering.renderScaleWhileMovingMin <= 1
+					? rendering.renderScaleWhileMovingMin
+					: 1;
+			this._renderingEngine.settleReflectionsOverFrames =
+				rendering.settleReflectionsOverFrames === true;
 			this._renderingEngine.softShadowsWhileMoving =
 				rendering.softShadowsWhileMoving !== false;
 			// a missing or invalid value is the old look (smoothed)

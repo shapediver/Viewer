@@ -174,6 +174,8 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	private _ambientOcclusionWhileMoving: boolean = true;
 	private _renderScaleWhileMoving: number = 1;
 	private _renderScaleFilter: "bilinear" | "bicubic" = "bilinear";
+	private _renderScaleWhileMovingMin: number = 1;
+	private _settleReflectionsOverFrames: boolean = false;
 	private _arRotation: vec3 = vec3.create();
 	private _arScale: vec3 = vec3.fromValues(1, 1, 1);
 	private _arTranslation: vec3 = vec3.create();
@@ -435,6 +437,30 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 
 	public set renderScaleFilter(value: "bilinear" | "bicubic") {
 		this._renderScaleFilter = value;
+	}
+
+	/**
+	 * The lowest render scale while the camera moves (SS-10743). 1 (or any
+	 * value >= renderScaleWhileMoving): the scale stays at renderScaleWhileMoving.
+	 */
+	public get renderScaleWhileMovingMin(): number {
+		return this._renderScaleWhileMovingMin;
+	}
+
+	public set renderScaleWhileMovingMin(value: number) {
+		this._renderScaleWhileMovingMin = value;
+	}
+
+	/**
+	 * The first frame of a still image is drawn again over the next frames
+	 * until its screen-space reflections settle (SS-10767).
+	 */
+	public get settleReflectionsOverFrames(): boolean {
+		return this._settleReflectionsOverFrames;
+	}
+
+	public set settleReflectionsOverFrames(value: boolean) {
+		this._settleReflectionsOverFrames = value;
 	}
 
 	public get arRotation(): vec3 {

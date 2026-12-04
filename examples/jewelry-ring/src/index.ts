@@ -320,6 +320,13 @@ const VIEWPORT_SETTERS: {
 		(<SDV.IPerspectiveCameraApi>viewport.camera).fov = 25;
 	// the ring turns as far per mouse movement as in the reference
 	if (viewport.camera) viewport.camera.rotationSpeed = 2;
+	// The damping ends at half a pixel per frame instead of coasting about a
+	// second further below a pixel, so the still image starts sooner (SS-10743).
+	// `?dampingStopPixels=0` restores the full damping.
+	if (viewport.camera)
+		viewport.camera.dampingStopPixels = Number(
+			urlParameters.get("dampingStopPixels") ?? 0.5,
+		);
 
 	// Comparison shots, selected with `?shot=<name>` or the camera buttons of
 	// the panel. They are defined relative to the bounding box of the ring
