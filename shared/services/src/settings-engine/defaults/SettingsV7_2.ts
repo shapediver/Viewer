@@ -71,7 +71,7 @@ export type ISettingsV7_2 = Omit<
 		// not set = 1, the frames are drawn at full size while the camera moves
 		renderScaleWhileMoving?: number;
 		// not set = "bilinear"
-		renderScaleFilter?: "bilinear" | "bicubic";
+		renderScaleFilter?: "bilinear" | "bicubic" | "sharp";
 		// not set = 1, the scale stays at renderScaleWhileMoving
 		renderScaleWhileMovingMin?: number;
 		// not set = false, the first still frame is drawn six times in one frame

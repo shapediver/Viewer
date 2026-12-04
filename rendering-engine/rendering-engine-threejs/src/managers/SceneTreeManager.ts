@@ -42,7 +42,7 @@ import {
 	PerformanceEvaluator,
 	StateEngine,
 } from "@shapediver/viewer.shared.services";
-import {vec3} from "gl-matrix";
+import {mat4, vec3} from "gl-matrix";
 
 import {SD_DATA_TYPE, SDObject} from "../objects/SDObject";
 import {RenderingEngine} from "../RenderingEngine";
@@ -60,6 +60,11 @@ import {
 	mergeSDTFOverviews,
 } from "./sceneTree/SDTFUtils";
 import {assignEnvironmentMapForThreeJsDataObject} from "./sceneTree/ThreeJsDataUtils";
+import {WorldMatrixMemo} from "./sceneTree/WorldMatrixMemo";
+
+/** Scratch matrices of `shouldUseGpuInstancing`. */
+const INSTANCING_MATRIX = new THREE.Matrix4();
+const INSTANCING_OFFSET = new THREE.Matrix4();
 
 export class SceneTreeManager implements IManager {
 	private readonly _eventEngine: EventEngine = EventEngine.instance;
@@ -67,6 +72,7 @@ export class SceneTreeManager implements IManager {
 	private readonly _scene: THREE.Scene = new THREE.Scene();
 	private readonly _stateEngine: StateEngine = StateEngine.instance;
 	private readonly _tree: ITree = Tree.instance;
+	private readonly _viewportId: string;
 
 	private _boundingBox: IBox = new Box();
 	private _currentSDTFOverview!: ISDTFOverview;
@@ -92,6 +98,9 @@ export class SceneTreeManager implements IManager {
 	private _suspendSceneUpdates: boolean = false;
 	private _deferBatch = false;
 	private _batchDepth = 0;
+	// World matrices of the nodes of the pass that runs (SS-10782), made once
+	// per node. Cleared when the outermost `updateNode` starts and ends.
+	private readonly _worldMatrices = new WorldMatrixMemo();
 	// Number of nodes on the current update path whose transformation or
 	// visibility changed. Everything below such a node has to be updated.
 	private _dirtyDepth = 0;
@@ -120,6 +129,8 @@ export class SceneTreeManager implements IManager {
 	private _fullPass = false;
 
 	constructor(private readonly _renderingEngine: RenderingEngine) {
+		// the id of the viewport does not change; read once for the hot paths
+		this._viewportId = _renderingEngine.id;
 		this._scene.background = new THREE.Color("#ffffff");
 		registerSceneOwner(this._scene, this);
 	}
@@ -269,7 +280,8 @@ export class SceneTreeManager implements IManager {
 			});
 		}
 
-		if (this._renderingEngine.type === RENDERER_TYPE.ATTRIBUTES) {
+		const rendererType = this._renderingEngine.type;
+		if (rendererType === RENDERER_TYPE.ATTRIBUTES) {
 			if (treeNodeData instanceof GeometryData) {
 				injectAttributeData(
 					this._renderingEngine,
@@ -296,14 +308,6 @@ export class SceneTreeManager implements IManager {
 			case treeNodeData instanceof GeometryData:
 				{
 					const geometryData = treeNodeData as GeometryData;
-					// The instance matrices (EXT_mesh_gpu_instancing) live on the
-					// same node as the geometry since the gltf tree was flattened.
-					// Older producers still store them on the mesh-level parent.
-					const instanceTransformationData: InstanceData | undefined =
-						(treeNode.data.find((d) => d instanceof InstanceData) ??
-							treeNode.parent?.data.find(
-								(d) => d instanceof InstanceData,
-							)) as InstanceData | undefined;
 					const existingGeometry = convertedObject.children.find(
 						(child) =>
 							child.userData.SDtype === SD_DATA_TYPE.GEOMETRY &&
@@ -351,8 +355,7 @@ export class SceneTreeManager implements IManager {
 							// drops the environment map and flattens the shading.
 							if (
 								existingGeometry.userData.isInstanced ||
-								this._renderingEngine.type ===
-									RENDERER_TYPE.ATTRIBUTES ||
+								rendererType === RENDERER_TYPE.ATTRIBUTES ||
 								this._renderingEngine.geometryLoader.isMaterialReplaced(
 									geometryData,
 									existingGeometry,
@@ -381,6 +384,18 @@ export class SceneTreeManager implements IManager {
 										geometryData,
 									);
 							} else {
+								// The instance matrices (EXT_mesh_gpu_instancing) live
+								// on the same node as the geometry since the gltf tree
+								// was flattened. Older producers still store them on
+								// the mesh-level parent.
+								const instanceTransformationData:
+									| InstanceData
+									| undefined = (treeNode.data.find(
+									(d) => d instanceof InstanceData,
+								) ??
+									treeNode.parent?.data.find(
+										(d) => d instanceof InstanceData,
+									)) as InstanceData | undefined;
 								dataChild =
 									this._renderingEngine.geometryLoader.load(
 										treeNode,
@@ -569,8 +584,10 @@ export class SceneTreeManager implements IManager {
 			assignBoundingBox(
 				treeNode,
 				treeNodeData,
-				this._renderingEngine.id,
+				this._viewportId,
 				dataChild,
+				this.worldMatrixOf(treeNode),
+				this._renderingEngine.instanceGroupManager,
 			);
 	}
 
@@ -598,11 +615,19 @@ export class SceneTreeManager implements IManager {
 		}
 
 		// Changes made from now on are applied by a later update.
-		if (this._batchDepth === 0) markTreeRead();
+		if (this._batchDepth === 0) {
+			markTreeRead();
+			this._worldMatrices.clear();
+		}
 		this._batchDepth++;
 		try {
 			const convertedObject = <SDObject>obj;
 			const nodeMatrix = treeNode.nodeMatrix;
+			// The node's matrix is read once: the world matrices of this
+			// pass take it from here, when one is needed.
+			this._worldMatrices.keepNodeMatrix(treeNode, nodeMatrix);
+			const instanceGroupManager =
+				this._renderingEngine.instanceGroupManager;
 			const isVisible = this.isNodeVisible(treeNode);
 			const isVisibleInHierarchy = visibleInHierarchy && isVisible;
 			// The clock value when this viewport last applied the node, 0 if
@@ -667,7 +692,7 @@ export class SceneTreeManager implements IManager {
 				for (let i = 0, len = treeNode.children.length; i < len; i++) {
 					const treeNodeChild = treeNode.children[i];
 					const child = treeNodeChild.convertedObject[
-						this._renderingEngine.id
+						this._viewportId
 					] as SDObject | undefined;
 					this.processChildTreeNode(
 						treeNodeChild,
@@ -769,8 +794,9 @@ export class SceneTreeManager implements IManager {
 			let overviewItems:
 				| {item: SDTFOverviewData; version: string}[]
 				| undefined;
-			for (let i = 0, len = treeNode.data.length; i < len; i++) {
-				const dataItem = treeNode.data[i];
+			const nodeData = treeNode.data;
+			for (let i = 0, len = nodeData.length; i < len; i++) {
+				const dataItem = nodeData[i];
 				// Data objects are added for data items only.
 				convertedObject.SDholdsData = true;
 				if (dataItem instanceof SDTFOverviewData)
@@ -817,8 +843,10 @@ export class SceneTreeManager implements IManager {
 					assignBoundingBox(
 						treeNode,
 						dataItem,
-						this._renderingEngine.id,
+						this._viewportId,
 						convertedObjectData,
+						this.worldMatrixOf(treeNode),
+						instanceGroupManager,
 					);
 				}
 			}
@@ -876,12 +904,9 @@ export class SceneTreeManager implements IManager {
 				} else {
 					// Rebuilt from the children below.
 					convertedObject.SDflaggedChildren = undefined;
-					for (
-						let i = 0, len = treeNode.children.length;
-						i < len;
-						i++
-					) {
-						const treeNodeChild = treeNode.children[i];
+					const nodeChildren = treeNode.children;
+					for (let i = 0, len = nodeChildren.length; i < len; i++) {
+						const treeNodeChild = nodeChildren[i];
 						const childConvertedObject = convertedChildrenMap.get(
 							treeNodeChild.id,
 						);
@@ -901,9 +926,7 @@ export class SceneTreeManager implements IManager {
 						);
 
 						const child = <SDObject | undefined>(
-							treeNodeChild.convertedObject[
-								this._renderingEngine.id
-							]
+							treeNodeChild.convertedObject[this._viewportId]
 						);
 						if (child?.SDalwaysUpdate) alwaysUpdate = true;
 						if (child?.SDalwaysWalk) alwaysWalk = true;
@@ -947,8 +970,8 @@ export class SceneTreeManager implements IManager {
 			} else {
 				convertedObject.SDalwaysWalk = false;
 			}
-			this._renderingEngine.instanceGroupManager.updateNode(treeNode);
-			this._renderingEngine.instanceGroupManager.setNodeVisible(
+			instanceGroupManager.updateNode(treeNode);
+			instanceGroupManager.setNodeVisible(
 				treeNode.id,
 				isVisibleInHierarchy,
 			);
@@ -960,7 +983,11 @@ export class SceneTreeManager implements IManager {
 		} finally {
 			this._batchDepth--;
 			// Nodes created during the update (by a callback) count as read.
-			if (this._batchDepth === 0) markTreeRead();
+			if (this._batchDepth === 0) {
+				markTreeRead();
+				this._worldMatrices.clear();
+				this._renderingEngine.instanceGroupManager.endPass();
+			}
 			if (
 				this._batchDepth === 0 &&
 				filter.transformationOnly === false &&
@@ -983,15 +1010,189 @@ export class SceneTreeManager implements IManager {
 			for (const node of nodes)
 				this.updateNode(
 					node,
-					node.convertedObject[
-						this._renderingEngine.id
-					] as THREE.Object3D,
+					node.convertedObject[this._viewportId] as THREE.Object3D,
 				);
 		} finally {
 			this._deferBatch = outer;
 			if (!outer && this._batchDepth === 0)
 				this._renderingEngine.materialBatchManager.rebuild();
 		}
+	}
+
+	/**
+	 * Refreshes the attribute visualization of the given nodes and their
+	 * descendants. A node only gets its materials and colors applied (no
+	 * matrices, bounding boxes or children), unless the subtree of the node
+	 * needs a full `updateNode`: a node has a change not applied yet (data,
+	 * transformation, visibility, children), a geometry data item has no
+	 * converted child at its version, an `sdtf` matrix changed or is
+	 * missing, or its GPU instancing would change. All nodes get
+	 * `updateNode` when the renderer type is not `ATTRIBUTES`, the renderer
+	 * type or GPU instancing changed and `update` has not run since, or a
+	 * pass runs (`_batchDepth > 0`). When the refresh can run, a given node
+	 * that an earlier node's subtree covers is skipped. The material
+	 * batches are reconciled once at the end (at the outermost
+	 * call when nested).
+	 */
+	public updateAttributeVisualization(nodes: ITreeNode[]): void {
+		if (nodes.length === 0) return;
+		const viewportId = this._viewportId;
+		const manager = this._renderingEngine.instanceGroupManager;
+		const canRefresh =
+			this._renderingEngine.type === RENDERER_TYPE.ATTRIBUTES &&
+			!this._newRendererType &&
+			this._renderingEngine.type === this._lastRendererType &&
+			manager.enabled === this._lastInstancingEnabled &&
+			this._batchDepth === 0;
+
+		const outer = this._deferBatch;
+		this._deferBatch = true;
+		try {
+			// the nodes of the subtrees refreshed or walked so far
+			const seen = new Set<ITreeNode>();
+			// In the given order, as `updateNodes`: the last node decides the
+			// color of a geometry that several nodes share (GPU instancing).
+			for (const node of nodes) {
+				if (canRefresh) {
+					if (seen.has(node)) continue;
+					if (this.refreshAttributeMaterials(node, seen)) continue;
+				}
+				this.updateNode(
+					node,
+					node.convertedObject[viewportId] as THREE.Object3D,
+				);
+			}
+		} finally {
+			this._deferBatch = outer;
+			if (!outer && this._batchDepth === 0)
+				this._renderingEngine.materialBatchManager.rebuild();
+		}
+	}
+
+	/**
+	 * Applies the attribute materials of a node and its descendants that are
+	 * already converted (the geometry usually sits on a descendant of the node
+	 * that carries the SDTF data). Nodes in `seen` are left out, and the
+	 * nodes walked are added to it. Returns false when the node needs a full
+	 * `updateNode`: a node of the subtree is not converted yet, has a change
+	 * not applied yet (data, transformation, visibility, children), a geometry
+	 * data item has no converted child at its version, an `sdtf` matrix
+	 * changed or is missing, or its GPU instancing would change. The instancing decision
+	 * reads the pose that is drawn (no world matrices are computed). A
+	 * matrix changed in place without a setter is not seen; the next update
+	 * applies it. Materials of nodes checked before the failing one may
+	 * already be set in the data (`attributeMaterial`); `updateNode` sets
+	 * them again.
+	 */
+	private refreshAttributeMaterials(
+		root: ITreeNode,
+		seen: Set<ITreeNode>,
+	): boolean {
+		const manager = this._renderingEngine.instanceGroupManager;
+		const visited: ITreeNode[] = [];
+		const existing: {
+			node: ITreeNode;
+			geometry: GeometryData;
+			child: THREE.Object3D;
+			material: GeometryData["attributeMaterial"];
+		}[] = [];
+		const stack: ITreeNode[] = [root];
+		while (stack.length > 0) {
+			const node = stack.pop()!;
+			if (seen.has(node)) continue;
+			seen.add(node);
+			const convertedObject = node.convertedObject[this._viewportId] as
+				| SDObject
+				| undefined;
+			if (!convertedObject) return false;
+			// a change not applied yet: `updateNode` applies it
+			const applied = convertedObject.SDappliedSerial;
+			if (
+				applied === 0 ||
+				convertedObject.SDstructureVersion !== node.structureVersion ||
+				convertedObject.visible !== this.isNodeVisible(node) ||
+				changedKindsSince(node, applied) & ~MOVE_BITS
+			)
+				return false;
+			// A move recorded but already drawn (adding the `sdtf` entry records
+			// one, and `nodeMatrix` leaves that entry out) stays recorded: the
+			// next `updateNode` reports it. Any other move needs `updateNode`.
+			const moves =
+				changedKindsSince(
+					node,
+					Math.max(applied, convertedObject.SDmovesReportedSerial),
+				) & MOVE_BITS;
+			if (moves && !convertedObject.hasTransformation(node.nodeMatrix))
+				return false;
+			visited.push(node);
+			for (let i = node.children.length - 1; i >= 0; i--)
+				stack.push(node.children[i]);
+			for (const dataItem of node.data) {
+				if (!(dataItem instanceof GeometryData)) continue;
+				const child = convertedObject.children.find(
+					(c) =>
+						c.userData.SDtype === SD_DATA_TYPE.GEOMETRY &&
+						c.userData.SDid === dataItem.id &&
+						c.userData.SDversion === dataItem.version,
+				);
+				if (!child) return false;
+				const before = node.getTransformation("sdtf")?.matrix;
+				const values = before ? Array.from(before) : undefined;
+				injectAttributeData(
+					this._renderingEngine,
+					this._currentSDTFOverview,
+					node,
+					dataItem,
+				);
+				const after = node.getTransformation("sdtf")?.matrix;
+				if (!values || !after || after.length !== values.length)
+					return false;
+				for (let i = 0; i < values.length; i++)
+					if (after[i] !== values[i]) return false;
+				// an instanced child was not mirrored; a mesh child is drawn
+				// with the matrix it has
+				const shouldInstance = this.shouldUseGpuInstancing(
+					dataItem,
+					node,
+					child.userData.isInstanced
+						? false
+						: child.matrixWorld.determinant() < 0,
+				);
+				if (!!child.userData.isInstanced !== shouldInstance)
+					return false;
+				if (
+					child.userData.isInstanced &&
+					child.userData.instanceGroupKey !==
+						manager.getGroupKey(dataItem)
+				)
+					return false;
+				existing.push({
+					node,
+					geometry: dataItem,
+					child,
+					material: dataItem.attributeMaterial,
+				});
+			}
+		}
+		// The batches write no matrices here and take the marked nodes'
+		// matrices as current.
+		this._renderingEngine.materialBatchManager.refreshMaterials(() => {
+			for (const {node, geometry, child, material} of existing) {
+				// a geometry shared by nodes holds the last node's material
+				geometry.attributeMaterial = material;
+				this._renderingEngine.geometryLoader.updateGeometryMaterial(
+					geometry,
+					node,
+				);
+				this._renderingEngine.renderingManager.requestCompile(child);
+			}
+			// `updateNode` reports and marks every node it visits.
+			for (const node of visited) {
+				this._changedNodes.add(node);
+				this._renderingEngine.materialBatchManager.markNode(node);
+			}
+		});
+		return true;
 	}
 
 	public updateSceneTree(rootTreeNode: ITreeNode): void {
@@ -1050,15 +1251,15 @@ export class SceneTreeManager implements IManager {
 			// The matrix is written by applyTransformation only.
 			this._mainConvertedObject.matrixAutoUpdate = false;
 			const oldObj = rootTreeNode.convertedObject[
-				this._renderingEngine.id
+				this._viewportId
 			] as THREE.Object3D;
-			rootTreeNode.convertedObject[this._renderingEngine.id] =
+			rootTreeNode.convertedObject[this._viewportId] =
 				this._mainConvertedObject;
 			if (rootTreeNode.updateCallbackConvertedObject)
 				rootTreeNode.updateCallbackConvertedObject!(
 					this._mainConvertedObject,
 					oldObj,
-					this._renderingEngine.id,
+					this._viewportId,
 				);
 			this._scene.add(this._mainConvertedObject);
 		}
@@ -1107,14 +1308,14 @@ export class SceneTreeManager implements IManager {
 		}
 		if (!outerDefer) this._renderingEngine.materialBatchManager.rebuild();
 		this._boundingBox =
-			rootTreeNode.boundingBoxViewport[this._renderingEngine.id].clone();
+			rootTreeNode.boundingBoxViewport[this._viewportId].clone();
 
 		// directional lights need to be with the bounding box
 		this._directionalLightData.forEach((dl) => {
 			// check if the data has stored converted object
 			const convertedObject = <SDObject | undefined>(
 				(<THREE.Object3D | undefined>(
-					dl.convertedObject[this._renderingEngine.id]
+					dl.convertedObject[this._viewportId]
 				))?.parent
 			);
 			if (!convertedObject) return;
@@ -1137,18 +1338,18 @@ export class SceneTreeManager implements IManager {
 
 		if (bbChanged) {
 			if (
-				!this._stateEngine.viewportEngines[this._renderingEngine.id]
+				!this._stateEngine.viewportEngines[this._viewportId]
 					?.boundingBoxCreated.resolved &&
 				!this._boundingBox.isEmpty()
 			)
 				this._stateEngine.viewportEngines[
-					this._renderingEngine.id
+					this._viewportId
 				]?.boundingBoxCreated.resolve(true);
 
 			this._eventEngine.emitEvent(
 				EVENTTYPE.SCENE.SCENE_BOUNDING_BOX_CHANGE,
 				{
-					viewportId: this._renderingEngine.id,
+					viewportId: this._viewportId,
 					boundingBox: {
 						min: vec3.clone(this._boundingBox.min),
 						max: vec3.clone(this._boundingBox.max),
@@ -1168,7 +1369,7 @@ export class SceneTreeManager implements IManager {
 				this._eventEngine.emitEvent(
 					EVENTTYPE.SCENE.SCENE_BOUNDING_BOX_EMPTY,
 					{
-						viewportId: this._renderingEngine.id,
+						viewportId: this._viewportId,
 					},
 				);
 			}
@@ -1355,9 +1556,9 @@ export class SceneTreeManager implements IManager {
 		let child = treeNode;
 		let parent = treeNode.parent;
 		while (parent) {
-			const parentObject = parent.convertedObject[
-				this._renderingEngine.id
-			] as SDObject | undefined;
+			const parentObject = parent.convertedObject[this._viewportId] as
+				| SDObject
+				| undefined;
 			if (!parentObject) return;
 			// A visit of the parent through its log goes through the child.
 			((parentObject.SDflaggedChildren ??= {})[flag] ??= new Set()).add(
@@ -1417,7 +1618,7 @@ export class SceneTreeManager implements IManager {
 		isVisibleInHierarchy: boolean,
 		isVisible: boolean,
 	): void {
-		const id = this._renderingEngine.id;
+		const id = this._viewportId;
 		const flagged = convertedObject.SDflaggedChildren;
 		// A branch moved by a transformation-only pass changed its boxes
 		// already: their old boxes are gone.
@@ -1560,8 +1761,7 @@ export class SceneTreeManager implements IManager {
 		return {
 			general: treeNode.boundingBox.clone(),
 			viewport: (
-				treeNode.boundingBoxViewport[this._renderingEngine.id] ??
-				EMPTY_BOX
+				treeNode.boundingBoxViewport[this._viewportId] ?? EMPTY_BOX
 			).clone(),
 		};
 	}
@@ -1573,14 +1773,13 @@ export class SceneTreeManager implements IManager {
 		treeNode: ITreeNode,
 		convertedObject: SDObject,
 	): void {
+		// a node converted for the first time has nothing to remove
+		if (convertedObject.children.length === 0) return;
 		// remove all child nodes in the transformed object that do not exist anymore
 		// the filter goes also through the data items as they were already added
 		const nodeIds = new Set(
 			treeNode.children
-				.filter(
-					(d) =>
-						!d.excludeViewports.includes(this._renderingEngine.id),
-				)
+				.filter((d) => !d.excludeViewports.includes(this._viewportId))
 				.map((d) => d.id),
 		);
 		const childrenToRemove = convertedObject.children.filter((oc) => {
@@ -1624,35 +1823,53 @@ export class SceneTreeManager implements IManager {
 		if (overviewChanged && !this._newRendererType) this.mergeSDTFOverview();
 	}
 
+	/**
+	 * `mirrored`, when given, tells whether the pose that is drawn is
+	 * mirrored and replaces the world matrix determinant (no world matrix
+	 * is computed then).
+	 */
 	private shouldUseGpuInstancing(
 		geometry: GeometryData,
 		node: ITreeNode,
+		mirrored?: boolean,
 	): boolean {
 		if (
 			!geometry.instantiable ||
 			!this._renderingEngine.instanceGroupManager.enabled
 		)
 			return false;
-		if (
-			this._renderingEngine.type === RENDERER_TYPE.ATTRIBUTES &&
-			(geometry.attributeMaterial?.opacity ?? 1) < 1
-		)
+		const attributes =
+			this._renderingEngine.type === RENDERER_TYPE.ATTRIBUTES;
+		if (attributes && (geometry.attributeMaterial?.opacity ?? 1) < 1)
 			return false;
 		// Gem shading needs a per-mesh normal cube map, center and radius,
 		// which the instancing path does not set up.
-		if (
-			this._renderingEngine.type !== RENDERER_TYPE.ATTRIBUTES &&
-			geometry.material instanceof MaterialGemData
-		)
+		if (!attributes && geometry.material instanceof MaterialGemData)
 			return false;
+		if (mirrored !== undefined) return !mirrored;
 
-		const matrix = new THREE.Matrix4().fromArray(node.worldMatrix);
-		if (geometry.instanceOffsetMatrix)
-			matrix.multiply(
-				new THREE.Matrix4().fromArray(geometry.instanceOffsetMatrix),
-			);
+		const matrix = INSTANCING_MATRIX.fromArray(this.worldMatrixOf(node));
+		const offset = geometry.instanceOffsetMatrix;
+		if (offset) matrix.multiply(INSTANCING_OFFSET.fromArray(offset));
 		// THREE.InstancedMesh does not support negatively scaled matrices.
 		return matrix.determinant() >= 0;
+	}
+
+	/** Whether an `updateNode` pass runs (see `worldMatrixOf`). */
+	public get passActive(): boolean {
+		return this._batchDepth > 0;
+	}
+
+	/**
+	 * The world matrix of a node, as `TreeNode.worldMatrix` gives it. While a
+	 * pass runs, each node's matrix is made once from its parent's chain (at
+	 * most one multiply per node) and shared: do not change the returned
+	 * matrix.
+	 * Outside a pass the node's own getter answers.
+	 */
+	public worldMatrixOf(node: ITreeNode): mat4 {
+		if (this._batchDepth === 0) return node.worldMatrix;
+		return this._worldMatrices.world(node);
 	}
 
 	/**
@@ -1664,7 +1881,17 @@ export class SceneTreeManager implements IManager {
 		convertedObject: SDObject,
 	): boolean {
 		// remove all data items that do not exist anymore
-		const dataMap = new Map(treeNode.data.map((d) => [d.id, d.version]));
+		const nodeData = treeNode.data;
+		// a node converted for the first time has nothing to remove
+		if (convertedObject.children.length === 0) {
+			convertedObject.SDholdsData = nodeData.length > 0;
+			return false;
+		}
+		const dataMap = new Map<string, string>();
+		for (let i = 0, len = nodeData.length; i < len; i++) {
+			const item = nodeData[i];
+			dataMap.set(item.id, item.version);
+		}
 		let kept = 0;
 		const dataToRemove = convertedObject.children.filter((oc) => {
 			if (!(oc instanceof SDObject)) {
@@ -1699,13 +1926,15 @@ export class SceneTreeManager implements IManager {
 	 * Check if a node is visible in the current viewport
 	 */
 	private isNodeVisible(treeNode: ITreeNode): boolean {
+		if (
+			!treeNode.visible ||
+			treeNode.excludeViewports.includes(this._viewportId)
+		)
+			return false;
+		const restrictViewports = treeNode.restrictViewports;
 		return (
-			treeNode.visible &&
-			!treeNode.excludeViewports.includes(this._renderingEngine.id) &&
-			!(
-				treeNode.restrictViewports.length > 0 &&
-				!treeNode.restrictViewports.includes(this._renderingEngine.id)
-			)
+			restrictViewports.length === 0 ||
+			restrictViewports.includes(this._viewportId)
 		);
 	}
 
@@ -1726,8 +1955,9 @@ export class SceneTreeManager implements IManager {
 			);
 			// The matrix is written by applyTransformation only.
 			newChild.matrixAutoUpdate = false;
-			const oldChild = treeNodeChild.convertedObject[
-				this._renderingEngine.id
+			const convertedObjects = treeNodeChild.convertedObject;
+			const oldChild = convertedObjects[
+				this._viewportId
 			] as THREE.Object3D;
 			// The node moved here from another parent that this pass has not
 			// visited yet: its converted object leaves that parent now. A
@@ -1739,12 +1969,12 @@ export class SceneTreeManager implements IManager {
 				oldChild.parent !== convertedObject
 			)
 				this.removeConvertedChild(oldChild.parent, oldChild);
-			treeNodeChild.convertedObject[this._renderingEngine.id] = newChild;
+			convertedObjects[this._viewportId] = newChild;
 			if (treeNodeChild.updateCallbackConvertedObject)
 				treeNodeChild.updateCallbackConvertedObject(
 					newChild,
 					oldChild,
-					this._renderingEngine.id,
+					this._viewportId,
 				);
 			convertedObject.add(newChild);
 			this.updateNode(
@@ -1807,8 +2037,10 @@ export class SceneTreeManager implements IManager {
 				assignBoundingBox(
 					treeNode,
 					dataItem,
-					this._renderingEngine.id,
+					this._viewportId,
 					dataChild,
+					this.worldMatrixOf(treeNode),
+					this._renderingEngine.instanceGroupManager,
 				);
 		}
 		for (let i = 0, len = treeNode.children.length; i < len; i++)
@@ -1828,12 +2060,12 @@ export class SceneTreeManager implements IManager {
 		treeNode.boundingBox.reset();
 
 		// create the specific BB if it doesn't exist yet
-		if (!treeNode.boundingBoxViewport[this._renderingEngine.id])
-			treeNode.boundingBoxViewport[this._renderingEngine.id] = new Box();
-
+		const boundingBoxViewport = treeNode.boundingBoxViewport;
+		const box = boundingBoxViewport[this._viewportId];
 		// reset the specific bounding box of the current node
 		// it will be recomputed in the following steps
-		treeNode.boundingBoxViewport[this._renderingEngine.id].reset();
+		if (box) box.reset();
+		else boundingBoxViewport[this._viewportId] = new Box();
 	}
 
 	/**
@@ -1845,20 +2077,18 @@ export class SceneTreeManager implements IManager {
 		visibleInHierarchy: boolean,
 	): THREE.Object3D | undefined {
 		// check if there is a converted object
-		if (treeNode.convertedObject[this._renderingEngine.id]) {
-			return treeNode.convertedObject[
-				this._renderingEngine.id
-			] as THREE.Object3D;
+		if (treeNode.convertedObject[this._viewportId]) {
+			return treeNode.convertedObject[this._viewportId] as THREE.Object3D;
 		} else {
 			// the node has not been converted yet
 			// go up the hierarchy until a converted object is found
 			let parent = treeNode.parent;
 			while (parent) {
-				if (parent.convertedObject[this._renderingEngine.id]) {
+				if (parent.convertedObject[this._viewportId]) {
 					this.updateNode(
 						parent,
 						parent.convertedObject[
-							this._renderingEngine.id
+							this._viewportId
 						] as THREE.Object3D,
 						filter,
 						visibleInHierarchy,
@@ -1885,23 +2115,20 @@ export class SceneTreeManager implements IManager {
 		isVisible: boolean,
 	): void {
 		// adjust the general BB
-		if (!treeNodeChild.boundingBox.isEmpty())
-			treeNode.boundingBox.union(treeNodeChild.boundingBox);
+		const childBox = treeNodeChild.boundingBox;
+		if (!childBox.isEmpty()) treeNode.boundingBox.union(childBox);
 
 		// adjust the specific BB
-		if (
-			treeNodeChild.boundingBoxViewport[this._renderingEngine.id] &&
-			!treeNodeChild.boundingBoxViewport[
-				this._renderingEngine.id
-			].isEmpty()
-		) {
+		const childBoxViewport =
+			treeNodeChild.boundingBoxViewport[this._viewportId];
+		if (childBoxViewport && !childBoxViewport.isEmpty()) {
 			// only do this if the node is
 			// 1. visible
 			// 2. no included in the "excludeViewports"
 			// 3. if there are "restrictViewports", it needs to be in them
 			if (isVisible)
-				treeNode.boundingBoxViewport[this._renderingEngine.id].union(
-					treeNodeChild.boundingBoxViewport[this._renderingEngine.id],
+				treeNode.boundingBoxViewport[this._viewportId].union(
+					childBoxViewport,
 				);
 		}
 	}

@@ -94,6 +94,21 @@ export class AttributeVisualizationEngine implements IAttributeVisualizationEngi
 	 * again finds it in the material cache instead of building a new one.
 	 */
 	#materials: Map<string, IMaterialAbstractData> = new Map();
+	/**
+	 * The materials of the previous pass. A pass takes the unlit and standard
+	 * materials from here when the look is the same, so those items keep their
+	 * material.
+	 */
+	#previousMaterials: Map<string, IMaterialAbstractData> = new Map();
+	/**
+	 * The final material of the callback per layer, attribute and value, for
+	 * the current pass.
+	 */
+	#visualized: Map<string, IMaterialAbstractData> = new Map();
+	/** The attributes (as JSON) of the last pass that ran. */
+	#appliedAttributes: string = "[]";
+	// the callback this engine last assigned to the viewport
+	#assignedCallback: IViewportApi["visualizeAttributes"] | undefined;
 	/** The copies of the default material among the handed out materials. */
 	#materialCopies: WeakSet<IMaterialAbstractData> = new WeakSet();
 
@@ -188,6 +203,22 @@ export class AttributeVisualizationEngine implements IAttributeVisualizationEngi
 
 	public updateAttributes(attributes: IAttribute[]) {
 		this.#attributes = attributes;
+		// the same attributes as the last pass applied, no pass is pending
+		// (a setter or an earlier change would have scheduled one) and the
+		// viewport still has this engine's callback: nothing to do
+		if (
+			!this.#updateScheduled &&
+			this.#assignedCallback !== undefined &&
+			this.#viewport.visualizeAttributes === this.#assignedCallback
+		) {
+			let json: string | undefined;
+			try {
+				json = JSON.stringify(attributes);
+			} catch {
+				// not serializable: treat as changed
+			}
+			if (json !== undefined && json === this.#appliedAttributes) return;
+		}
 		this.buildOverviewCache();
 		this.scheduleUpdate();
 	}
@@ -240,6 +271,8 @@ export class AttributeVisualizationEngine implements IAttributeVisualizationEngi
 	 * constructAttributeVisualization + invalidation pass using microtask scheduling.
 	 */
 	private scheduleUpdate() {
+		// the settings changed: what was visualized before may be outdated
+		this.#visualized.clear();
 		if (this.#updateScheduled) return;
 		this.#updateScheduled = true;
 		queueMicrotask(() => {
@@ -443,19 +476,34 @@ export class AttributeVisualizationEngine implements IAttributeVisualizationEngi
 		else return material;
 		const existing = this.#materials.get(key);
 		if (existing) return existing;
-		this.#materials.set(key, material);
-		return material;
+		// the look of an unlit or standard material is fully in its key; a copy
+		// of the default material is not (the default may have changed in place)
+		const previous = this.#materialCopies.has(material)
+			? undefined
+			: this.#previousMaterials.get(key);
+		const result = previous ?? material;
+		this.#materials.set(key, result);
+		return result;
 	}
 
 	private constructAttributeVisualization() {
-		// the settings may have changed: materials are made anew
-		this.#materials.clear();
+		// the settings may have changed: the materials of this pass start
+		// empty and take the ones of the last pass that look the same
+		this.#previousMaterials = this.#materials;
+		this.#materials = new Map();
+		this.#visualized.clear();
 		this.#materialCopies = new WeakSet();
+		try {
+			this.#appliedAttributes = JSON.stringify(this.#attributes);
+		} catch {
+			// never equal to a serialized value: the next call runs a pass
+			this.#appliedAttributes = "";
+		}
 		this.assignVisualizationCallback();
-		// One update of all items: the material batches are reconciled once,
-		// not once per item. This re-runs injectAttributeData (and the callback)
-		// for each affected node without version-stomping the whole tree.
-		this.#viewport.updateNodes(this.attributedNodes());
+		// One refresh of all items: the callback runs again and only the
+		// materials and colours are applied (no matrices or bounding boxes);
+		// the material batches are reconciled once, not once per item.
+		this.#viewport.updateAttributeVisualization(this.attributedNodes());
 	}
 
 	private assignVisualizationCallback() {
@@ -621,13 +669,48 @@ export class AttributeVisualizationEngine implements IAttributeVisualizationEngi
 				};
 			}
 		};
-		this.#viewport.visualizeAttributes = (overview, itemData) => {
+		this.#visualized.clear();
+		this.#assignedCallback = (overview, itemData) => {
+			const key = this.visualizedKey(itemData);
+			const known = this.#visualized.get(key);
+			if (known) return {matrix: IDENTITY_MATRIX, material: known};
 			const result = visualize(overview, itemData);
-			return {
-				matrix: result.matrix,
-				material: this.reuseMaterial(result.material),
-			};
+			const material = this.reuseMaterial(result.material);
+			// gem materials are never shared
+			if (!(material instanceof MaterialGemData))
+				this.#visualized.set(key, material);
+			return {matrix: result.matrix, material};
 		};
+		this.#viewport.visualizeAttributes = this.#assignedCallback;
+	}
+
+	/**
+	 * What the result of the callback depends on: the layer, the first shown
+	 * attribute (in `#attributes` order) the item carries with the matching
+	 * type, and that attribute's value.
+	 */
+	private visualizedKey(itemData?: ISDTFItemData): string {
+		if (!itemData || !itemData.attributes) return "none";
+		const attributes = itemData.attributes;
+		const layerAttribute = attributes["layer"];
+		const layer =
+			layerAttribute &&
+			SdtfPrimitiveTypeGuard.isStringType(layerAttribute.typeHint)
+				? "l" + layerAttribute.value
+				: "d";
+		for (let i = 0; i < this.#attributes.length; i++) {
+			const a = this.#attributes[i];
+			const attribute = attributes[a.key];
+			if (attribute && attribute.typeHint === a.type)
+				return (
+					layer +
+					"\u0000" +
+					i +
+					"\u0000" +
+					JSON.stringify(attribute.value)
+				);
+		}
+		return layer + "\u0000-1";
 	}
 
 	private createMaterialCopy(

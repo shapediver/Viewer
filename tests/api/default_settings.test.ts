@@ -242,6 +242,7 @@ test.describe("Default settings", () => {
 			accumulationMode: "hdr",
 			// frames of a moving camera at 0.7 of the pixels (SS-10762)
 			renderScaleWhileMoving: 0.7,
+			renderScaleFilter: "sharp",
 			// SS-10743, SS-10767
 			renderScaleWhileMovingMin: 0.5,
 			settleReflectionsOverFrames: true,

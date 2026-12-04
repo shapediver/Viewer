@@ -31,7 +31,38 @@ vec4 expand(vec4 c) {
 	return vec4(c.rgb / max(1.0 - max(c.r, max(c.g, c.b)), 1e-4), c.a);
 }
 
+// SS-10796: the history is read with a Catmull-Rom filter (five bilinear reads,
+// the result clamped at 0). A bilinear read of it every frame blurs the image.
+// RESAMPLE: the same read enlarges the kept history to a larger target.
+vec4 historyAt(vec2 uv) {
+	vec2 position = uv / texelSize;
+	vec2 centerPosition = floor(position - 0.5) + 0.5;
+	vec2 f = position - centerPosition;
+	vec2 f2 = f * f;
+	vec2 f3 = f2 * f;
+	vec2 w0 = -0.5 * f3 + f2 - 0.5 * f;
+	vec2 w1 = 1.5 * f3 - 2.5 * f2 + 1.0;
+	vec2 w2 = -1.5 * f3 + 2.0 * f2 + 0.5 * f;
+	vec2 w3 = 0.5 * f3 - 0.5 * f2;
+	vec2 w12 = w1 + w2;
+	vec2 tc12 = texelSize * (centerPosition + w2 / w12);
+	vec2 tc0 = texelSize * (centerPosition - 1.0);
+	vec2 tc3 = texelSize * (centerPosition + 2.0);
+	float weightSum = w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y;
+	vec4 color =
+		texture2D(tHistory, vec2(tc12.x, tc0.y)) * (w12.x * w0.y) +
+		texture2D(tHistory, vec2(tc0.x, tc12.y)) * (w0.x * w12.y) +
+		texture2D(tHistory, vec2(tc12.x, tc12.y)) * (w12.x * w12.y) +
+		texture2D(tHistory, vec2(tc3.x, tc12.y)) * (w3.x * w12.y) +
+		texture2D(tHistory, vec2(tc12.x, tc3.y)) * (w12.x * w3.y);
+	return max(color / weightSum, vec4(0.0));
+}
+
 void main() {
+#ifdef RESAMPLE
+	gl_FragColor = clamp(historyAt(vUv), vec4(0.0), vec4(vec3(60000.0), 1.0));
+	return;
+#endif
 	vec4 frame = texture2D(tFrame, vUv);
 
 #ifdef CROSS_FADE
@@ -61,7 +92,7 @@ void main() {
 		}
 	}
 
-	vec4 history = texture2D(tHistory, historyUv);
+	vec4 history = historyAt(historyUv);
 	history.rgb = clamp(history.rgb, vec3(0.0), vec3(60000.0));
 	vec4 compressed = compress(history);
 	vec4 clamped = clamp(compressed, lower, upper);
@@ -109,9 +140,18 @@ const JUMP_ANGLE = Math.PI / 6;
  * Inactive (outside {@link begin} and {@link end}) the pass leaves the buffers
  * alone. The scene itself must not move: the caller drops the history with
  * {@link reset} for frames it does not filter.
+ *
+ * SS-10796: the history survives a switch of the render scale (the targets
+ * follow the size of the frames, see {@link keepHistoryOnResize}); a canvas
+ * resize drops it.
+ *
+ * In fade-only mode (`fadeOnly`, without the option for the filter) there is
+ * no jitter and no blending: the history is a copy of the last "moving" frame,
+ * which is returned as it is. The "still" frames never change the history and
+ * cross-fade from it to the mean, the first one already partly.
  */
 export class TemporalAntiAliasingPass extends Pass {
-	// #region Properties (17)
+	// #region Properties (20)
 
 	private readonly _copyMaterial: CopyMaterial;
 	private readonly _crossFadeMaterial: THREE.ShaderMaterial;
@@ -121,6 +161,7 @@ export class TemporalAntiAliasingPass extends Pass {
 	private readonly _lastView = new THREE.Matrix4();
 	private readonly _prevProjection = new THREE.Matrix4();
 	private readonly _prevView = new THREE.Matrix4();
+	private readonly _resampleMaterial: THREE.ShaderMaterial;
 	private readonly _resolveMaterial: THREE.ShaderMaterial;
 	private readonly _unjitteredProjection = new THREE.Matrix4();
 	private readonly _unjitteredProjectionInverse = new THREE.Matrix4();
@@ -136,10 +177,12 @@ export class TemporalAntiAliasingPass extends Pass {
 	private _mode?: TemporalFrameMode;
 	private _filtered = false;
 	private _hadHistory = false;
+	private _keepHistory = false;
+	private _sharpenWeight = 0;
 	private _swapped = false;
 	private _targets?: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
 
-	// #endregion Properties (17)
+	// #endregion Properties (20)
 
 	// #region Constructors (1)
 
@@ -149,13 +192,16 @@ export class TemporalAntiAliasingPass extends Pass {
 	 * when the frames are not averaged there
 	 * @param _jumpDistance a camera move above this distance between two
 	 * frames is a jump (world units)
+	 * @param _fadeOnly only keep the last "moving" frame for the cross-fade
+	 * after a stop (SS-10796), no filtering; needs no depth
 	 */
 	constructor(
 		private readonly _meanCount: () => number,
 		private readonly _jumpDistance: () => number,
+		private readonly _fadeOnly = false,
 	) {
 		super("TemporalAntiAliasingPass");
-		this.needsDepthTexture = true;
+		this.needsDepthTexture = !_fadeOnly;
 		const uniforms = () => ({
 			tFrame: {value: null},
 			tHistory: {value: null},
@@ -184,13 +230,19 @@ export class TemporalAntiAliasingPass extends Pass {
 			defines: {CROSS_FADE: ""},
 			uniforms: uniforms(),
 		});
+		this._resampleMaterial = new THREE.ShaderMaterial({
+			...options,
+			name: "TemporalAntiAliasingPass.Resample",
+			defines: {RESAMPLE: ""},
+			uniforms: uniforms(),
+		});
 		this._copyMaterial = new CopyMaterial();
 		this.fullscreenMaterial = this._resolveMaterial;
 	}
 
 	// #endregion Constructors (1)
 
-	// #region Public Accessors (2)
+	// #region Public Accessors (3)
 
 	/** Whether the pass holds a filtered image of the frames before. */
 	public get hasHistory(): boolean {
@@ -199,19 +251,30 @@ export class TemporalAntiAliasingPass extends Pass {
 
 	/**
 	 * Whether the frame rendered last went through the filter (or the
-	 * cross-fade), false when the pass left it alone.
+	 * cross-fade), false when the pass left it alone. A "moving" frame of the
+	 * fade-only mode is not filtered.
 	 */
 	public get filtered(): boolean {
 		return this._filtered;
+	}
+
+	/**
+	 * SS-10796: how much of the sharpening of the smaller frames the frame
+	 * rendered last still shows: 1 for a frame that is (or keeps) the filtered
+	 * image of the frames before, 1 - fade during the cross-fade to the mean,
+	 * 0 when the pass left the frame alone.
+	 */
+	public get sharpenWeight(): number {
+		return this._sharpenWeight;
 	}
 
 	set mainCamera(value: THREE.Camera) {
 		this._camera = value;
 	}
 
-	// #endregion Public Accessors (2)
+	// #endregion Public Accessors (3)
 
-	// #region Public Methods (8)
+	// #region Public Methods (9)
 
 	/**
 	 * Filters the frames rendered from now on, until {@link end}. A "moving"
@@ -253,7 +316,7 @@ export class TemporalAntiAliasingPass extends Pass {
 			this._hasHistory = false;
 		}
 		this._unjitteredProjection.copy(camera.projectionMatrix);
-		if (mode === "moving") this.jitter(camera);
+		if (mode === "moving" && !this._fadeOnly) this.jitter(camera);
 	}
 
 	/**
@@ -269,6 +332,20 @@ export class TemporalAntiAliasingPass extends Pass {
 		this._hasHistory = this._hadHistory;
 	}
 
+	/**
+	 * The materials the pass switches to besides its resolve material: the
+	 * enlarging of the kept history, the cross-fade and the copy. The
+	 * rendering manager compiles them before the frame that needs them
+	 * (SS-10519).
+	 */
+	public get extraMaterials(): THREE.ShaderMaterial[] {
+		return [
+			this._resampleMaterial,
+			this._crossFadeMaterial,
+			this._copyMaterial,
+		];
+	}
+
 	public dispose(): void {
 		this._targets?.forEach((t) => t.dispose());
 		this._targets = undefined;
@@ -277,6 +354,7 @@ export class TemporalAntiAliasingPass extends Pass {
 		this._depthTexture = null;
 		this._resolveMaterial.dispose();
 		this._crossFadeMaterial.dispose();
+		this._resampleMaterial.dispose();
 		this._copyMaterial.dispose();
 		super.dispose();
 	}
@@ -305,33 +383,42 @@ export class TemporalAntiAliasingPass extends Pass {
 		const camera = this._camera;
 		const mode = this._mode;
 		const meanCount = mode === "still" ? this._meanCount() : 0;
+		const fadeOnly = this._fadeOnly;
 		if (
 			!mode ||
 			!camera ||
-			!this._depthTexture ||
+			(!this._depthTexture && !fadeOnly) ||
 			// the mean of the still frames is shown alone
 			(mode === "still" &&
-				(meanCount >= this._fadeFrames || !this._hasHistory))
+				(meanCount >= this._fadeFrames || !this._hasHistory)) ||
+			// fade-only: nothing to fade to without a mean
+			(fadeOnly && mode === "still" && meanCount < 1)
 		) {
 			this._filtered = false;
+			this._sharpenWeight = 0;
 			this.passThrough(renderer, inputBuffer);
 			return;
 		}
 
-		this._filtered = true;
-		const sized = this.ensureTargets(inputBuffer);
+		this._filtered = !(fadeOnly && mode === "moving");
+		const sized = this.ensureTargets(inputBuffer, renderer);
 		if (!sized) this._hasHistory = false;
 		const [read, write] = this._targets!;
 
-		if (meanCount >= 2 && this._hasHistory) {
+		if (meanCount >= (fadeOnly ? 1 : 2) && this._hasHistory) {
 			// The mean of the still frames is faded in over the filtered
 			// image, which stays as it is: frame 2 of the mean starts the
-			// fade, frame fadeFrames shows the mean alone.
+			// fade, frame fadeFrames shows the mean alone. Fade-only: frame 1
+			// starts it.
 			const uniforms = this._crossFadeMaterial.uniforms;
 			uniforms.tFrame.value = inputBuffer.texture;
 			uniforms.tHistory.value = read.texture;
-			uniforms.fade.value =
-				(meanCount - 1) / Math.max(1, this._fadeFrames - 1);
+			const fade = fadeOnly
+				? meanCount / Math.max(1, this._fadeFrames)
+				: (meanCount - 1) / Math.max(1, this._fadeFrames - 1);
+			uniforms.fade.value = fade;
+			// SS-10796: the sharpening fades out with the cross-fade
+			this._sharpenWeight = 1 - fade;
 			this.fullscreenMaterial = this._crossFadeMaterial;
 			renderer.setRenderTarget(this.renderToScreen ? null : outputBuffer);
 			renderer.render(this.scene, this.camera);
@@ -340,9 +427,19 @@ export class TemporalAntiAliasingPass extends Pass {
 			return;
 		}
 
+		// fade-only: a "still" frame never replaces the last "moving" one; the
+		// history was lost to a resize, so there is nothing to fade from
+		if (fadeOnly && mode === "still") {
+			this._filtered = false;
+			this._sharpenWeight = 0;
+			this.passThrough(renderer, inputBuffer);
+			return;
+		}
+
+		this._sharpenWeight = 1;
 		this._hadHistory = this._hasHistory;
-		if (!this._hasHistory) {
-			// the first frame is the filtered image
+		if (!this._hasHistory || fadeOnly) {
+			// the first frame is the filtered image (fade-only: every one)
 			this.copy(renderer, inputBuffer.texture, write);
 		} else {
 			const uniforms = this._resolveMaterial.uniforms;
@@ -384,6 +481,14 @@ export class TemporalAntiAliasingPass extends Pass {
 		);
 		this._hasLast = true;
 
+		if (fadeOnly) {
+			// the frame itself is the output, the copy is the history only
+			this.needsSwap = false;
+			if (this.renderToScreen)
+				this.copy(renderer, inputBuffer.texture, null);
+			return;
+		}
+
 		this.needsSwap = true;
 		this.copy(
 			renderer,
@@ -396,6 +501,16 @@ export class TemporalAntiAliasingPass extends Pass {
 	public reset(): void {
 		this._hasHistory = false;
 		this._hasLast = false;
+		this._sharpenWeight = 0;
+	}
+
+	/**
+	 * SS-10796: whether the next resize only changes the render scale. The
+	 * filtered image is then resampled to the new size and kept; a canvas
+	 * resize drops it. The caller sets it with every resize.
+	 */
+	public keepHistoryOnResize(keep: boolean): void {
+		this._keepHistory = keep;
 	}
 
 	public setDepthTexture(depthTexture: THREE.Texture): void {
@@ -403,10 +518,10 @@ export class TemporalAntiAliasingPass extends Pass {
 	}
 
 	public setSize(): void {
-		// the targets follow the input buffer, a new size starts a new image
+		// the targets follow the input buffer (see ensureTargets)
 	}
 
-	// #endregion Public Methods (8)
+	// #endregion Public Methods (9)
 
 	// #region Private Methods (4)
 
@@ -421,8 +536,16 @@ export class TemporalAntiAliasingPass extends Pass {
 		renderer.render(this.scene, this.camera);
 	}
 
-	/** Returns false when new targets were created. */
-	private ensureTargets(inputBuffer: THREE.WebGLRenderTarget): boolean {
+	/**
+	 * Returns false when new targets were created and the filtered image was
+	 * lost. A change of the render scale (see {@link keepHistoryOnResize})
+	 * keeps it, resampled to the new size (SS-10796): bicubically when it grows,
+	 * bilinearly when it shrinks.
+	 */
+	private ensureTargets(
+		inputBuffer: THREE.WebGLRenderTarget,
+		renderer: THREE.WebGLRenderer,
+	): boolean {
 		const {width, height} = inputBuffer;
 		const type = inputBuffer.texture.type;
 		const colorSpace = inputBuffer.texture.colorSpace;
@@ -435,7 +558,7 @@ export class TemporalAntiAliasingPass extends Pass {
 		)
 			return true;
 
-		this._targets?.forEach((t) => t.dispose());
+		const old = this._targets;
 		const create = (i: number) => {
 			const target = new THREE.WebGLRenderTarget(width, height, {
 				type,
@@ -452,7 +575,30 @@ export class TemporalAntiAliasingPass extends Pass {
 			return target;
 		};
 		this._targets = [create(0), create(1)];
-		return false;
+		const keep =
+			old !== undefined &&
+			this._hasHistory &&
+			this._keepHistory &&
+			old[0].texture.type === type &&
+			old[0].texture.colorSpace === colorSpace;
+		if (keep) {
+			if (width > old[0].width || height > old[0].height) {
+				// enlarged (the stop): the same bicubic read as in the filter,
+				// a bilinear one would soften the image
+				const uniforms = this._resampleMaterial.uniforms;
+				uniforms.tHistory.value = old[0].texture;
+				uniforms.texelSize.value.set(
+					1 / old[0].width,
+					1 / old[0].height,
+				);
+				this.fullscreenMaterial = this._resampleMaterial;
+				renderer.setRenderTarget(this._targets[0]);
+				renderer.render(this.scene, this.camera);
+				uniforms.tHistory.value = null;
+			} else this.copy(renderer, old[0].texture, this._targets[0]);
+		}
+		old?.forEach((t) => t.dispose());
+		return keep;
 	}
 
 	/** Moves the projection by a part of a pixel, another one per frame. */

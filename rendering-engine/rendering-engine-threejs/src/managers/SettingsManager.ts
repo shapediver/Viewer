@@ -579,7 +579,7 @@ export class SettingsManager implements IManager {
 			softShadowsWhileMoving?: boolean;
 			shadowFilter?: "smooth" | "hard";
 			renderScaleWhileMoving?: number;
-			renderScaleFilter?: "bilinear" | "bicubic";
+			renderScaleFilter?: "bilinear" | "bicubic" | "sharp";
 			renderScaleWhileMovingMin?: number;
 			settleReflectionsOverFrames?: boolean;
 		};
@@ -727,8 +727,9 @@ export class SettingsManager implements IManager {
 					? rendering.renderScaleWhileMoving
 					: 1;
 			this._renderingEngine.renderScaleFilter =
-				rendering.renderScaleFilter === "bicubic"
-					? "bicubic"
+				rendering.renderScaleFilter === "bicubic" ||
+				rendering.renderScaleFilter === "sharp"
+					? rendering.renderScaleFilter
 					: "bilinear";
 			// a missing or invalid value is the old look (the scale stays)
 			this._renderingEngine.renderScaleWhileMovingMin =

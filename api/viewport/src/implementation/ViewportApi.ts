@@ -296,18 +296,18 @@ export class ViewportApi implements IViewportApi {
 		this.#applyUpdate("renderScaleWhileMoving");
 	}
 
-	public get renderScaleFilter(): "bilinear" | "bicubic" {
+	public get renderScaleFilter(): "bilinear" | "bicubic" | "sharp" {
 		return this.#renderingEngine.renderScaleFilter;
 	}
 
-	public set renderScaleFilter(value: "bilinear" | "bicubic") {
+	public set renderScaleFilter(value: "bilinear" | "bicubic" | "sharp") {
 		const scope = "renderScaleFilter";
 		this.#inputValidator.validateAndError(
 			`ViewportApi.${scope}`,
 			value,
 			"enum",
 			true,
-			["bilinear", "bicubic"],
+			["bilinear", "bicubic", "sharp"],
 		);
 		this.#renderingEngine.renderScaleFilter = value;
 		this.#logger.debug(
@@ -1111,6 +1111,21 @@ export class ViewportApi implements IViewportApi {
 
 	/**
 	 * @internal
+	 * Draw the instances of opaque GPU-instanced meshes nearest first
+	 * (SS-10489). On by default; off keeps the slot order they have. For A/B
+	 * runs and tests. Not part of the public API and subject to change
+	 * without notice.
+	 */
+	public get instanceDepthOrder(): boolean {
+		return this.#renderingEngine.instanceDepthOrder;
+	}
+
+	public set instanceDepthOrder(value: boolean) {
+		this.#renderingEngine.instanceDepthOrder = value;
+	}
+
+	/**
+	 * @internal
 	 * GPU instancing for this viewport. On by default. Turning it back on scans
 	 * already-loaded geometry so a later conversion can batch it. Not part of
 	 * the public API and subject to change without notice.
@@ -1122,6 +1137,7 @@ export class ViewportApi implements IViewportApi {
 			instanceCount: number;
 			effectMeshCount: number;
 			drawCallCount: number;
+			depthOrderSorts: number;
 		};
 	} {
 		const manager = this.#renderingEngine.instanceGroupManager;
@@ -2446,6 +2462,22 @@ export class ViewportApi implements IViewportApi {
 				);
 
 		this.#renderingEngine.sceneTreeManager.updateNodes(nodes);
+	}
+
+	public updateAttributeVisualization(nodes: ITreeNode[]): void {
+		const scope = "updateAttributeVisualization";
+		// Validate every entry before anything is updated.
+		for (const node of nodes)
+			if (!(node instanceof TreeNode))
+				throw new ShapeDiverViewerValidationError(
+					`${scope}: Input could not be validated. ${node} is not of type node.`,
+					node,
+					"nodes",
+				);
+
+		this.#renderingEngine.sceneTreeManager.updateAttributeVisualization(
+			nodes,
+		);
 	}
 
 	public updateNodeTransformation(node: ITreeNode): void {

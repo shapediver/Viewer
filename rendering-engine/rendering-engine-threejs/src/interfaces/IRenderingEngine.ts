@@ -22,7 +22,7 @@ export interface IRenderingEngineThreeJS extends IRenderingEngine {
 	accumulationMode: "display" | "hdr";
 	ambientOcclusionWhileMoving: boolean;
 	renderScaleWhileMoving: number;
-	renderScaleFilter: "bilinear" | "bicubic";
+	renderScaleFilter: "bilinear" | "bicubic" | "sharp";
 	renderScaleWhileMovingMin: number;
 	settleReflectionsOverFrames: boolean;
 	automaticColorAdjustment: boolean;

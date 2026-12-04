@@ -716,6 +716,77 @@ test.describe("GPU instancing", () => {
 		expect(pageErrors).toEqual([]);
 	});
 
+	test("switching to attribute visualization after load re-materials instanced groups", async ({
+		workerPage,
+	}) => {
+		const pageErrors: string[] = [];
+		workerPage.on("pageerror", (error) => pageErrors.push(error.message));
+		const state = await workerPage.evaluate(async (uri: string) => {
+			const SDV = (<any>window).SDV;
+			await (<any>window).addGLTF(uri);
+			const viewer = (<any>window).viewer;
+			const node = (<any>window).findNode("box_node_4");
+			const geometry = node.data.find(
+				(data: any) => data.instanceHash !== undefined,
+			);
+			const read = () => {
+				const mesh = geometry.convertedObject[viewer.id];
+				const index = mesh.userData.instanceKeys.indexOf(
+					`${node.id}:${geometry.id}`,
+				);
+				const array = mesh.instanceColor?.array;
+				return {
+					isInstancedMesh: mesh.isInstancedMesh === true,
+					type: <string>mesh.material.type,
+					hasEnvMap: !!mesh.material.envMap,
+					index,
+					rgb: array
+						? [
+								array[index * 3],
+								array[index * 3 + 1],
+								array[index * 3 + 2],
+							]
+						: [],
+				};
+			};
+			const standard = read();
+
+			viewer.visualizeAttributes = () => ({
+				material: new SDV.MaterialUnlitData({
+					color: "#ff0000",
+					opacity: 1,
+				}),
+				matrix: new Float32Array([
+					1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1,
+				]),
+			});
+			viewer.type = SDV.RENDERER_TYPE.ATTRIBUTES;
+			await (<any>window).rerender();
+			const attributes = read();
+
+			viewer.visualizeAttributes = undefined;
+			viewer.type = SDV.RENDERER_TYPE.STANDARD;
+			await (<any>window).rerender();
+			const restored = read();
+			return {standard, attributes, restored};
+		}, `${ASSET_HOST}/duplicated-boxes.glb`);
+
+		expect(state.standard.isInstancedMesh).toBe(true);
+		expect(state.standard.type).not.toBe("MeshBasicMaterial");
+		expect(state.attributes.isInstancedMesh).toBe(true);
+		expect(state.attributes.type).toBe("MeshBasicMaterial");
+		expect(state.attributes.hasEnvMap).toBe(false);
+		expect(state.attributes.index).toBeGreaterThanOrEqual(0);
+		expect(state.attributes.rgb[0]).toBeCloseTo(1, 2);
+		expect(state.attributes.rgb[1]).toBeCloseTo(0, 2);
+		expect(state.attributes.rgb[2]).toBeCloseTo(0, 2);
+		expect(state.restored.isInstancedMesh).toBe(true);
+		expect(state.restored.type).toBe(state.standard.type);
+		expect(state.restored.type).not.toBe("MeshBasicMaterial");
+		expect(state.restored.hasEnvMap).toBe(state.standard.hasEnvMap);
+		expect(pageErrors).toEqual([]);
+	});
+
 	test("render-order and shadow variants use separate batches", async ({
 		workerPage,
 	}) => {

@@ -219,7 +219,15 @@ export class ContactShadow implements IEnvironmentGeometry {
 
 		try {
 			renderer.setRenderTarget(this._renderTarget);
-			renderer.compile(scene, this._shadowCamera);
+			// SS-10566: render() draws the depths with the shadow map off,
+			// which is part of the program key
+			const shadowMapEnabled = renderer.shadowMap.enabled;
+			renderer.shadowMap.enabled = false;
+			try {
+				renderer.compile(scene, this._shadowCamera);
+			} finally {
+				renderer.shadowMap.enabled = shadowMapEnabled;
+			}
 			for (const blurMaterial of [
 				this._horizontalBlurMaterial,
 				this._verticalBlurMaterial,
@@ -315,11 +323,21 @@ export class ContactShadow implements IEnvironmentGeometry {
 		this._renderingEngine.renderer.setClearAlpha(0);
 
 		// render to the render target to get the depths
+		// SS-10566: not the shadow map. A pending redraw would draw it here,
+		// with the depth materials of this pass, and the main pass would
+		// keep that map.
+		const shadowMap = this._renderingEngine.renderer.shadowMap;
+		const shadowMapEnabled = shadowMap.enabled;
+		shadowMap.enabled = false;
 		this._renderingEngine.renderer.setRenderTarget(this._renderTarget);
-		this._renderingEngine.renderer.render(
-			this._renderingEngine.scene,
-			this._shadowCamera,
-		);
+		try {
+			this._renderingEngine.renderer.render(
+				this._renderingEngine.scene,
+				this._shadowCamera,
+			);
+		} finally {
+			shadowMap.enabled = shadowMapEnabled;
+		}
 
 		// Restore original materials
 		this._originalMaterials.forEach((originalMaterial, object) => {
@@ -427,6 +445,18 @@ export class ContactShadow implements IEnvironmentGeometry {
 
 		depthMaterial.depthTest = false;
 		depthMaterial.depthWrite = false;
+		// SS-10489: keep the darkest value where casters overlap, whatever
+		// the draw order. The renderer sorts its draws, and the copies of an
+		// instanced mesh are drawn nearest to the main camera first, so the
+		// last draw would depend on the camera. The colour (black) is
+		// written as is, so it never depends on what the target holds.
+		depthMaterial.blending = THREE.CustomBlending;
+		depthMaterial.blendEquation = THREE.AddEquation;
+		depthMaterial.blendSrc = THREE.OneFactor;
+		depthMaterial.blendDst = THREE.ZeroFactor;
+		depthMaterial.blendEquationAlpha = THREE.MaxEquation;
+		depthMaterial.blendSrcAlpha = THREE.OneFactor;
+		depthMaterial.blendDstAlpha = THREE.OneFactor;
 
 		return depthMaterial;
 	}

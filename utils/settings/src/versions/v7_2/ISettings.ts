@@ -146,9 +146,13 @@ export interface ISettings extends IGlobalSettings {
 		/**
 		 * How the smaller frames of `renderScaleWhileMoving` are enlarged.
 		 * "bicubic" is sharper and adds a pass at the end of the post-processing.
+		 * "sharp" is "bicubic" plus a sharpening in the same pass (fixed strength 0.5; the sharpening never
+		 * pushes a pixel past its brightest or darkest neighbour), applied to the smaller frames while the
+		 * camera moves. With `accumulationMode = "hdr"` and more than 1 accumulation frame it fades
+		 * out over the frames after the stop; otherwise it ends at the stop. Screenshots are not sharpened.
 		 * Settings converted from before 7.2 use "bilinear".
 		 */
-		renderScaleFilter: "bilinear" | "bicubic";
+		renderScaleFilter: "bilinear" | "bicubic" | "sharp";
 		/**
 		 * The lowest render scale while the camera moves, 0.25 to 1. When below
 		 * `renderScaleWhileMoving`, the scale steps down by 0.1 while moving frames come slower

@@ -1,8 +1,15 @@
+import {type IBox} from "@shapediver/viewer.shared.math";
 import {GeometryData, ITreeNode} from "@shapediver/viewer.shared.node-tree";
 import {RENDERER_TYPE} from "@shapediver/viewer.shared.types";
 import * as THREE from "three";
 import {GemMaterial} from "../materials/GemMaterial";
 import {RenderingEngine} from "../RenderingEngine";
+import {
+	composeInstanceMatrix,
+	InstanceColorCache,
+	sameMatrix,
+	transformBox,
+} from "./instanceGroup/InstanceGroupUtils";
 
 interface InstanceGroup {
 	groupKey: string;
@@ -25,6 +32,13 @@ interface InstanceGroup {
 	// Offset of a baked-transform occurrence relative to the shared geometry;
 	// the rendered instance matrix is worldMatrix * offset.
 	nodeOffsets: Map<string, THREE.Matrix4>; // nodeId → offset
+	// World matrix of an occurrence with an offset, as its slot was composed
+	// from it (without an offset it is the slot matrix itself).
+	nodeWorlds: Map<string, Float32Array>; // nodeId → world matrix
+	// World box of each occurrence (geometry box times the slot matrix),
+	// made each time the slot matrix is set (once per pass) and used for the
+	// group bounds and the node's bounding box.
+	nodeBoxes: Map<string, THREE.Box3>; // nodeId → box
 
 	// Effects each node participates in.
 	nodeEffects: Map<string, Set<string>>; // nodeId → effect keys
@@ -41,6 +55,14 @@ interface InstanceGroup {
 	nodeSourceMaterialIds: Map<string, string | undefined>;
 	// One primitive-cache retain per group; released in _disposeGroup.
 	primitiveCacheKey: string;
+
+	// Nearest-first slot order of defaultMesh (SS-10489). The order is
+	// stale after the slots changed, or once the direction from the mesh to
+	// the camera turned more than DEPTH_ORDER_TURN since the last sort.
+	depthOrderStale: boolean;
+	depthOrderChanges: number; // slots added or removed since the last sort
+	depthOrderDirection?: THREE.Vector3; // unit vector, mesh centre → camera
+	depthOrderOrthographic?: boolean;
 }
 
 // Effect-key prefix for per-occurrence material overrides. The suffix is the
@@ -68,6 +90,57 @@ function uploadSlot(attribute: THREE.BufferAttribute, index: number): void {
 	attribute.needsUpdate = true;
 }
 
+/** Whether a slot of the mesh already holds `matrix` (as stored, float32). */
+function slotMatrixEquals(
+	mesh: THREE.InstancedMesh,
+	index: number,
+	matrix: ArrayLike<number>,
+): boolean {
+	const array = mesh.instanceMatrix.array as Float32Array;
+	const offset = index * 16;
+	for (let i = 0; i < 16; i++)
+		if (array[offset + i] !== Math.fround(matrix[i])) return false;
+	return true;
+}
+
+/**
+ * Uploads the first `count` slots of an instance attribute in the next
+ * frame. A range, not an empty list: three.js uploads only the ranges when
+ * there are some, so a slot written by {@link uploadSlot} before the next
+ * upload must not shrink the upload to that slot.
+ */
+function uploadSlots(attribute: THREE.BufferAttribute, count: number): void {
+	attribute.clearUpdateRanges();
+	attribute.addUpdateRange(0, count * attribute.itemSize);
+	attribute.needsUpdate = true;
+}
+
+/**
+ * A group is sorted again once the direction from its mesh to the camera
+ * turned more than this (30 degrees, SS-10489).
+ */
+const DEPTH_ORDER_TURN = Math.cos(Math.PI / 6);
+
+/**
+ * Share of a group's slots that must be added or removed before it is
+ * sorted again without a turn.
+ */
+const DEPTH_ORDER_CHANGES = 1 / 16;
+
+/** Distance buckets of the depth order: an approximate order is enough. */
+const DEPTH_ORDER_BUCKETS = 1024;
+
+/** Scratch objects of `updateDepthOrder`. */
+const DEPTH_CAMERA = new THREE.Vector3();
+const DEPTH_FORWARD = new THREE.Vector3();
+const DEPTH_CENTER = new THREE.Vector3();
+const DEPTH_DIRECTION = new THREE.Vector3();
+let depthKeys = new Float32Array(0);
+const depthBuckets = new Uint32Array(DEPTH_ORDER_BUCKETS + 1);
+let depthOrder = new Uint32Array(0);
+let depthMatrices = new Float32Array(0);
+let depthColors = new Float32Array(0);
+
 /** Empty highlight meshes a group keeps for the next highlight. */
 const MAX_KEPT_OVERRIDE_MESHES = 4;
 
@@ -78,6 +151,15 @@ const MAX_UPLOAD_RANGES = 64;
 const GROW_BOX = new THREE.Box3();
 const GROW_MATRIX = new THREE.Matrix4();
 const GROW_SPHERE = new THREE.Sphere();
+/** Scratch box of the group box (the union of the occurrence boxes). */
+const UNION_BOX = new THREE.Box3();
+/** Scratch colour of the slot colours written with `setColorAt`. */
+const SLOT_COLOR = new THREE.Color();
+/** Relative tolerance of a data box against the drawn geometry's box. */
+const BOX_TOLERANCE = 1e-6;
+
+/** The colour cache holds at most this many distinct colours. */
+const MAX_CACHED_COLORS = 256;
 
 /**
  * Manages GPU-instanced meshes and their per-instance operations.
@@ -120,6 +202,10 @@ export class InstanceGroupManager {
 	// Material overrides address registrations by their GeometryData id.
 	private readonly _nodeKeysByGeometry = new Map<string, Set<string>>(); // geometryId → nodeIds
 	private readonly _geometryIdByNodeKey = new Map<string, string>(); // nodeId → geometryId
+	// Occurrences registered or refreshed in the scene pass that runs: the
+	// pass does not refresh them a second time (SS-10782).
+	private readonly _passKeys = new Set<string>();
+	private readonly _colorCache: InstanceColorCache;
 
 	/**
 	 * SceneTreeManager batches instantiable geometry here by default. Set to
@@ -127,7 +213,12 @@ export class InstanceGroupManager {
 	 */
 	public enabled = true;
 
+	/** Number of slot sorts of {@link updateDepthOrder}, for tests. */
+	public depthOrderSorts = 0;
+
 	readonly instancedRoot: THREE.Group = new THREE.Group();
+
+	private _depthOrder = true;
 
 	// #endregion Properties (3)
 
@@ -136,6 +227,12 @@ export class InstanceGroupManager {
 	constructor(private readonly _renderingEngine: RenderingEngine) {
 		this.instancedRoot.matrixAutoUpdate = false;
 		this.instancedRoot.name = "instancedRoot";
+		// A miss converts through createThreeJsColor, which also registers
+		// the colour for the colour adjustment.
+		this._colorCache = new InstanceColorCache(
+			(color) => this._renderingEngine.createThreeJsColor(color),
+			MAX_CACHED_COLORS,
+		);
 	}
 
 	// #endregion Constructors (1)
@@ -152,9 +249,9 @@ export class InstanceGroupManager {
 		geometry: GeometryData,
 		bufferGeometry: THREE.BufferGeometry,
 		material: THREE.Material | undefined,
+		groupKey: string = this.getGroupKey(geometry),
 	): THREE.InstancedMesh {
 		const instanceHash = geometry.instanceHash!;
-		const groupKey = this._getGroupKey(geometry);
 		let group = this._groups.get(groupKey);
 
 		if (!group) {
@@ -173,6 +270,9 @@ export class InstanceGroupManager {
 				: false;
 			instancedMesh.renderOrder = geometry.renderOrder;
 			instancedMesh.userData.instanceHash = instanceHash;
+			// Renderer type the shared material was built for; a switch
+			// rebuilds it. Read by the loader for every occurrence.
+			instancedMesh.userData.rendererType = this._renderingEngine.type;
 			instancedMesh.userData.instanceNodes = [] as (
 				| ITreeNode
 				| undefined
@@ -194,6 +294,8 @@ export class InstanceGroupManager {
 				nodeRefs: new Map(),
 				nodeGeometries: new Map(),
 				nodeOffsets: new Map(),
+				nodeWorlds: new Map(),
+				nodeBoxes: new Map(),
 				nodeEffects: new Map(),
 				nodeEffectMeshKeys: new Map(),
 				materialOverrides: new Map(),
@@ -203,56 +305,80 @@ export class InstanceGroupManager {
 				nodeSourceMaterialIds: new Map(),
 				primitiveCacheKey:
 					geometry.primitive.id + "_" + geometry.primitive.version,
+				depthOrderStale: true,
+				depthOrderChanges: 0,
 			};
 			this._groups.set(groupKey, group);
 			this.instancedRoot.add(instancedMesh);
 			this._renderingEngine.renderingManager.requestCompile(
 				instancedMesh,
 			);
+		} else if (material && group.defaultMesh.material !== material) {
+			// renderer type switch: the loader built a material for the new
+			// type and tracks it after this call
+			this._setGroupMaterial(group, material, false);
+			group.defaultMesh.userData.rendererType =
+				this._renderingEngine.type;
+			group.sharedMaterialId = geometry.material?.id;
+			group.defaultMesh.receiveShadow = !(material instanceof GemMaterial)
+				? geometry.receiveShadow
+				: false;
 		}
 
-		const nodeId = this._getNodeKey(node, geometry.id);
+		const geometryId = geometry.id;
+		const treeNodeId = node.id;
+		const nodeId = `${treeNodeId}:${geometryId}`;
 
 		// If already registered, refresh matrix and color (re-load scenario;
 		// in attribute mode a re-load carries a new attribute color)
 		if (this._nodeToHash.has(nodeId)) {
 			this._refreshNodeMatrix(group, node, nodeId);
 			this._setNodeColor(group, nodeId, this._computeNodeColor(geometry));
+			this._notePass(nodeId);
 			return group.defaultMesh;
 		}
 
 		this._nodeToHash.set(nodeId, groupKey);
-		let treeNodeKeys = this._nodeKeysByTreeNode.get(node.id);
+		let treeNodeKeys = this._nodeKeysByTreeNode.get(treeNodeId);
 		if (!treeNodeKeys) {
 			treeNodeKeys = new Set();
-			this._nodeKeysByTreeNode.set(node.id, treeNodeKeys);
+			this._nodeKeysByTreeNode.set(treeNodeId, treeNodeKeys);
 		}
 		treeNodeKeys.add(nodeId);
-		let geometryKeys = this._nodeKeysByGeometry.get(geometry.id);
+		let geometryKeys = this._nodeKeysByGeometry.get(geometryId);
 		if (!geometryKeys) {
 			geometryKeys = new Set();
-			this._nodeKeysByGeometry.set(geometry.id, geometryKeys);
+			this._nodeKeysByGeometry.set(geometryId, geometryKeys);
 		}
 		geometryKeys.add(nodeId);
-		this._geometryIdByNodeKey.set(nodeId, geometry.id);
+		this._geometryIdByNodeKey.set(nodeId, geometryId);
+		const materialData = geometry.material;
+		const attributes =
+			this._renderingEngine.type === RENDERER_TYPE.ATTRIBUTES;
 		group.nodeSourceMaterialIds.set(
 			nodeId,
-			this._renderingEngine.type === RENDERER_TYPE.ATTRIBUTES
-				? (geometry.attributeMaterial?.id ?? geometry.material?.id)
-				: geometry.material?.id,
+			attributes
+				? (geometry.attributeMaterial?.id ?? materialData?.id)
+				: materialData?.id,
 		);
 		group.nodeRefs.set(nodeId, node);
 		group.nodeGeometries.set(nodeId, geometry);
-		if (geometry.instanceOffsetMatrix)
+		const offsetMatrix = geometry.instanceOffsetMatrix;
+		if (offsetMatrix)
 			group.nodeOffsets.set(
 				nodeId,
-				new THREE.Matrix4().fromArray(geometry.instanceOffsetMatrix),
+				new THREE.Matrix4().fromArray(offsetMatrix),
 			);
 
-		const rgb = this._computeNodeColor(geometry);
+		const rgb = this._computeNodeColor(geometry, attributes);
 
-		const matrix = this._composeInstanceMatrix(group, node, nodeId);
+		const matrix = this._composeInstanceMatrix(
+			group,
+			nodeId,
+			this._worldMatrixOf(node),
+		);
 		group.nodeMatrices.set(nodeId, matrix);
+		const box = this._storeBox(group, nodeId, matrix);
 		group.nodeColors.set(nodeId, rgb);
 		group.nodeVisible.set(nodeId, true);
 
@@ -262,14 +388,8 @@ export class InstanceGroupManager {
 		}
 
 		const idx = group.count;
-		const tempMatrix = new THREE.Matrix4();
-		tempMatrix.fromArray(matrix);
-		group.defaultMesh.setMatrixAt(idx, tempMatrix);
-
-		group.defaultMesh.setColorAt(
-			idx,
-			new THREE.Color().setRGB(rgb[0], rgb[1], rgb[2]),
-		);
+		this._setSlotMatrix(group.defaultMesh, idx, matrix);
+		this._setSlotColor(group.defaultMesh, idx, rgb);
 
 		group.nodeToIndex.set(nodeId, idx);
 		group.indexToNode.set(idx, node);
@@ -277,12 +397,14 @@ export class InstanceGroupManager {
 		this._writeInstanceSlot(group.defaultMesh, idx, node, nodeId);
 		group.count++;
 		group.defaultMesh.count = group.count;
+		group.depthOrderStale = true;
 
 		uploadSlot(group.defaultMesh.instanceMatrix, idx);
 		if (group.defaultMesh.instanceColor)
 			uploadSlot(group.defaultMesh.instanceColor, idx);
 
-		this._growBounds(group, group.defaultMesh, matrix);
+		this._growBounds(group, group.defaultMesh, matrix, box);
+		this._notePass(nodeId);
 		return group.defaultMesh;
 	}
 
@@ -308,12 +430,15 @@ export class InstanceGroupManager {
 			this._removeKeyFromEffect(group, node, nodeId, effectKey);
 
 		this._removeFromDefault(group, nodeId);
+		group.depthOrderStale = true;
 		group.nodeMatrices.delete(nodeId);
 		group.nodeColors.delete(nodeId);
 		group.nodeVisible.delete(nodeId);
 		group.nodeRefs.delete(nodeId);
 		group.nodeGeometries.delete(nodeId);
 		group.nodeOffsets.delete(nodeId);
+		group.nodeWorlds.delete(nodeId);
+		group.nodeBoxes.delete(nodeId);
 		group.materialOverrides.delete(nodeId);
 		group.nodeSourceMaterialIds.delete(nodeId);
 		this._nodeToHash.delete(nodeId);
@@ -417,9 +542,13 @@ export class InstanceGroupManager {
 		return this._getNodeKeys(nodeId).length > 0;
 	}
 
-	/** Refresh the transform of an already registered instance. */
+	/**
+	 * Refresh the transform of an already registered instance. An occurrence
+	 * registered or refreshed in the pass that runs is left as it is.
+	 */
 	public updateNode(node: ITreeNode): void {
-		for (const nodeId of this._getNodeKeys(node.id)) {
+		for (const nodeId of this._nodeKeysByTreeNode.get(node.id) ?? []) {
+			if (this._passKeys.has(nodeId)) continue;
 			const instanceHash = this._nodeToHash.get(nodeId);
 			const group = instanceHash
 				? this._groups.get(instanceHash)
@@ -446,9 +575,10 @@ export class InstanceGroupManager {
 			if (!node) continue;
 
 			if (!visible) {
-				if (group.nodeToIndex.has(key))
+				if (group.nodeToIndex.has(key)) {
 					this._removeFromDefault(group, key);
-				else if (group.nodeEffectMeshKeys.has(key))
+					group.depthOrderStale = true;
+				} else if (group.nodeEffectMeshKeys.has(key))
 					this._removeFromEffectMesh(group, key);
 				continue;
 			}
@@ -456,7 +586,10 @@ export class InstanceGroupManager {
 			const effects = group.nodeEffects.get(key);
 			if (effects && effects.size > 0)
 				this._moveToEffectMesh(group, node, key, effects);
-			else this._addBackToDefault(group, key, node);
+			else {
+				this._addBackToDefault(group, key, node);
+				group.depthOrderStale = true;
+			}
 		}
 		this.commitBounds();
 	}
@@ -471,32 +604,10 @@ export class InstanceGroupManager {
 			(group) => group.instanceHash === instanceHash,
 		);
 		groups.forEach((group, index) => {
-			const groupMaterial = index === 0 ? material : material.clone();
-			group.sharedMaterialSourceUuid = material.userData
-				.sourceMaterialUuid as string | undefined;
-			this._disposeMaterial(group.defaultMesh.material as THREE.Material);
-			group.defaultMesh.material = groupMaterial;
-			this._trackMaterial(
-				groupMaterial,
-				`gpu-instance/${group.groupKey}`,
+			this._setGroupMaterial(
+				group,
+				index === 0 ? material : material.clone(),
 			);
-			group.defaultMesh.material.needsUpdate = true;
-			this._renderingEngine.renderingManager.requestCompile(
-				group.defaultMesh,
-			);
-			group.effectMeshes.forEach((mesh) => {
-				if (mesh.userData.hasMaterialOverride) return;
-				this._disposeMaterial(mesh.material as THREE.Material);
-				mesh.material = groupMaterial.clone();
-				this._trackMaterial(
-					mesh.material as THREE.Material,
-					`gpu-instance/${group.groupKey}/${[
-						...mesh.userData.effectKeys,
-					].join("|")}`,
-				);
-				(mesh.material as THREE.Material).needsUpdate = true;
-				this._renderingEngine.renderingManager.requestCompile(mesh);
-			});
 		});
 	}
 
@@ -638,10 +749,12 @@ export class InstanceGroupManager {
 	public getDefaultMesh(
 		instanceHash: string | undefined,
 		geometry?: GeometryData,
+		groupKey?: string,
 	): THREE.InstancedMesh | undefined {
 		if (!instanceHash) return;
 		if (geometry)
-			return this._groups.get(this._getGroupKey(geometry))?.defaultMesh;
+			return this._groups.get(groupKey ?? this.getGroupKey(geometry))
+				?.defaultMesh;
 		return [...this._groups.values()].find(
 			(group) => group.instanceHash === instanceHash,
 		)?.defaultMesh;
@@ -725,6 +838,85 @@ export class InstanceGroupManager {
 		return result;
 	}
 
+	/**
+	 * Draw the instances of opaque instanced meshes nearest first
+	 * (SS-10489). Off keeps the slots in the order they have.
+	 */
+	public get depthOrder(): boolean {
+		return this._depthOrder;
+	}
+
+	public set depthOrder(value: boolean) {
+		if (this._depthOrder === value) return;
+		this._depthOrder = value;
+		// the order may be stale for any camera now
+		if (value) this._groups.forEach((g) => (g.depthOrderStale = true));
+	}
+
+	/**
+	 * Puts the instances of each opaque default mesh in nearest-first slot
+	 * order for `camera`, so the depth test discards the hidden surfaces
+	 * before they are shaded (SS-10489). A mesh is sorted again only after
+	 * its slots changed, or when the direction from it to the camera turned
+	 * more than 30 degrees, so most frames cost one dot product per group.
+	 * Call once per frame, before the scene is drawn. Each viewport has its
+	 * own manager, so the camera is always the one of this viewport.
+	 *
+	 * Slot indices are not stable: go through the group maps or the slot
+	 * arrays of `userData`, never keep a slot index.
+	 */
+	public updateDepthOrder(camera: THREE.Camera): void {
+		if (!this._depthOrder || this._groups.size === 0) return;
+		const cameraPosition = camera.parent
+			? camera.getWorldPosition(DEPTH_CAMERA)
+			: DEPTH_CAMERA.copy(camera.position);
+		const orthographic =
+			(camera as THREE.OrthographicCamera).isOrthographicCamera === true;
+		// An orthographic camera sorts along its view direction.
+		const forward = orthographic
+			? camera.getWorldDirection(DEPTH_FORWARD)
+			: undefined;
+		for (const group of this._groups.values()) {
+			const mesh = group.defaultMesh;
+			const material = mesh.material as THREE.Material;
+			// Without a depth test or depth write the last drawn copy wins:
+			// the order would decide the picture, so keep the slot order.
+			if (
+				group.count < 2 ||
+				!mesh.visible ||
+				!mesh.boundingSphere ||
+				material.transparent ||
+				!material.depthTest ||
+				!material.depthWrite
+			)
+				continue;
+			const direction = forward
+				? DEPTH_DIRECTION.copy(forward).negate()
+				: DEPTH_DIRECTION.subVectors(
+						cameraPosition,
+						DEPTH_CENTER.copy(
+							mesh.boundingSphere.center,
+						).applyMatrix4(mesh.matrixWorld),
+					).normalize();
+			// a NaN centre, or the camera at the centre: no direction
+			if (!(direction.lengthSq() > 0)) continue;
+			const last = group.depthOrderDirection;
+			if (
+				!group.depthOrderStale &&
+				last !== undefined &&
+				group.depthOrderOrthographic === orthographic &&
+				last.dot(direction) >= DEPTH_ORDER_TURN
+			)
+				continue;
+			this._sortSlots(group, cameraPosition, forward);
+			group.depthOrderStale = false;
+			group.depthOrderChanges = 0;
+			group.depthOrderOrthographic = orthographic;
+			if (last) last.copy(direction);
+			else group.depthOrderDirection = direction.clone();
+		}
+	}
+
 	/** Release group-owned scene objects and references when the renderer closes. */
 	public clear(): void {
 		this._groups.forEach((group) => this._disposeGroup(group));
@@ -737,6 +929,46 @@ export class InstanceGroupManager {
 		this._boundsDirtyGroups.clear();
 		this._boundsDirtyMeshes.clear();
 		this._looseGroups.clear();
+		this._passKeys.clear();
+		this._colorCache.clear();
+	}
+
+	/**
+	 * The scene pass ended: the occurrences it registered or refreshed are
+	 * refreshed again by the next pass.
+	 */
+	public endPass(): void {
+		this._passKeys.clear();
+	}
+
+	/**
+	 * The world box of an occurrence, made with its slot. `world` is the node's
+	 * world matrix of this pass: when the slot was composed from another one
+	 * (the node moved after it was registered), the slot is refreshed now.
+	 * Returns undefined for an occurrence without a box. Do not keep the box.
+	 */
+	public getOccurrenceBox(
+		node: ITreeNode,
+		nodeKey: string,
+		world: ArrayLike<number>,
+		localBox: IBox,
+	): THREE.Box3 | undefined {
+		const instanceHash = this._nodeToHash.get(nodeKey);
+		const group = instanceHash ? this._groups.get(instanceHash) : undefined;
+		const box = group?.nodeBoxes.get(nodeKey);
+		if (!group || !box) return;
+		// The slot box is made from the drawn geometry's box. The node's
+		// box comes from the data's box (the accessor's min and max), which
+		// can differ, for example for quantized positions: then the node
+		// keeps its own transform.
+		if (!this._sameLocalBox(localBox, group.defaultMesh.geometry)) return;
+		const composedFrom = group.nodeOffsets.has(nodeKey)
+			? group.nodeWorlds.get(nodeKey)
+			: group.nodeMatrices.get(nodeKey);
+		if (composedFrom && sameMatrix(composedFrom, world)) return box;
+		this._refreshNodeMatrix(group, node, nodeKey, world);
+		this._notePass(nodeKey);
+		return group.nodeBoxes.get(nodeKey);
 	}
 
 	/**
@@ -761,7 +993,7 @@ export class InstanceGroupManager {
 			return;
 		for (const group of this._boundsDirtyGroups) {
 			this._looseGroups.delete(group);
-			this._updateMeshBounds(group.defaultMesh);
+			this._updateGroupBounds(group);
 			group.effectMeshes.forEach((mesh) => {
 				this._boundsDirtyMeshes.delete(mesh);
 				this._updateMeshBounds(mesh);
@@ -792,12 +1024,14 @@ export class InstanceGroupManager {
 	 * Grows the bounds of `mesh` by one instance at `matrix` (local box times
 	 * the matrix, as the regular meshes), instead of a pass over the group.
 	 * The bounds may then be larger than needed, which is safe for culling
-	 * and the ray test.
+	 * and the ray test. `box` is the occurrence's box when it is known (it is
+	 * then not transformed again).
 	 */
 	private _growBounds(
 		group: InstanceGroup,
 		mesh: THREE.InstancedMesh,
 		matrix: ArrayLike<number>,
+		box?: THREE.Box3,
 	): void {
 		if (this._boundsDirtyGroups.has(group)) return;
 		const geometry = mesh.geometry;
@@ -811,11 +1045,13 @@ export class InstanceGroupManager {
 			this._markBounds(group);
 			return;
 		}
-		const box = GROW_BOX.copy(geometry.boundingBox).applyMatrix4(
-			GROW_MATRIX.fromArray(matrix),
-		);
-		mesh.boundingBox.union(box);
-		mesh.boundingSphere.union(box.getBoundingSphere(GROW_SPHERE));
+		const grown =
+			box ??
+			GROW_BOX.copy(geometry.boundingBox).applyMatrix4(
+				GROW_MATRIX.fromArray(matrix),
+			);
+		mesh.boundingBox.union(grown);
+		mesh.boundingSphere.union(grown.getBoundingSphere(GROW_SPHERE));
 		this._loosen(group);
 	}
 
@@ -837,6 +1073,8 @@ export class InstanceGroupManager {
 		instanceCount: number;
 		effectMeshCount: number;
 		drawCallCount: number;
+		/** Slot sorts for the nearest-first order since the start (SS-10489). */
+		depthOrderSorts: number;
 	} {
 		let instanceCount = 0;
 		let effectMeshCount = 0;
@@ -857,16 +1095,13 @@ export class InstanceGroupManager {
 			instanceCount,
 			effectMeshCount,
 			drawCallCount,
+			depthOrderSorts: this.depthOrderSorts,
 		};
 	}
 
 	// #endregion Public Methods (7)
 
 	// #region Private Methods (22)
-
-	private _getNodeKey(node: ITreeNode, geometryId: string): string {
-		return `${node.id}:${geometryId}`;
-	}
 
 	private _writeInstanceSlot(
 		mesh: THREE.InstancedMesh,
@@ -898,10 +1133,6 @@ export class InstanceGroupManager {
 	}
 
 	public getGroupKey(geometry: GeometryData): string {
-		return this._getGroupKey(geometry);
-	}
-
-	private _getGroupKey(geometry: GeometryData): string {
 		return [
 			geometry.instanceHash,
 			geometry.renderOrder,
@@ -918,14 +1149,139 @@ export class InstanceGroupManager {
 	 */
 	private _computeNodeColor(
 		geometry: GeometryData,
+		attributes = this._renderingEngine.type === RENDERER_TYPE.ATTRIBUTES,
 	): [number, number, number] {
-		const colorRaw =
-			this._renderingEngine.type === RENDERER_TYPE.ATTRIBUTES
-				? (geometry.attributeMaterial?.color ?? [255, 255, 255, 255])
-				: (geometry.material?.color ??
-					geometry.instanceColors[0] ?? [255, 255, 255, 255]);
-		const color = this._renderingEngine.createThreeJsColor(colorRaw);
-		return [color.r, color.g, color.b];
+		const colorRaw = attributes
+			? (geometry.attributeMaterial?.color ?? [255, 255, 255, 255])
+			: (geometry.material?.color ??
+				geometry.instanceColors[0] ?? [255, 255, 255, 255]);
+		// Converted once per distinct colour value (and colour adjustment).
+		return this._colorCache.get(
+			colorRaw,
+			this._renderingEngine.automaticColorAdjustment,
+		);
+	}
+
+	private _worldMatrixOf(node: ITreeNode): ArrayLike<number> {
+		return this._renderingEngine.sceneTreeManager.worldMatrixOf(node);
+	}
+
+	/** Notes an occurrence as registered or refreshed in the running pass. */
+	private _notePass(nodeId: string): void {
+		if (this._renderingEngine.sceneTreeManager.passActive)
+			this._passKeys.add(nodeId);
+	}
+
+	/**
+	 * Whether the data's local box equals the drawn geometry's box (within
+	 * float precision). Each occurrence's data holds its own copy of the
+	 * box, so this compares the six values (no calls per value).
+	 */
+	private _sameLocalBox(
+		localBox: IBox,
+		geometry: THREE.BufferGeometry,
+	): boolean {
+		const threeBox = geometry.boundingBox;
+		if (!threeBox) return false;
+		const min = localBox.min;
+		const max = localBox.max;
+		const tmin = threeBox.min;
+		const tmax = threeBox.max;
+		return (
+			Math.abs(min[0] - tmin.x) <=
+				BOX_TOLERANCE * (Math.abs(min[0]) + 1) &&
+			Math.abs(min[1] - tmin.y) <=
+				BOX_TOLERANCE * (Math.abs(min[1]) + 1) &&
+			Math.abs(min[2] - tmin.z) <=
+				BOX_TOLERANCE * (Math.abs(min[2]) + 1) &&
+			Math.abs(max[0] - tmax.x) <=
+				BOX_TOLERANCE * (Math.abs(max[0]) + 1) &&
+			Math.abs(max[1] - tmax.y) <=
+				BOX_TOLERANCE * (Math.abs(max[1]) + 1) &&
+			Math.abs(max[2] - tmax.z) <= BOX_TOLERANCE * (Math.abs(max[2]) + 1)
+		);
+	}
+
+	/**
+	 * Makes the world box of an occurrence from the geometry's box and its
+	 * slot matrix, reusing its `Box3`. Returns undefined when the geometry
+	 * has no box.
+	 */
+	private _storeBox(
+		group: InstanceGroup,
+		nodeId: string,
+		matrix: ArrayLike<number>,
+	): THREE.Box3 | undefined {
+		const geometry = group.defaultMesh.geometry;
+		if (!geometry.boundingBox) geometry.computeBoundingBox();
+		const local = geometry.boundingBox;
+		if (!local) {
+			group.nodeBoxes.delete(nodeId);
+			return;
+		}
+		let box = group.nodeBoxes.get(nodeId);
+		if (!box) {
+			box = new THREE.Box3();
+			group.nodeBoxes.set(nodeId, box);
+		}
+		return transformBox(box, local, matrix);
+	}
+
+	/** Writes a slot matrix of the default mesh (`setMatrixAt`'s write). */
+	private _setSlotMatrix(
+		mesh: THREE.InstancedMesh,
+		index: number,
+		matrix: ArrayLike<number>,
+	): void {
+		(mesh.instanceMatrix.array as Float32Array).set(matrix, index * 16);
+	}
+
+	/** Writes a slot colour (`setColorAt`'s write). */
+	private _setSlotColor(
+		mesh: THREE.InstancedMesh,
+		index: number,
+		rgb: [number, number, number],
+	): void {
+		if (!mesh.instanceColor) {
+			mesh.setColorAt(index, SLOT_COLOR.setRGB(rgb[0], rgb[1], rgb[2]));
+			return;
+		}
+		const array = mesh.instanceColor.array as Float32Array;
+		array[index * 3] = rgb[0];
+		array[index * 3 + 1] = rgb[1];
+		array[index * 3 + 2] = rgb[2];
+	}
+
+	/**
+	 * Makes the bounds of the group's default mesh exact. The box is the union
+	 * of the occurrence boxes, which is what `InstancedMesh.computeBoundingBox`
+	 * gives; with a hidden slot or a missing box three.js does the pass.
+	 */
+	private _updateGroupBounds(group: InstanceGroup): void {
+		const mesh = group.defaultMesh;
+		if (mesh.count === 0) return;
+		if (!mesh.geometry.boundingSphere)
+			mesh.geometry.computeBoundingSphere();
+		mesh.computeBoundingSphere();
+
+		const union = UNION_BOX.makeEmpty();
+		let complete = true;
+		for (let i = 0, count = mesh.count; i < count; i++) {
+			const key = group.indexToKey.get(i);
+			const box =
+				key === undefined ? undefined : group.nodeBoxes.get(key);
+			if (!box || group.nodeVisible.get(key!) === false) {
+				complete = false;
+				break;
+			}
+			union.union(box);
+		}
+		if (!complete) {
+			mesh.computeBoundingBox();
+			return;
+		}
+		if (!mesh.boundingBox) mesh.boundingBox = new THREE.Box3();
+		mesh.boundingBox.copy(union);
 	}
 
 	private _setNodeColor(
@@ -1006,6 +1362,7 @@ export class InstanceGroupManager {
 
 		group.count--;
 		group.defaultMesh.count = group.count;
+		this._noteSlotChange(group);
 		group.nodeToIndex.delete(nodeId);
 		group.indexToNode.delete(lastIdx);
 		group.indexToKey.delete(lastIdx);
@@ -1049,43 +1406,62 @@ export class InstanceGroupManager {
 		this._writeInstanceSlot(group.defaultMesh, newIdx, node, nodeId);
 		group.count++;
 		group.defaultMesh.count = group.count;
+		this._noteSlotChange(group);
 
 		uploadSlot(group.defaultMesh.instanceMatrix, newIdx);
 		if (group.defaultMesh.instanceColor)
 			uploadSlot(group.defaultMesh.instanceColor, newIdx);
-		this._growBounds(group, group.defaultMesh, matrix);
+		this._growBounds(
+			group,
+			group.defaultMesh,
+			matrix,
+			group.nodeVisible.get(nodeId) !== false
+				? group.nodeBoxes.get(nodeId)
+				: undefined,
+		);
 	}
 
-	/** worldMatrix, composed with the baked-transform offset when present. */
+	/**
+	 * The world matrix, composed with the baked-transform offset when
+	 * present. The world matrix of an occurrence with an offset is stored in
+	 * `nodeWorlds`.
+	 */
 	private _composeInstanceMatrix(
 		group: InstanceGroup,
-		node: ITreeNode,
 		nodeId: string,
+		world: ArrayLike<number>,
 	): Float32Array {
 		const offset = group.nodeOffsets.get(nodeId);
-		if (!offset) return new Float32Array(node.worldMatrix);
-		const composed = new THREE.Matrix4()
-			.fromArray(node.worldMatrix)
-			.multiply(offset);
-		return new Float32Array(composed.elements);
+		if (offset) group.nodeWorlds.set(nodeId, new Float32Array(world));
+		return composeInstanceMatrix(world, offset);
 	}
 
 	private _refreshNodeMatrix(
 		group: InstanceGroup,
 		node: ITreeNode,
 		nodeId: string,
+		world: ArrayLike<number> = this._worldMatrixOf(node),
 	): void {
-		const matrix = this._composeInstanceMatrix(group, node, nodeId);
+		const matrix = this._composeInstanceMatrix(group, nodeId, world);
 		group.nodeMatrices.set(nodeId, matrix);
+		const box = this._storeBox(group, nodeId, matrix);
 
 		const idx = group.nodeToIndex.get(nodeId);
 		if (idx !== undefined) {
 			const visibleMatrix = this._getVisibleMatrix(group, nodeId);
-			const tempMatrix = new THREE.Matrix4();
-			tempMatrix.fromArray(visibleMatrix);
-			group.defaultMesh.setMatrixAt(idx, tempMatrix);
+			// A drag moves an instance in every frame: count it like a
+			// highlight, so the group re-sorts only after many moves. A
+			// pass that refreshes an unmoved instance does not count.
+			if (!slotMatrixEquals(group.defaultMesh, idx, visibleMatrix))
+				this._noteSlotChange(group);
+			this._setSlotMatrix(group.defaultMesh, idx, visibleMatrix);
 			uploadSlot(group.defaultMesh.instanceMatrix, idx);
-			this._growBounds(group, group.defaultMesh, visibleMatrix);
+			this._growBounds(
+				group,
+				group.defaultMesh,
+				visibleMatrix,
+				visibleMatrix === matrix ? box : undefined,
+			);
 		}
 
 		const effectMesh = this._getEffectMesh(group, nodeId);
@@ -1108,9 +1484,15 @@ export class InstanceGroupManager {
 
 		nodeEffects.delete(effectKey);
 		if (nodeEffects.size === 0) {
+			const before = this._occurrenceMaterial(group, nodeId);
 			group.nodeEffects.delete(nodeId);
 			this._removeFromEffectMesh(group, nodeId);
 			this._addBackToDefault(group, nodeId, node);
+			this._renderingEngine.renderingManager.noteMaterialSwap(
+				group.defaultMesh.castShadow,
+				before,
+				group.defaultMesh.material,
+			);
 		} else {
 			this._moveToEffectMesh(group, node, nodeId, nodeEffects);
 		}
@@ -1122,6 +1504,7 @@ export class InstanceGroupManager {
 		nodeId: string,
 		effects: Set<string>,
 	): void {
+		const before = this._occurrenceMaterial(group, nodeId);
 		if (group.nodeEffectMeshKeys.has(nodeId))
 			this._removeFromEffectMesh(group, nodeId);
 		else this._removeFromDefault(group, nodeId);
@@ -1163,6 +1546,24 @@ export class InstanceGroupManager {
 		// Only this mesh gained an instance: the rest of the group keeps
 		// its bounds (the default mesh lost one, which only makes them larger).
 		this._boundsDirtyMeshes.add(effectMesh);
+		this._renderingEngine.renderingManager.noteMaterialSwap(
+			group.defaultMesh.castShadow,
+			before,
+			effectMesh.material,
+		);
+	}
+
+	/** SS-10566: the material the occurrence is drawn with now. */
+	private _occurrenceMaterial(
+		group: InstanceGroup,
+		nodeId: string,
+	): THREE.Material | THREE.Material[] {
+		const meshKey = group.nodeEffectMeshKeys.get(nodeId);
+		const mesh =
+			(meshKey !== undefined
+				? group.effectMeshes.get(meshKey)
+				: undefined) ?? group.defaultMesh;
+		return mesh.material;
 	}
 
 	private _removeFromEffectMesh(group: InstanceGroup, nodeId: string): void {
@@ -1318,6 +1719,148 @@ export class InstanceGroupManager {
 		uploadSlot(mesh.instanceMatrix, index);
 	}
 
+	/**
+	 * Records a slot change that does not re-sort at once: a highlight
+	 * moving an instance to or from an effect mesh, or a moved instance.
+	 * The group is sorted again once more than DEPTH_ORDER_CHANGES of its
+	 * slots changed since the last sort. A hover or drag changes one
+	 * instance at a time: a sort and full upload of the group each time
+	 * would cost what SS-10645 removed, for one slot out of order. Adds,
+	 * removes, hides and shows mark the group stale directly.
+	 */
+	private _noteSlotChange(group: InstanceGroup): void {
+		if (++group.depthOrderChanges > group.count * DEPTH_ORDER_CHANGES)
+			group.depthOrderStale = true;
+	}
+
+	/**
+	 * Reorders the slots of the group's default mesh nearest first: by the
+	 * distance from `cameraPosition` to each instance's bounding-sphere
+	 * centre, or along `forward` for an orthographic camera. The distance,
+	 * not its square, so the buckets are as fine near as far. A counting sort
+	 * into distance buckets keeps it linear in the instance count. The
+	 * matrices, colours, slot arrays and group maps move together; the mesh
+	 * bounds stay, a permutation does not change them.
+	 */
+	private _sortSlots(
+		group: InstanceGroup,
+		cameraPosition: THREE.Vector3,
+		forward: THREE.Vector3 | undefined,
+	): void {
+		const mesh = group.defaultMesh;
+		const n = group.count;
+		const geometry = mesh.geometry;
+		if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+		const c = geometry.boundingSphere!.center;
+		const w = mesh.matrixWorld.elements;
+		const matrices = mesh.instanceMatrix.array as Float32Array;
+		if (depthKeys.length < n) {
+			depthKeys = new Float32Array(n);
+			depthOrder = new Uint32Array(n);
+		}
+		const px = cameraPosition.x,
+			py = cameraPosition.y,
+			pz = cameraPosition.z;
+		let min = Infinity,
+			max = -Infinity;
+		for (let i = 0; i < n; i++) {
+			const e = i * 16;
+			// instance centre in mesh space, then in world space
+			const lx =
+				matrices[e] * c.x +
+				matrices[e + 4] * c.y +
+				matrices[e + 8] * c.z +
+				matrices[e + 12];
+			const ly =
+				matrices[e + 1] * c.x +
+				matrices[e + 5] * c.y +
+				matrices[e + 9] * c.z +
+				matrices[e + 13];
+			const lz =
+				matrices[e + 2] * c.x +
+				matrices[e + 6] * c.y +
+				matrices[e + 10] * c.z +
+				matrices[e + 14];
+			const dx = w[0] * lx + w[4] * ly + w[8] * lz + w[12] - px;
+			const dy = w[1] * lx + w[5] * ly + w[9] * lz + w[13] - py;
+			const dz = w[2] * lx + w[6] * ly + w[10] * lz + w[14] - pz;
+			const key = forward
+				? dx * forward.x + dy * forward.y + dz * forward.z
+				: Math.sqrt(dx * dx + dy * dy + dz * dz);
+			depthKeys[i] = key;
+			// the range of the stored 32-bit keys, not of `key`: a rounded
+			// nearest key below `min` would give bucket -1. A NaN or
+			// infinite matrix or centre (a broken export) gives no range:
+			// such an instance goes into the last bucket below
+			const stored = depthKeys[i];
+			if (Number.isFinite(stored)) {
+				if (stored < min) min = stored;
+				if (stored > max) max = stored;
+			}
+		}
+
+		// counting sort, stable: equal buckets keep their slot order
+		const last = DEPTH_ORDER_BUCKETS - 1;
+		const scale = max > min ? last / (max - min) : 0;
+		depthBuckets.fill(0);
+		for (let i = 0; i < n; i++) {
+			let b = Math.floor((depthKeys[i] - min) * scale);
+			if (!(b >= 0) || b > last) b = last;
+			depthKeys[i] = b;
+			depthBuckets[b + 1]++;
+		}
+		for (let b = 0; b < DEPTH_ORDER_BUCKETS; b++)
+			depthBuckets[b + 1] += depthBuckets[b];
+		let unchanged = true;
+		for (let i = 0; i < n; i++) {
+			const position = depthBuckets[depthKeys[i]]++;
+			depthOrder[position] = i;
+			if (position !== i) unchanged = false;
+		}
+		this.depthOrderSorts++;
+		if (unchanged) return;
+
+		// depthOrder[slot] = old slot of the instance that goes there
+		if (depthMatrices.length < n * 16)
+			depthMatrices = new Float32Array(n * 16);
+		depthMatrices.set(matrices.subarray(0, n * 16));
+		for (let slot = 0; slot < n; slot++) {
+			const from = depthOrder[slot] * 16;
+			matrices.set(depthMatrices.subarray(from, from + 16), slot * 16);
+		}
+		uploadSlots(mesh.instanceMatrix, n);
+
+		const colorAttribute = mesh.instanceColor;
+		if (colorAttribute) {
+			const colors = colorAttribute.array as Float32Array;
+			if (depthColors.length < n * 3)
+				depthColors = new Float32Array(n * 3);
+			depthColors.set(colors.subarray(0, n * 3));
+			for (let slot = 0; slot < n; slot++) {
+				const from = depthOrder[slot] * 3;
+				colors[slot * 3] = depthColors[from];
+				colors[slot * 3 + 1] = depthColors[from + 1];
+				colors[slot * 3 + 2] = depthColors[from + 2];
+			}
+			uploadSlots(colorAttribute, n);
+		}
+
+		const nodes = mesh.userData.instanceNodes as (ITreeNode | undefined)[];
+		const keys = mesh.userData.instanceKeys as (string | undefined)[];
+		const oldNodes = nodes.slice(0, n);
+		const oldKeys = keys.slice(0, n);
+		for (let slot = 0; slot < n; slot++) {
+			const from = depthOrder[slot];
+			const node = oldNodes[from]!;
+			const key = oldKeys[from]!;
+			nodes[slot] = node;
+			keys[slot] = key;
+			group.nodeToIndex.set(key, slot);
+			group.indexToNode.set(slot, node);
+			group.indexToKey.set(slot, key);
+		}
+	}
+
 	private _growMeshBuffers(mesh: THREE.InstancedMesh): void {
 		const currentCapacity = mesh.instanceMatrix.count;
 		const newCapacity = Math.max(currentCapacity * 2, 8);
@@ -1380,6 +1923,45 @@ export class InstanceGroupManager {
 		this._renderingEngine.geometryLoader.removeFromPrimitiveCache(
 			group.primitiveCacheKey,
 		);
+	}
+
+	/** Swap the shared material of a group and of its non-override effect meshes. */
+	private _setGroupMaterial(
+		group: InstanceGroup,
+		groupMaterial: THREE.Material,
+		track = true,
+	): void {
+		this._renderingEngine.renderingManager.noteMaterialSwap(
+			group.defaultMesh.castShadow,
+			group.defaultMesh.material,
+			groupMaterial,
+		);
+		group.sharedMaterialSourceUuid = groupMaterial.userData
+			.sourceMaterialUuid as string | undefined;
+		this._disposeMaterial(group.defaultMesh.material as THREE.Material);
+		group.defaultMesh.material = groupMaterial;
+		if (track)
+			this._trackMaterial(
+				groupMaterial,
+				`gpu-instance/${group.groupKey}`,
+			);
+		group.defaultMesh.material.needsUpdate = true;
+		this._renderingEngine.renderingManager.requestCompile(
+			group.defaultMesh,
+		);
+		group.effectMeshes.forEach((mesh) => {
+			if (mesh.userData.hasMaterialOverride) return;
+			this._disposeMaterial(mesh.material as THREE.Material);
+			mesh.material = groupMaterial.clone();
+			this._trackMaterial(
+				mesh.material as THREE.Material,
+				`gpu-instance/${group.groupKey}/${[
+					...mesh.userData.effectKeys,
+				].join("|")}`,
+			);
+			(mesh.material as THREE.Material).needsUpdate = true;
+			this._renderingEngine.renderingManager.requestCompile(mesh);
+		});
 	}
 
 	private _trackMaterial(material: THREE.Material, cacheKey: string): void {

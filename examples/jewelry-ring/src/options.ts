@@ -421,7 +421,7 @@ export const CONTROLS: readonly IControl[] = [
 		label: "Upscaling filter",
 		group: "Rendering",
 		kind: "select",
-		options: ["bilinear", "bicubic"],
+		options: ["bilinear", "bicubic", "sharp"],
 		target: "viewport",
 		old: "bilinear",
 	},

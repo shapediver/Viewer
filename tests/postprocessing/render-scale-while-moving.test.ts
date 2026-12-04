@@ -11,6 +11,8 @@ import {collectErrors, openScenePage} from "../rendering-options/scene";
  * viewer draws while the mouse button is down and after it was released.
  */
 
+type Filter = "bilinear" | "bicubic" | "sharp";
+
 interface Recorded {
 	/** `[buffer width, canvas width]` of every frame drawn with the button down */
 	moving: [number, number][];
@@ -50,16 +52,237 @@ const setUp = (page: Page) =>
 
 const setOptions = (
 	page: Page,
-	options: {scale?: number; filter?: "bilinear" | "bicubic"},
+	options: {
+		scale?: number;
+		filter?: Filter;
+		taa?: boolean;
+		/** frames of the still image, averaged after the stop */
+		accumulation?: number;
+		/** anti-aliasing technique of the post-processing */
+		technique?: string;
+		/** where the frames of the still image are averaged, after `accumulation` */
+		mode?: "display" | "hdr";
+	},
 ) =>
 	page.evaluate(async (options) => {
 		const w = <any>window;
+		if (options.technique !== undefined)
+			w.viewer.postProcessing.antiAliasingTechnique = options.technique;
 		if (options.scale !== undefined)
 			w.viewer.renderScaleWhileMoving = options.scale;
 		if (options.filter !== undefined)
 			w.viewer.renderScaleFilter = options.filter;
+		if (options.taa !== undefined)
+			w.viewer.postProcessing.temporalAntiAliasing = options.taa;
+		if (options.accumulation !== undefined) {
+			w.viewer.accumulationMode = "hdr";
+			w.viewer.accumulationFrames = options.accumulation;
+		}
+		if (options.mode !== undefined)
+			w.viewer.accumulationMode = options.mode;
 		await w.rendered();
 	}, options);
+
+/** One frame the viewer drew, see {@link recordFrames}. */
+interface Frame {
+	/** drawn with the button down */
+	down: boolean;
+	/** width of the composer's buffers and of the canvas */
+	buffer: number;
+	canvas: number;
+	/** mean absolute difference (0 to 255) to the frame before, null for the first */
+	diff: number | null;
+	/** mean absolute Laplacian of the luma: how much fine detail the frame shows */
+	sharpness: number;
+	/** the temporal pass held an image of the frames before at this frame */
+	hadHistory: boolean;
+	/** the share of the sharpening the frame still shows (0 to 1) */
+	weight: number;
+	/** the temporal pass filtered or cross-faded the frame (false: pass-through) */
+	filtered: boolean;
+	/** the last pass (the upscale pass) drew the frame instead of copying it */
+	upscaleRan: boolean;
+	/** the `sharpness` uniform of the upscale effect at this frame (0 without one) */
+	sharpUniform: number;
+	/** on-screen width of the green points in pixels, see {@link addPoint} */
+	point: number;
+}
+
+/**
+ * Reads the canvas after every frame the viewer draws (the canvas is only
+ * readable inside the frame) and keeps its numbers in `window.frameLog`, from
+ * {@link startFrames} to {@link takeFrames}.
+ */
+const recordFrames = (page: Page) =>
+	page.evaluate(() => {
+		const w = <any>window;
+		const viewer = w.viewer;
+		const previous = viewer.postRenderingCallback;
+		const copy = document.createElement("canvas");
+		const context = copy.getContext("2d", {willReadFrequently: true})!;
+		let last: Float32Array | undefined;
+		w.startFrames = () => {
+			w.frameLog = [];
+			last = undefined;
+		};
+		w.takeFrames = () => {
+			const frames = w.frameLog;
+			w.frameLog = undefined;
+			return frames;
+		};
+		/** The numbers of the canvas as it is now. */
+		const readCanvas = (track: boolean) => {
+			const width = viewer.canvas.width;
+			const height = viewer.canvas.height;
+			copy.width = width;
+			copy.height = height;
+			context.drawImage(viewer.canvas, 0, 0);
+			const data = context.getImageData(0, 0, width, height).data;
+			const luma = new Float32Array(width * height);
+			let green = 0;
+			let peak = 0;
+			for (let i = 0; i < luma.length; i++) {
+				const r = data[i * 4];
+				const g = data[i * 4 + 1];
+				const b = data[i * 4 + 2];
+				luma[i] = 0.299 * r + 0.587 * g + 0.114 * b;
+				const g2 = Math.max(0, g - Math.max(r, b));
+				green += g2;
+				peak = Math.max(peak, g2);
+			}
+			let sharpness = 0;
+			for (let y = 1; y < height - 1; y++)
+				for (let x = 1; x < width - 1; x++) {
+					const i = y * width + x;
+					sharpness += Math.abs(
+						4 * luma[i] -
+							luma[i - 1] -
+							luma[i + 1] -
+							luma[i - width] -
+							luma[i + width],
+					);
+				}
+			let diff: number | null = null;
+			if (last && last.length === luma.length) {
+				diff = 0;
+				for (let i = 0; i < luma.length; i++)
+					diff += Math.abs(luma[i] - last[i]);
+				diff /= luma.length;
+			}
+			if (track) last = luma;
+			else (w.grabbedLumas ??= []).push(luma);
+			return {
+				diff,
+				sharpness: sharpness / ((width - 2) * (height - 2)),
+				// a square point of n pixels sums to n * n * peak, blur keeps it
+				point: peak > 0 ? Math.sqrt(green / peak) : 0,
+			};
+		};
+		viewer.postRenderingCallback = (...args: unknown[]) => {
+			previous(...args);
+			if (w.grab) {
+				w.grab = false;
+				w.grabbed = {
+					buffer: viewer.postProcessing.effectComposer.inputBuffer
+						.width,
+					canvas: viewer.canvas.width,
+					...readCanvas(false),
+				};
+			}
+			if (!w.frameLog) return;
+			const pass = viewer.postProcessing.effectComposer.passes.find(
+				(p: any) => p.name === "TemporalAntiAliasingPass",
+			);
+			const passes = viewer.postProcessing.effectComposer.passes;
+			const last = passes[passes.length - 1];
+			const upscale = (last?.effects ?? []).find(
+				(e: any) => e.name === "BicubicUpscaleEffect",
+			);
+			w.frameLog.push({
+				down: !!w.recorded?.down,
+				buffer: viewer.postProcessing.effectComposer.inputBuffer.width,
+				canvas: viewer.canvas.width,
+				hadHistory: pass?._hadHistory === true,
+				weight: pass?.sharpenWeight ?? 0,
+				filtered: pass?.filtered === true,
+				// a pass that is skipped leaves needsSwap off
+				upscaleRan: !!upscale && last.needsSwap === true,
+				sharpUniform: upscale?.uniforms.get("sharpness").value ?? 0,
+				...readCanvas(true),
+			});
+		};
+	});
+
+const startFrames = (page: Page) =>
+	page.evaluate(() => (<any>window).startFrames());
+
+const takeFrames = (page: Page): Promise<Frame[]> =>
+	page.evaluate(() => (<any>window).takeFrames());
+
+/**
+ * The largest change between two frames from the switch to full size on: from
+ * the first full-size frame after the last small one (the whole stop when no
+ * frame was small). The change of the last moving frames is not the stop.
+ */
+const stopJump = (frames: Frame[]) => {
+	const lastSmall = frames.map((f) => f.buffer < f.canvas).lastIndexOf(true);
+	const from =
+		lastSmall >= 0 ? lastSmall + 1 : frames.findIndex((f) => !f.down);
+	return Math.max(
+		...frames
+			.slice(from)
+			.filter((f) => f.diff !== null)
+			.map((f) => f.diff!),
+	);
+};
+
+/**
+ * How far the last frame {@link movingFrame} grabbed goes beyond the range of
+ * the 5x5 neighbourhood of the same pixel in the frame grabbed before it: the
+ * mean over the pixels of the excess over the maximum or below the minimum of
+ * the luma (0 to 255). The mean, not the largest excess: the frames differ by
+ * noise of single pixels (sparkles) that the largest excess only measures.
+ */
+const overshoot = (page: Page) =>
+	page.evaluate(() => {
+		const w = <any>window;
+		const lumas: Float32Array[] = w.grabbedLumas;
+		const x = lumas[lumas.length - 1];
+		const y = lumas[lumas.length - 2];
+		const width = w.viewer.canvas.width;
+		const height = w.viewer.canvas.height;
+		const radius = 2;
+		let sum = 0;
+		for (let j = radius; j < height - radius; j++)
+			for (let i = radius; i < width - radius; i++) {
+				let max = -Infinity;
+				let min = Infinity;
+				for (let dj = -radius; dj <= radius; dj++)
+					for (let di = -radius; di <= radius; di++) {
+						const v = y[(j + dj) * width + i + di];
+						max = Math.max(max, v);
+						min = Math.min(min, v);
+					}
+				const v = x[j * width + i];
+				sum += Math.max(0, v - max) + Math.max(0, min - v);
+			}
+		return sum / (width * height);
+	});
+
+/**
+ * Draws one more frame during the drag and returns its numbers. The camera
+ * rests on the spot for it, so it is still a frame of the moving camera.
+ */
+const movingFrame = (page: Page) =>
+	page.evaluate(async () => {
+		const w = <any>window;
+		await new Promise((r) => setTimeout(r, 100));
+		w.grabbed = undefined;
+		w.grab = true;
+		w.viewer.render();
+		while (!w.grabbed) await new Promise((r) => setTimeout(r, 20));
+		return w.grabbed;
+	});
 
 /** Drags the camera along a fixed path and waits for the settled image. */
 const drag = async (
@@ -129,6 +352,35 @@ const drag = async (
 	});
 };
 
+const toDataUrl = (png: Buffer) =>
+	"data:image/png;base64," + png.toString("base64");
+
+/** The largest difference of a colour channel (0 to 255) of two images. */
+const largestDifference = (page: Page, a: string, b: string) =>
+	page.evaluate(
+		async ([a, b]) => {
+			const load = async (url: string) => {
+				const img = new Image();
+				img.src = url;
+				await img.decode();
+				const c = document.createElement("canvas");
+				c.width = img.width;
+				c.height = img.height;
+				const x = c.getContext("2d")!;
+				x.drawImage(img, 0, 0);
+				return x.getImageData(0, 0, c.width, c.height).data;
+			};
+			const x = await load(a);
+			const y = await load(b);
+			if (x.length !== y.length) return Infinity;
+			let max = 0;
+			for (let i = 0; i < x.length; i++)
+				max = Math.max(max, Math.abs(x[i] - y[i]));
+			return max;
+		},
+		[a, b],
+	);
+
 const withScene = async (
 	browser: Browser,
 	run: (page: Page) => Promise<void>,
@@ -142,6 +394,71 @@ const withScene = async (
 	} finally {
 		await page.context().close();
 	}
+};
+
+/**
+ * SS-10785: replaces the ring with one green square point of 10 pixels that
+ * keeps its size on screen (no size attenuation). With `ownSize` the material
+ * has its own size (a factor of the point size) and the point is created after
+ * the viewport applied the point size, as a model loaded later is.
+ */
+const addPoint = async (page: Page, ownSize?: number) => {
+	// the viewport applies the point size to its materials when the canvas
+	// is resized
+	const applyPointSize = async () => {
+		await page.setViewportSize({width: 641, height: 480});
+		await page.evaluate(() => new Promise((r) => setTimeout(r, 1000)));
+		await page.setViewportSize({width: 640, height: 480});
+		await page.evaluate(() => new Promise((r) => setTimeout(r, 1000)));
+	};
+	if (ownSize !== undefined) {
+		await page.evaluate(() => {
+			(<any>window).viewer.pointSize = 22.5;
+		});
+		await applyPointSize();
+	}
+	await page.evaluate(async (ownSize) => {
+		const w = <any>window;
+		const SDV = w.SDV;
+		const hide = (node: any) => {
+			node.visible = false;
+			node.children.forEach(hide);
+		};
+		SDV.sceneTree.root.children.forEach(hide);
+		const geometry = new SDV.GeometryData(
+			new SDV.PrimitiveData({
+				POSITION: new SDV.AttributeData(
+					new Float32Array([0, 0, 0]),
+					3,
+					12,
+					0,
+					4,
+					false,
+					1,
+					[0, 0, 0],
+					[0, 0, 0],
+				),
+			}),
+			SDV.PRIMITIVE_MODE.POINTS,
+		);
+		geometry.material = new SDV.MaterialPointData({
+			color: "#00ff00",
+			sizeAttenuation: false,
+			...(ownSize !== undefined ? {size: ownSize} : {}),
+		});
+		const node = new SDV.TreeNode("point");
+		node.data.push(geometry);
+		SDV.sceneTree.addNode(node);
+		// the point is 10 pixels at the height of this viewport (480 of 1080)
+		w.viewer.pointSize = 22.5;
+		SDV.sceneTree.root.updateVersion();
+		const before = w.lastFrame;
+		w.viewer.render();
+		while (w.lastFrame === before)
+			await new Promise((r) => setTimeout(r, 50));
+		await new Promise((r) => setTimeout(r, 500));
+	}, ownSize);
+	if (ownSize === undefined) await applyPointSize();
 };
 
 /** The last pass of the composer: its name and the names of its effects. */
@@ -248,41 +565,101 @@ test.describe("Render scale while the camera moves", () => {
 		});
 	});
 
-	test("the settled image is the one without the option, and a screenshot during the drag is full size", async ({
+	for (const filter of ["bilinear", "sharp"] as const)
+		test(`the settled image is the one without the option, and a screenshot during the drag is full size (${filter})`, async ({
+			browser,
+		}) => {
+			await withScene(browser, async (page) => {
+				const shotSize = () =>
+					page.evaluate(async () => {
+						const w = <any>window;
+						const url: string = w.viewer.getScreenshot();
+						// read at once: the next frame of the drag is small again
+						const buffer =
+							w.viewer.postProcessing.effectComposer.inputBuffer
+								.width;
+						const image = new Image();
+						image.src = url;
+						await image.decode();
+						return {
+							image: [image.naturalWidth, image.naturalHeight],
+							canvas: [
+								w.viewer.canvas.width,
+								w.viewer.canvas.height,
+							],
+							buffer,
+						};
+					});
+
+				await setOptions(page, {scale: 0.5, filter});
+				let during: Awaited<ReturnType<typeof shotSize>> | undefined;
+				await drag(page, async () => {
+					during = await shotSize();
+				});
+				expect(during!.image).toEqual(during!.canvas);
+				// the frame of the screenshot was drawn at full size
+				expect(during!.buffer).toBe(during!.canvas[0]);
+				const on = await page.locator("#canvas").screenshot();
+
+				await setOptions(page, {scale: 1});
+				const now = await page.locator("#canvas").screenshot();
+				// the largest difference of a colour channel (0 to 255)
+				const largest = await largestDifference(
+					page,
+					toDataUrl(on),
+					toDataUrl(now),
+				);
+				// bilinear: the same bytes. sharp: the image goes through the
+				// upscale pass at the last frame (a half-float copy), 1 level
+				// at most
+				expect(largest).toBeLessThanOrEqual(filter === "sharp" ? 1 : 0);
+			});
+		});
+
+	// SS-10796: the settled image and a screenshot are the same chain with the
+	// "sharp" and the "bicubic" filter, also with the temporal filter and the
+	// HDR accumulation (the sharpening fades out there).
+	test("TAA with HDR accumulation: sharp and bicubic give the same settled image and screenshot", async ({
 		browser,
 	}) => {
 		await withScene(browser, async (page) => {
-			const shotSize = () =>
-				page.evaluate(async () => {
-					const w = <any>window;
-					const url: string = w.viewer.getScreenshot();
-					// read at once: the next frame of the drag is small again
-					const buffer =
-						w.viewer.postProcessing.effectComposer.inputBuffer
-							.width;
-					const image = new Image();
-					image.src = url;
-					await image.decode();
-					return {
-						image: [image.naturalWidth, image.naturalHeight],
-						canvas: [w.viewer.canvas.width, w.viewer.canvas.height],
-						buffer,
-					};
-				});
-
-			await setOptions(page, {scale: 0.5});
-			let during: Awaited<ReturnType<typeof shotSize>> | undefined;
-			await drag(page, async () => {
-				during = await shotSize();
+			await setOptions(page, {
+				scale: 0.5,
+				filter: "sharp",
+				taa: true,
+				accumulation: 16,
 			});
-			expect(during!.image).toEqual(during!.canvas);
-			// the frame of the screenshot was drawn at full size
-			expect(during!.buffer).toBe(during!.canvas[0]);
-			const on = await page.locator("#canvas").screenshot();
-
-			await setOptions(page, {scale: 1});
-			const now = await page.locator("#canvas").screenshot();
-			expect(now.equals(on)).toBe(true);
+			// one drag, so the camera is the same for both filters: a
+			// screenshot in the middle of it, the filter switched, and the
+			// same screenshot again (the camera rests while the button is down)
+			const shots: string[] = [];
+			await drag(page, async () => {
+				shots.push(
+					...(await page.evaluate(async () => {
+						const w = <any>window;
+						const out = [w.viewer.getScreenshot()];
+						w.viewer.renderScaleFilter = "bicubic";
+						out.push(w.viewer.getScreenshot());
+						w.viewer.renderScaleFilter = "sharp";
+						return out;
+					})),
+				);
+			});
+			// the settled image of the same camera, with both filters
+			const settledSharp = toDataUrl(
+				await page.locator("#canvas").screenshot(),
+			);
+			await setOptions(page, {filter: "bicubic"});
+			const settledBicubic = toDataUrl(
+				await page.locator("#canvas").screenshot(),
+			);
+			// a screenshot is never sharpened: the same pixels
+			expect(await largestDifference(page, shots[0], shots[1])).toBe(0);
+			// the settled image: the last frame goes through the half-float
+			// copy of the upscale pass, 1 level at most
+			expect(
+				await largestDifference(page, settledSharp, settledBicubic),
+			).toBeLessThanOrEqual(1);
 		});
 	});
 
@@ -305,6 +682,343 @@ test.describe("Render scale while the camera moves", () => {
 
 			await setOptions(page, {filter: "bilinear"});
 			expect(await lastPass(page)).not.toContain("BicubicUpscaleEffect");
+		});
+	});
+
+	// SS-10796: without a jump at the stop. The first full-size frame used to
+	// start a new image (the history was dropped by the switch of the size).
+	for (const taa of [true, false])
+		test(`no jump at the stop (temporal anti-aliasing ${taa ? "on" : "off"})`, async ({
+			browser,
+		}) => {
+			await withScene(browser, async (page) => {
+				await recordFrames(page);
+				// the still image is the mean of 16 frames, the first ones
+				// fade in over the frames of the moving camera
+				await setOptions(page, {taa, accumulation: 16});
+
+				// reference: full size all the time, only the cross-fade
+				// to the still image changes the image after the stop
+				await startFrames(page);
+				await drag(page);
+				const full = await takeFrames(page);
+				const reference = stopJump(full);
+
+				await setOptions(page, {scale: 0.5});
+				await startFrames(page);
+				await drag(page);
+				const frames = await takeFrames(page);
+				const jump = stopJump(frames);
+
+				// the first full-size frame of the stop still has the image
+				// of the frames before
+				const first = frames.findIndex(
+					(f) => !f.down && f.buffer === f.canvas,
+				);
+				expect(first).toBeGreaterThan(0);
+				// (in fade-only mode `hadHistory` is not updated by still
+				// frames, so the cross-fade itself is the check there)
+				if (taa) expect(frames[first].hadHistory).toBe(true);
+				expect(frames[first].filtered).toBe(true);
+				expect(frames[first].weight).toBeGreaterThan(0);
+				// the cross-fade spreads the change of resolution over
+				// frames; dropping the history shows the sharp still image
+				// in one step. The largest step after the switch (mean
+				// absolute luma difference, 0 to 255) measured, kept /
+				// dropped: temporal anti-aliasing on 0.85 to 0.96 / 2.02 to
+				// 2.16, off (fade only) 1.05 to 1.16 / 1.71 to 1.74; the
+				// reference (full size all the time) is 0.19 to 0.37.
+				// 1.45 separates both variants.
+				expect(jump).toBeGreaterThan(reference);
+				expect(jump).toBeLessThan(1.45);
+			});
+		});
+
+	test("a canvas resize during the drag still drops the history of the temporal pass", async ({
+		browser,
+	}) => {
+		await withScene(browser, async (page) => {
+			await recordFrames(page);
+			await setOptions(page, {scale: 0.5, taa: true});
+			await startFrames(page);
+			await drag(page, () =>
+				page.setViewportSize({width: 600, height: 450}),
+			);
+			const frames = await takeFrames(page);
+			const at = frames.findIndex(
+				(f, i) => i > 0 && f.canvas !== frames[i - 1].canvas,
+			);
+			expect(at).toBeGreaterThan(0);
+			// the frames before had one; of the first frames after the
+			// resize (the first one is not filtered, it is the resize
+			// itself) one starts a new image
+			expect(frames[at - 1].hadHistory).toBe(true);
+			expect(frames.slice(at, at + 3).some((f) => !f.hadHistory)).toBe(
+				true,
+			);
+		});
+	});
+
+	// SS-10796: a screenshot with its own resolution resizes the canvas in a
+	// frame outside the loop and leaves the temporal pass idle; the kept image
+	// must not be used for the next frames of the drag. Other resets of the pass
+	// (a frame that is not moving) usually cover this too, so the test does not
+	// fail without the check of the rendering manager (_canvasResizedBeforeFrame).
+	test("a screenshot with a resolution during the drag drops the history of the temporal pass", async ({
+		browser,
+	}) => {
+		await withScene(browser, async (page) => {
+			await recordFrames(page);
+			await setOptions(page, {scale: 0.5, taa: true, accumulation: 16});
+			await startFrames(page);
+			await drag(page, async () => {
+				// the screenshot resizes the canvas and back outside the
+				// loop (no fit of the camera: it would disable the
+				// controls); it ends the interaction, so the button goes
+				// down again for the camera to move once more
+				await page.evaluate(() =>
+					(<any>window).viewer.getScreenshotAdvanced(
+						"image/png",
+						1,
+						{width: 600, height: 450},
+						{initialAutoAdjust: false},
+					),
+				);
+				await page.mouse.up();
+				await page.mouse.down();
+			});
+			const frames = await takeFrames(page);
+			const size = frames[0].canvas;
+			// the last frame at the size of the screenshot
+			const shot = frames.map((f) => f.canvas !== size).lastIndexOf(true);
+			expect(shot).toBeGreaterThan(0);
+			const first = frames.findIndex(
+				(f, i) => i > shot && f.buffer < f.canvas,
+			);
+			expect(first).toBeGreaterThan(shot);
+			// the first small frames start a new image: the kept one
+			// is from before the screenshot
+			expect(
+				frames.slice(first, first + 2).some((f) => !f.hadHistory),
+			).toBe(true);
+		});
+	});
+
+	test("sharp only differs from the other filters below scale 1", async ({
+		browser,
+	}) => {
+		await withScene(browser, async (page) => {
+			await recordFrames(page);
+			// at full size the filter changes nothing
+			await setOptions(page, {filter: "bilinear"});
+			const bilinear = await page.locator("#canvas").screenshot();
+			await setOptions(page, {filter: "sharp"});
+			const sharp = await page.locator("#canvas").screenshot();
+			expect(sharp.equals(bilinear)).toBe(true);
+
+			// at half size a frame of the drag is sharper than the bicubic
+			// one: both frames come from the same drag, so the camera is
+			// the same (it rests while the button is down)
+			await setOptions(page, {scale: 0.5, filter: "bicubic"});
+			let bicubic: Awaited<ReturnType<typeof movingFrame>> | undefined;
+			let sharpened: Awaited<ReturnType<typeof movingFrame>> | undefined;
+			await drag(page, async () => {
+				bicubic = await movingFrame(page);
+				await page.evaluate(() => {
+					(<any>window).viewer.renderScaleFilter = "sharp";
+				});
+				sharpened = await movingFrame(page);
+			});
+			for (const frame of [bicubic!, sharpened!])
+				expect(frame.buffer).toBe(Math.round(frame.canvas * 0.5));
+			// measured (mean |Laplacian| of the luma): bicubic 2.71 to 2.79,
+			// sharp 3.11 to 3.21, a ratio of 1.15 to 1.17; 1 would mean no
+			// sharpening ran
+			expect(sharpened!.sharpness).toBeGreaterThan(
+				bicubic!.sharpness * 1.08,
+			);
+			// the sharpening stays inside the range of the neighbours (the
+			// clamp of the effect): the mean excess over the 5x5
+			// neighbourhood in the bicubic frame measured 0.02 to 0.04
+			// with the clamp, 0.26 without it; the bicubic frames differ
+			// from each other by 0.05 to 0.07
+			expect(await overshoot(page)).toBeLessThan(0.12);
+		});
+	});
+
+	// with the filter and in the fade-only mode (no filter)
+	for (const taa of [true, false])
+		test(`the sharpening fades out after the stop without a dip (temporal anti-aliasing ${taa ? "on" : "off"})`, async ({
+			browser,
+		}) => {
+			await withScene(browser, async (page) => {
+				await recordFrames(page);
+				await setOptions(page, {
+					scale: 0.5,
+					filter: "sharp",
+					taa,
+					accumulation: 16,
+				});
+				await startFrames(page);
+				await drag(page);
+				const after = (await takeFrames(page)).filter((f) => !f.down);
+				expect(after.length).toBeGreaterThan(3);
+				// the share of the sharpening only falls (it fades with the
+				// cross-fade) and is gone at the end
+				let rise = 0;
+				for (let i = 1; i < after.length; i++)
+					rise = Math.max(
+						rise,
+						after[i].weight - after[i - 1].weight,
+					);
+				expect(rise).toBeLessThan(0.001);
+				expect(after.some((f) => f.weight > 0 && f.weight < 1)).toBe(
+					true,
+				);
+				// it fades over several frames (not gone after the first one):
+				// measured 6 (filter) and 12 (fade only, the weight also
+				// stays at 0.875 for 6 frames) frames between 0 and 1
+				expect(after[0].weight).toBeGreaterThan(0);
+				expect(
+					after.filter((f) => f.weight > 0 && f.weight < 1).length,
+				).toBeGreaterThanOrEqual(4);
+				expect(after[after.length - 1].weight).toBe(0);
+				// the upscale pass gets that weight: its sharpness is 0.5 times
+				// it at every full-size frame it draws, and it only stops
+				// drawing once the weight is 0
+				const full = after.filter((f) => f.buffer === f.canvas);
+				expect(
+					full.some((f) => f.upscaleRan && f.sharpUniform > 0),
+				).toBe(true);
+				for (const f of full) {
+					if (f.upscaleRan)
+						expect(f.sharpUniform).toBeCloseTo(0.5 * f.weight, 6);
+					else expect(f.weight).toBe(0);
+				}
+				expect(full[full.length - 1].upscaleRan).toBe(false);
+				// the image shows no dip: the edge contrast of a frame is never
+				// much below the one before. The steps measured are up to 7.4 %
+				// (the jitter of the temporal filter and the switch to the full
+				// size); the whole sharpening is worth 7 %, so this only catches
+				// a gross drop, the weight above is the exact check.
+				let dip = 0;
+				for (let i = 1; i < after.length; i++)
+					dip = Math.max(
+						dip,
+						(after[i - 1].sharpness - after[i].sharpness) /
+							after[i - 1].sharpness,
+					);
+				expect(dip).toBeLessThan(0.12);
+			});
+		});
+
+	// SS-10796: which temporal pass the chain builds
+	const temporalCases: {
+		name: string;
+		options: Parameters<typeof setOptions>[1];
+		expected: null | {fadeOnly: boolean};
+	}[] = [
+		{
+			name: "the filter is unbuildable (SSAA without a depth copy): a fade-only pass",
+			options: {
+				taa: true,
+				technique: "ssaa",
+				scale: 0.5,
+				accumulation: 16,
+			},
+			expected: {fadeOnly: true},
+		},
+		{
+			name: "no filter, display accumulation: no temporal pass",
+			options: {
+				taa: false,
+				scale: 0.5,
+				accumulation: 16,
+				mode: "display",
+			},
+			expected: null,
+		},
+		{
+			name: "no filter, HDR accumulation of 1 frame: no temporal pass",
+			options: {taa: false, scale: 0.5, accumulation: 1},
+			expected: null,
+		},
+		{
+			name: "no filter, HDR accumulation of 16 frames: a fade-only pass",
+			options: {taa: false, scale: 0.5, accumulation: 16},
+			expected: {fadeOnly: true},
+		},
+		{
+			name: "the filter on: the filter pass, not a fade-only one",
+			options: {taa: true, scale: 0.5, accumulation: 16},
+			expected: {fadeOnly: false},
+		},
+		{
+			name: "no filter, scale 1, HDR accumulation of 16 frames: no temporal pass",
+			options: {taa: false, scale: 1, accumulation: 16},
+			expected: null,
+		},
+	];
+	for (const {name, options, expected} of temporalCases)
+		test(`temporal pass: ${name}`, async ({browser}) => {
+			await withScene(browser, async (page) => {
+				await setOptions(page, options);
+				const found = await page.evaluate(() => {
+					const pass = (<any>(
+						window
+					)).viewer.postProcessing.effectComposer.passes.find(
+						(p: any) => p.name === "TemporalAntiAliasingPass",
+					);
+					return pass ? {fadeOnly: pass._fadeOnly === true} : null;
+				});
+				expect(found).toEqual(expected);
+			});
+		});
+
+	// SS-10785
+	for (const scale of [1, 0.5])
+		test(`points keep their size on screen at scale ${scale}`, async ({
+			browser,
+		}) => {
+			await withScene(browser, async (page) => {
+				await addPoint(page);
+				await recordFrames(page);
+				await setOptions(page, {scale});
+				await startFrames(page);
+				await drag(page);
+				const frames = await takeFrames(page);
+				const moving = frames.filter((f) => f.down);
+				const rest = frames[frames.length - 1].point;
+				const sizes = moving.map((f) => f.point);
+				// the square point is 10 pixels (measured 9.9 at rest)
+				expect(rest).toBeGreaterThan(8);
+				expect(rest).toBeLessThan(12);
+				expect(moving.length).toBeGreaterThan(5);
+				// measured 0.8 off at scale 0.5 (the enlarged edge is soft), 0
+				// at scale 1; without the fix it is 10 off (twice the size)
+				for (const size of sizes.slice(2))
+					expect(Math.abs(size - rest)).toBeLessThanOrEqual(1.5);
+			});
+		});
+
+	// SS-10796: a material with its own size starts with the size the render
+	// scale switch gives it (the switch applies the point size again)
+	test("a point with its own size keeps the size it was loaded with", async ({
+		browser,
+	}) => {
+		await withScene(browser, async (page) => {
+			await addPoint(page, 0.5);
+			await recordFrames(page);
+			const loaded = (await movingFrame(page)).point;
+			await setOptions(page, {scale: 0.5});
+			await startFrames(page);
+			await drag(page);
+			const frames = await takeFrames(page);
+			const rest = frames[frames.length - 1].point;
+			// the point is 5 pixels (the factor 0.5 of 10)
+			expect(loaded).toBeGreaterThan(4);
+			expect(loaded).toBeLessThan(6);
+			expect(Math.abs(rest - loaded)).toBeLessThanOrEqual(1);
 		});
 	});
 

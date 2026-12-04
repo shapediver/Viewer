@@ -173,7 +173,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	private _accumulationMode: "display" | "hdr" = "display";
 	private _ambientOcclusionWhileMoving: boolean = true;
 	private _renderScaleWhileMoving: number = 1;
-	private _renderScaleFilter: "bilinear" | "bicubic" = "bilinear";
+	private _renderScaleFilter: "bilinear" | "bicubic" | "sharp" = "bilinear";
 	private _renderScaleWhileMovingMin: number = 1;
 	private _settleReflectionsOverFrames: boolean = false;
 	private _arRotation: vec3 = vec3.create();
@@ -430,12 +430,17 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 		this._renderScaleWhileMoving = value;
 	}
 
-	/** How the smaller frames of {@link renderScaleWhileMoving} are enlarged. */
-	public get renderScaleFilter(): "bilinear" | "bicubic" {
+	/**
+	 * How the smaller frames of {@link renderScaleWhileMoving} are enlarged:
+	 * "bicubic" with a Catmull-Rom filter, "sharp" with that filter and a
+	 * sharpening that ends at the stop, or fades out with HDR accumulation of
+	 * more than 1 frame (SS-10796).
+	 */
+	public get renderScaleFilter(): "bilinear" | "bicubic" | "sharp" {
 		return this._renderScaleFilter;
 	}
 
-	public set renderScaleFilter(value: "bilinear" | "bicubic") {
+	public set renderScaleFilter(value: "bilinear" | "bicubic" | "sharp") {
 		this._renderScaleFilter = value;
 	}
 
@@ -1460,6 +1465,23 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 		this._renderingManager.render();
 	}
 
+	/**
+	 * Draw the instances of opaque GPU-instanced meshes nearest first
+	 * (SS-10489). Default true; false keeps the slot order they have (A/B
+	 * runs and tests).
+	 *
+	 * @internal
+	 */
+	public get instanceDepthOrder(): boolean {
+		return this._instanceGroupManager.depthOrder;
+	}
+
+	public set instanceDepthOrder(value: boolean) {
+		if (this._instanceGroupManager.depthOrder === value) return;
+		this._instanceGroupManager.depthOrder = value;
+		this._renderingManager.render();
+	}
+
 	public get shadows(): boolean {
 		return this._shadows;
 	}
@@ -2167,7 +2189,8 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 		this._sceneTreeManager.updateSceneTree(this._tree.root);
 		const sceneChanges =
 			this._sceneTreeManager.takeSceneChanges(unknownWithoutPass);
-		this._renderingManager.updateShadowMap();
+		// SS-10566: the shadow map is drawn again when a recorded change can
+		// move a shadow (RenderingManager.checkShadowMapRevisions)
 		this._animationEngine.updateAnimationData(sceneChanges);
 		this._renderingManager.render();
 		this._eventEngine.emitEvent(EVENTTYPE_VIEWPORT.VIEWPORT_UPDATED, {

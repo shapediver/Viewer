@@ -186,7 +186,17 @@ export interface IViewportApi {
 	 * return to full size when the beauty rendering starts after the camera stopped
 	 * (that is, {@link beautyRenderDelay} after the stop), as for {@link ambientOcclusionWhileMoving}.
 	 * An autorotating camera counts as moving and stays at the smaller size.
-	 * The temporal anti-aliasing history and the screen-space reflection history start over at each switch.
+	 * With the post-processing option `temporalAntiAliasing` (`temporalAntiAliasingMobile` on mobile) on,
+	 * its anti-aliased image is kept when the size switches. With `accumulationMode = "hdr"` and more
+	 * than 1 accumulation frame, the frames after the stop fade to the still image over the first 7 frames
+	 * (fewer with fewer accumulation frames).
+	 * Otherwise the still image replaces the last moving frame at once. With `accumulationMode = "hdr"` and
+	 * more than 1 accumulation frame but without temporal anti-aliasing (off, or with "ssaa" and no
+	 * screen-space reflection or background-masked bloom), the viewer keeps a copy of the last moving
+	 * frame and fades from it in the same way, at the cost of two more render targets of the
+	 * drawing-buffer size and one copy per moving frame. A canvas resize, also one done by a screenshot,
+	 * drops the kept image or copy. The screen-space reflection history still starts over.
+	 * Points keep their size on screen while the scale is below 1.
 	 * No effect without post-processing, and not while manual post-processing is on.
 	 * Settings converted from before 7.2 use 1.
 	 */
@@ -194,8 +204,12 @@ export interface IViewportApi {
 	/**
 	 * How the smaller frames of {@link renderScaleWhileMoving} are enlarged. (default: "bilinear")
 	 * "bicubic" is sharper and adds a pass at the end of the post-processing.
+	 * "sharp" is "bicubic" plus a sharpening in the same pass (fixed strength 0.5; the sharpening never
+	 * pushes a pixel past its brightest or darkest neighbour), applied to the smaller frames while the camera moves.
+	 * With `accumulationMode = "hdr"` and more than 1 accumulation frame it fades out over the frames
+	 * after the stop; otherwise it ends at the stop. Screenshots are not sharpened. The jewelry preset uses "sharp".
 	 */
-	renderScaleFilter: "bilinear" | "bicubic";
+	renderScaleFilter: "bilinear" | "bicubic" | "sharp";
 	/**
 	 * The lowest render scale while the camera moves, 0.25 to 1 (default: 1; the property clamps other values, settings outside the range fail validation). (SS-10743)
 	 * When below {@link renderScaleWhileMoving}, the scale steps down by 0.1 while moving frames come
@@ -954,6 +968,24 @@ export interface IViewportApi {
 	 * @param nodes The nodes to update.
 	 */
 	updateNodes(nodes: ITreeNode[]): void;
+	/**
+	 * Apply the result of {@link IViewportApi.visualizeAttributes} again to the given scene tree nodes and their
+	 * descendants. Call it instead of {@link IViewportApi.updateNodes} after the callback, or what it reads, changed.
+	 *
+	 * Only materials and colors are updated. A given node gets a full {@link IViewportApi.updateNode} instead when a
+	 * node in its subtree has changes not applied yet (data, transformation, visibility, children) or geometry not
+	 * converted yet, when the callback returns a different matrix or none was applied before, or when GPU instancing
+	 * of an item would change. All given nodes do when `type` is not `RENDERER_TYPE.ATTRIBUTES`, when the renderer
+	 * type or GPU instancing changed and `update` has not run since, or when it is called during a viewport update.
+	 * Matrices are not read here: a transformation matrix changed in place, without the node's methods, is drawn after
+	 * the next {@link IViewportApi.updateNode}, {@link IViewportApi.updateNodes} or {@link IViewportApi.update}.
+	 * The material batches are reconciled once; nested calls reconcile at the outermost call.
+	 * Like {@link IViewportApi.updateNodes}, it ignores `suspendSceneUpdates`. Only this viewport is affected.
+	 *
+	 * @param nodes The nodes to refresh.
+	 * @throws A `ShapeDiverViewerValidationError` if an entry is not a scene tree node. Nothing is updated then.
+	 */
+	updateAttributeVisualization(nodes: ITreeNode[]): void;
 	/**
 	 * Update the viewport with the current changes in transformation of given scene tree node and its descendants.
 	 * This carries out preparations for rendering. Call it after doing direct changes to the scene tree transformations.

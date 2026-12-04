@@ -54,16 +54,20 @@ export class PulseEffectManager {
 		geometry: GeometryData,
 		objects: Iterable<GeometryType>,
 	): void {
-		const effect =
-			geometry.effectPulses[geometry.effectPulses.length - 1]?.effect;
+		const pulses = geometry.effectPulses;
+		const effect = pulses[pulses.length - 1]?.effect;
+		const instanceGroupManager = this._renderingEngine.instanceGroupManager;
+		const instanced = instanceGroupManager.hasGeometry(geometry.id);
+		// An instanced occurrence that does not pulse and did not before has
+		// nothing to clear and nothing to start.
+		if (instanced && !effect && !this._pulsedInstances.has(geometry))
+			return;
 		this.clearGeometry(geometry);
-		if (
-			this._renderingEngine.instanceGroupManager.hasGeometry(geometry.id)
-		) {
-			const baseColor =
-				this._renderingEngine.instanceGroupManager.getGeometryColor(
-					geometry.id,
-				);
+		if (instanced) {
+			// the base color is needed for a pulse only
+			const baseColor = effect
+				? instanceGroupManager.getGeometryColor(geometry.id)
+				: undefined;
 			if (effect && baseColor) {
 				const effectColor = this._renderingEngine.createThreeJsColor(
 					effect.color ?? "#00ff78",

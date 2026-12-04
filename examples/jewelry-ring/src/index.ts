@@ -189,7 +189,7 @@ const VIEWPORT_SETTERS: {
 	// moving frames drawn at a fraction of the pixels (SS-10762)
 	renderScale: (v, value) => (v.renderScaleWhileMoving = Number(value)),
 	renderScaleFilter: (v, value) =>
-		(v.renderScaleFilter = value as "bilinear" | "bicubic"),
+		(v.renderScaleFilter = value as "bilinear" | "bicubic" | "sharp"),
 	maxRenderingSize: (v, value) => {
 		const [width, height] = String(value).split("x").map(Number);
 		v.maximumRenderingSize = {width, height};

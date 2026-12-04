@@ -144,6 +144,10 @@ export class MaterialBatchManager {
 	>();
 
 	private _worldMatricesFresh = false;
+	/** Depth of `refreshMaterials` calls running. */
+	private _materialOnlyDepth = 0;
+	/** Marked nodes whose matrices are current (marked inside `refreshMaterials`). */
+	private readonly _currentIds = new Set<string>();
 	private readonly _batchKeys = new WeakMap<
 		BatchSource,
 		{
@@ -185,7 +189,33 @@ export class MaterialBatchManager {
 	 * every viewport updates on its own schedule.
 	 */
 	public markNode(node: ITreeNode): void {
-		if (!this._closed) this._touched.set(node.id, node);
+		if (this._closed) return;
+		// Inside `refreshMaterials` the node did not move: its matrices
+		// count as current, unless a mark from outside `refreshMaterials`
+		// says it may have moved (that mark wins). The same holds for the
+		// marks of `syncObject` and `syncBatchColors`.
+		const id = node.id;
+		if (this._materialOnlyDepth > 0) {
+			if (!this._touched.has(id)) this._currentIds.add(id);
+		} else if (this._currentIds.size > 0) this._currentIds.delete(id);
+		this._touched.set(id, node);
+	}
+
+	/**
+	 * Runs a material-only refresh (nestable, exception-safe). Inside `fn`
+	 * members write no matrix (only color, visibility and membership as
+	 * usual), and `markNode` records the node's matrices as current, so the
+	 * next `rebuild` does not recompute these nodes' world matrices; members
+	 * it re-applies get the matrix they already have. A node moved without
+	 * an update keeps its drawn pose until the next update.
+	 */
+	public refreshMaterials(fn: () => void): void {
+		this._materialOnlyDepth++;
+		try {
+			fn();
+		} finally {
+			this._materialOnlyDepth--;
+		}
 	}
 
 	/**
@@ -214,6 +244,7 @@ export class MaterialBatchManager {
 	public rebuild(): void {
 		if (this._closed) {
 			this._touched.clear();
+			this._currentIds.clear();
 			return;
 		}
 		this.refreshLightSources();
@@ -221,19 +252,21 @@ export class MaterialBatchManager {
 		if (this.root.parent !== scene) scene.add(this.root);
 		const nodes = [...this._touched.values()];
 		this._touched.clear();
+		const current = new Set(this._currentIds);
+		this._currentIds.clear();
 		// The world matrices of the nodes in `nodes` are made current one by
 		// one. Members that are not among them did not move, so their matrix
 		// is current as well and they do not walk their parents again.
 		this._worldMatricesFresh = true;
 		try {
-			this.reconcile(nodes);
+			this.reconcile(nodes, current);
 		} finally {
 			this._worldMatricesFresh = false;
 		}
 	}
 
-	private reconcile(nodes: ITreeNode[]): void {
-		this.freshenMatrices(nodes);
+	private reconcile(nodes: ITreeNode[], current: Set<string>): void {
+		this.freshenMatrices(nodes, current);
 		const entries: BatchEntry[] = [];
 		for (const node of nodes) this.collectNode(node, entries);
 
@@ -359,7 +392,13 @@ export class MaterialBatchManager {
 			for (const member of batch.members) {
 				this.writeColor(member);
 				// The copy can have changed the batch key of its members. The
-				// next update checks them.
+				// next update checks them. Inside `refreshMaterials` the member
+				// did not move (see `markNode`).
+				if (this._materialOnlyDepth > 0) {
+					if (!this._touched.has(member.node.id))
+						this._currentIds.add(member.node.id);
+				} else if (this._currentIds.size > 0)
+					this._currentIds.delete(member.node.id);
 				this._touched.set(member.node.id, member.node);
 			}
 		}
@@ -372,12 +411,24 @@ export class MaterialBatchManager {
 			this.applyMember(member);
 			// A change other than the color moved the member out of its
 			// batch, or can bring it back. The next update decides.
+			if (this._materialOnlyDepth > 0) {
+				if (!this._touched.has(member.node.id))
+					this._currentIds.add(member.node.id);
+			} else if (this._currentIds.size > 0)
+				this._currentIds.delete(member.node.id);
 			this._touched.set(member.node.id, member.node);
 			return;
 		}
 		if (object instanceof THREE.Mesh || object instanceof THREE.Line) {
 			const lone = this._lone.get(object);
-			if (lone) this._touched.set(lone.node.id, lone.node);
+			if (lone) {
+				if (this._materialOnlyDepth > 0) {
+					if (!this._touched.has(lone.node.id))
+						this._currentIds.add(lone.node.id);
+				} else if (this._currentIds.size > 0)
+					this._currentIds.delete(lone.node.id);
+				this._touched.set(lone.node.id, lone.node);
+			}
 		}
 	}
 
@@ -410,6 +461,7 @@ export class MaterialBatchManager {
 		this._loneByKey.clear();
 		this._orphans.clear();
 		this._touched.clear();
+		this._currentIds.clear();
 		for (const token of this._listeners)
 			this._eventEngine.removeListener(token);
 		this._listeners.length = 0;
@@ -455,7 +507,7 @@ export class MaterialBatchManager {
 	 * frame, so others that read a matrix after an update (picking, anchors)
 	 * need it as well.
 	 */
-	private freshenMatrices(nodes: ITreeNode[]): void {
+	private freshenMatrices(nodes: ITreeNode[], current: Set<string>): void {
 		const done = new Set<THREE.Object3D>();
 		const fresh = (object: THREE.Object3D) => {
 			if (done.has(object)) return;
@@ -464,6 +516,8 @@ export class MaterialBatchManager {
 			object.updateWorldMatrix(false, false);
 		};
 		for (const node of nodes) {
+			// A material-only refresh did not move it.
+			if (current.size > 0 && current.has(node.id)) continue;
 			const converted = node.convertedObject[this._renderingEngine.id] as
 				| THREE.Object3D
 				| undefined;
@@ -526,6 +580,9 @@ export class MaterialBatchManager {
 		for (const child of converted.children) {
 			if (
 				child.userData.SDtype === SD_DATA_TYPE.GEOMETRY &&
+				// an instancing placeholder first: it is never batched, and
+				// a scene of instances has one per node
+				child.userData.isInstanced !== true &&
 				child.userData.SDid === geometry.id &&
 				child.userData.SDversion === geometry.version &&
 				// A removed node keeps its meshes, and its data still points at them.
@@ -534,8 +591,7 @@ export class MaterialBatchManager {
 					!(child instanceof THREE.InstancedMesh) &&
 					!(child instanceof THREE.SkinnedMesh)) ||
 					// Line, LineSegments and LineLoop. Points are not lines.
-					child instanceof THREE.Line) &&
-				child.userData.isInstanced !== true
+					child instanceof THREE.Line)
 			)
 				return child;
 		}
@@ -1322,7 +1378,8 @@ export class MaterialBatchManager {
 	}
 
 	private mirrored(mesh: THREE.Object3D): boolean {
-		if (!this._worldMatricesFresh) mesh.updateWorldMatrix(true, false);
+		if (!this._worldMatricesFresh && this._materialOnlyDepth === 0)
+			mesh.updateWorldMatrix(true, false);
 		return mesh.matrixWorld.determinant() < 0;
 	}
 
@@ -1336,6 +1393,8 @@ export class MaterialBatchManager {
 	}
 
 	private writeMatrix(member: BatchMember): void {
+		// A material-only refresh leaves the matrix as it is.
+		if (this._materialOnlyDepth > 0) return;
 		if (!this._worldMatricesFresh)
 			member.mesh.updateWorldMatrix(true, false);
 		this._matrix.copy(member.mesh.matrixWorld);

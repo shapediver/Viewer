@@ -195,6 +195,17 @@ describe("settings V7.2", () => {
 		expect(() => validate(newer, "7.2")).not.toThrow();
 	});
 
+	it("validate - renderScaleFilter accepts bilinear, bicubic and sharp", () => {
+		for (const filter of ["bilinear", "bicubic", "sharp"] as const) {
+			const settings = createSettingsV7_2();
+			settings.rendering.renderScaleFilter = filter;
+			expect(() => validate(settings, "7.2")).not.toThrow();
+		}
+		const settings = createSettingsV7_2();
+		(settings.rendering as any).renderScaleFilter = "lanczos";
+		expect(() => validate(settings, "7.2")).toThrow();
+	});
+
 	it("validate - invalid HBAO mode fails", () => {
 		const settings = createSettingsV7_2();
 		(settings.postprocessing.effects[0].properties as any).mode = "invalid";
@@ -807,6 +818,18 @@ describe("settings V7.2", () => {
 		expect(converted.rendering.renderScaleFilter).toBe("bicubic");
 		expect(converted.rendering.renderScaleWhileMovingMin).toBe(0.4);
 		expect(converted.rendering.settleReflectionsOverFrames).toBe(true);
+		const sharp = <ISettingsV7_2>JSON.parse(
+			JSON.stringify({
+				...roundTripped,
+				rendering: {
+					...roundTripped.rendering,
+					renderScaleFilter: "sharp",
+				},
+			}),
+		);
+		const convertedSharp = <ISettingsV7_2>convert(sharp, "7.2");
+		expect(() => validate(convertedSharp, "7.2")).not.toThrow();
+		expect(convertedSharp.rendering.renderScaleFilter).toBe("sharp");
 		expect(converted.rendering.maximumRenderingSize).toStrictEqual({
 			width: 2560,
 			height: 1440,
