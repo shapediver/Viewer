@@ -9,6 +9,7 @@ import * as THREE from "three";
 import {SDObject, SD_DATA_TYPE} from "../../objects/SDObject";
 import {RenderingEngine} from "../../RenderingEngine";
 import {ThreejsData} from "../../types/ThreejsData";
+import type {InstanceGroupManager} from "../InstanceGroupManager";
 
 export const removeData = (
 	renderingEngine: RenderingEngine,
@@ -186,36 +187,73 @@ export const assignBoundingBox = (
 	data: ITreeNodeData,
 	renderingEngineId: string,
 	convertedObjectData: THREE.Object3D,
+	worldMatrix: mat4,
+	instanceGroupManager?: InstanceGroupManager,
 ) => {
 	// assign the bb
 	if (data instanceof GeometryData) {
 		const geometry = data as GeometryData;
-		// Baked-transform occurrences share the source geometry and position
-		// it via an offset: their bounds use worldMatrix * offset.
-		let boundsMatrix: mat4 = node.worldMatrix;
-		if (geometry.instanceOffsetMatrix)
-			boundsMatrix = mat4.multiply(
-				mat4.create(),
-				node.worldMatrix,
-				geometry.instanceOffsetMatrix as unknown as mat4,
-			);
 
-		let bb: IBox;
-		if (!geometry.boundingBox.isEmpty()) {
-			bb = geometry.boundingBox.clone().applyMatrix(boundsMatrix);
-		} else {
-			const clone = convertedObjectData.clone();
-			clone.matrix.identity();
-			clone.matrixWorld.identity();
-			clone.position.set(0, 0, 0);
-			clone.scale.set(1, 1, 1);
-			clone.quaternion.set(0, 0, 0, 1);
-			clone.applyMatrix4(new THREE.Matrix4().fromArray(boundsMatrix));
-			const threeBox = new THREE.Box3().setFromObject(clone, true);
-			bb = new Box(
-				vec3.fromValues(threeBox.min.x, threeBox.min.y, threeBox.min.z),
-				vec3.fromValues(threeBox.max.x, threeBox.max.y, threeBox.max.z),
-			);
+		let bb: IBox | undefined;
+		const localBox = geometry.boundingBox;
+		// An instanced occurrence reuses the box made with its slot.
+		if (
+			instanceGroupManager &&
+			convertedObjectData.userData.isInstanced &&
+			!localBox.isEmpty()
+		) {
+			const instanceKey = convertedObjectData.userData.instanceNodeKey as
+				| string
+				| undefined;
+			const box = instanceKey
+				? instanceGroupManager.getOccurrenceBox(
+						node,
+						instanceKey,
+						worldMatrix,
+						localBox,
+					)
+				: undefined;
+			if (box)
+				bb = new Box(
+					vec3.fromValues(box.min.x, box.min.y, box.min.z),
+					vec3.fromValues(box.max.x, box.max.y, box.max.z),
+				);
+		}
+
+		if (!bb) {
+			// Baked-transform occurrences share the source geometry and
+			// position it via an offset: their bounds use worldMatrix * offset.
+			let boundsMatrix: mat4 = worldMatrix;
+			if (geometry.instanceOffsetMatrix)
+				boundsMatrix = mat4.multiply(
+					mat4.create(),
+					worldMatrix,
+					geometry.instanceOffsetMatrix as unknown as mat4,
+				);
+			if (!geometry.boundingBox.isEmpty()) {
+				bb = geometry.boundingBox.clone().applyMatrix(boundsMatrix);
+			} else {
+				const clone = convertedObjectData.clone();
+				clone.matrix.identity();
+				clone.matrixWorld.identity();
+				clone.position.set(0, 0, 0);
+				clone.scale.set(1, 1, 1);
+				clone.quaternion.set(0, 0, 0, 1);
+				clone.applyMatrix4(new THREE.Matrix4().fromArray(boundsMatrix));
+				const threeBox = new THREE.Box3().setFromObject(clone, true);
+				bb = new Box(
+					vec3.fromValues(
+						threeBox.min.x,
+						threeBox.min.y,
+						threeBox.min.z,
+					),
+					vec3.fromValues(
+						threeBox.max.x,
+						threeBox.max.y,
+						threeBox.max.z,
+					),
+				);
+			}
 		}
 
 		// adjust the general BB

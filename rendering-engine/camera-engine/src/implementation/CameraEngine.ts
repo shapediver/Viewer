@@ -745,23 +745,34 @@ export class CameraEngine implements ICameraEngine {
 	 */
 	private searchForNewCameras(changes?: ISceneChanges) {
 		const addCameras = (node: ITreeNode) => {
-			for (let i = 0; i < node.data.length; i++)
+			const data = node.data;
+			for (let i = 0; i < data.length; i++)
 				if (
-					node.data[i] instanceof AbstractCamera &&
-					!this._cameras[node.data[i].id]
+					data[i] instanceof AbstractCamera &&
+					!this._cameras[data[i].id]
 				) {
-					const camera = <AbstractCamera>node.data[i];
+					const camera = <AbstractCamera>data[i];
 					if (camera.viewportId === this._renderingEngine.id)
 						this._cameras[camera.id] = camera;
 				}
 		};
 		if (changes) {
+			// Nodes found below the root: the walk of a node up to the root
+			// stops at one, instead of going all the way per node.
+			const attached = new Set<ITreeNode>([this._tree.root]);
+			const walked: ITreeNode[] = [];
 			for (const node of changes.nodes) {
 				// A node of the update that was removed since is not a source
 				// of cameras.
-				let top: ITreeNode = node;
-				while (top.parent) top = top.parent;
-				if (top === this._tree.root) addCameras(node);
+				walked.length = 0;
+				let current: ITreeNode | undefined = node;
+				while (current && !attached.has(current)) {
+					walked.push(current);
+					current = current.parent;
+				}
+				if (!current) continue;
+				for (const below of walked) attached.add(below);
+				addCameras(node);
 			}
 		} else if (this._searchedEditCount !== currentEditCount()) {
 			// No node was edited since the last search: nothing new.

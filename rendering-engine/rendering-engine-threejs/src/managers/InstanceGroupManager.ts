@@ -1,8 +1,15 @@
+import {type IBox} from "@shapediver/viewer.shared.math";
 import {GeometryData, ITreeNode} from "@shapediver/viewer.shared.node-tree";
 import {RENDERER_TYPE} from "@shapediver/viewer.shared.types";
 import * as THREE from "three";
 import {GemMaterial} from "../materials/GemMaterial";
 import {RenderingEngine} from "../RenderingEngine";
+import {
+	composeInstanceMatrix,
+	InstanceColorCache,
+	sameMatrix,
+	transformBox,
+} from "./instanceGroup/InstanceGroupUtils";
 
 interface InstanceGroup {
 	groupKey: string;
@@ -25,6 +32,13 @@ interface InstanceGroup {
 	// Offset of a baked-transform occurrence relative to the shared geometry;
 	// the rendered instance matrix is worldMatrix * offset.
 	nodeOffsets: Map<string, THREE.Matrix4>; // nodeId → offset
+	// World matrix of an occurrence with an offset, as its slot was composed
+	// from it (without an offset it is the slot matrix itself).
+	nodeWorlds: Map<string, Float32Array>; // nodeId → world matrix
+	// World box of each occurrence (geometry box times the slot matrix),
+	// made each time the slot matrix is set (once per pass) and used for the
+	// group bounds and the node's bounding box.
+	nodeBoxes: Map<string, THREE.Box3>; // nodeId → box
 
 	// Effects each node participates in.
 	nodeEffects: Map<string, Set<string>>; // nodeId → effect keys
@@ -78,6 +92,15 @@ const MAX_UPLOAD_RANGES = 64;
 const GROW_BOX = new THREE.Box3();
 const GROW_MATRIX = new THREE.Matrix4();
 const GROW_SPHERE = new THREE.Sphere();
+/** Scratch box of the group box (the union of the occurrence boxes). */
+const UNION_BOX = new THREE.Box3();
+/** Scratch colour of the slot colours written with `setColorAt`. */
+const SLOT_COLOR = new THREE.Color();
+/** Relative tolerance of a data box against the drawn geometry's box. */
+const BOX_TOLERANCE = 1e-6;
+
+/** The colour cache holds at most this many distinct colours. */
+const MAX_CACHED_COLORS = 256;
 
 /**
  * Manages GPU-instanced meshes and their per-instance operations.
@@ -120,6 +143,10 @@ export class InstanceGroupManager {
 	// Material overrides address registrations by their GeometryData id.
 	private readonly _nodeKeysByGeometry = new Map<string, Set<string>>(); // geometryId → nodeIds
 	private readonly _geometryIdByNodeKey = new Map<string, string>(); // nodeId → geometryId
+	// Occurrences registered or refreshed in the scene pass that runs: the
+	// pass does not refresh them a second time (SS-10782).
+	private readonly _passKeys = new Set<string>();
+	private readonly _colorCache: InstanceColorCache;
 
 	/**
 	 * SceneTreeManager batches instantiable geometry here by default. Set to
@@ -136,6 +163,12 @@ export class InstanceGroupManager {
 	constructor(private readonly _renderingEngine: RenderingEngine) {
 		this.instancedRoot.matrixAutoUpdate = false;
 		this.instancedRoot.name = "instancedRoot";
+		// A miss converts through createThreeJsColor, which also registers
+		// the colour for the colour adjustment.
+		this._colorCache = new InstanceColorCache(
+			(color) => this._renderingEngine.createThreeJsColor(color),
+			MAX_CACHED_COLORS,
+		);
 	}
 
 	// #endregion Constructors (1)
@@ -152,9 +185,9 @@ export class InstanceGroupManager {
 		geometry: GeometryData,
 		bufferGeometry: THREE.BufferGeometry,
 		material: THREE.Material | undefined,
+		groupKey: string = this.getGroupKey(geometry),
 	): THREE.InstancedMesh {
 		const instanceHash = geometry.instanceHash!;
-		const groupKey = this._getGroupKey(geometry);
 		let group = this._groups.get(groupKey);
 
 		if (!group) {
@@ -194,6 +227,8 @@ export class InstanceGroupManager {
 				nodeRefs: new Map(),
 				nodeGeometries: new Map(),
 				nodeOffsets: new Map(),
+				nodeWorlds: new Map(),
+				nodeBoxes: new Map(),
 				nodeEffects: new Map(),
 				nodeEffectMeshKeys: new Map(),
 				materialOverrides: new Map(),
@@ -211,48 +246,60 @@ export class InstanceGroupManager {
 			);
 		}
 
-		const nodeId = this._getNodeKey(node, geometry.id);
+		const geometryId = geometry.id;
+		const treeNodeId = node.id;
+		const nodeId = `${treeNodeId}:${geometryId}`;
 
 		// If already registered, refresh matrix and color (re-load scenario;
 		// in attribute mode a re-load carries a new attribute color)
 		if (this._nodeToHash.has(nodeId)) {
 			this._refreshNodeMatrix(group, node, nodeId);
 			this._setNodeColor(group, nodeId, this._computeNodeColor(geometry));
+			this._notePass(nodeId);
 			return group.defaultMesh;
 		}
 
 		this._nodeToHash.set(nodeId, groupKey);
-		let treeNodeKeys = this._nodeKeysByTreeNode.get(node.id);
+		let treeNodeKeys = this._nodeKeysByTreeNode.get(treeNodeId);
 		if (!treeNodeKeys) {
 			treeNodeKeys = new Set();
-			this._nodeKeysByTreeNode.set(node.id, treeNodeKeys);
+			this._nodeKeysByTreeNode.set(treeNodeId, treeNodeKeys);
 		}
 		treeNodeKeys.add(nodeId);
-		let geometryKeys = this._nodeKeysByGeometry.get(geometry.id);
+		let geometryKeys = this._nodeKeysByGeometry.get(geometryId);
 		if (!geometryKeys) {
 			geometryKeys = new Set();
-			this._nodeKeysByGeometry.set(geometry.id, geometryKeys);
+			this._nodeKeysByGeometry.set(geometryId, geometryKeys);
 		}
 		geometryKeys.add(nodeId);
-		this._geometryIdByNodeKey.set(nodeId, geometry.id);
+		this._geometryIdByNodeKey.set(nodeId, geometryId);
+		const materialData = geometry.material;
+		const attributes =
+			this._renderingEngine.type === RENDERER_TYPE.ATTRIBUTES;
 		group.nodeSourceMaterialIds.set(
 			nodeId,
-			this._renderingEngine.type === RENDERER_TYPE.ATTRIBUTES
-				? (geometry.attributeMaterial?.id ?? geometry.material?.id)
-				: geometry.material?.id,
+			attributes
+				? (geometry.attributeMaterial?.id ?? materialData?.id)
+				: materialData?.id,
 		);
 		group.nodeRefs.set(nodeId, node);
 		group.nodeGeometries.set(nodeId, geometry);
-		if (geometry.instanceOffsetMatrix)
+		const offsetMatrix = geometry.instanceOffsetMatrix;
+		if (offsetMatrix)
 			group.nodeOffsets.set(
 				nodeId,
-				new THREE.Matrix4().fromArray(geometry.instanceOffsetMatrix),
+				new THREE.Matrix4().fromArray(offsetMatrix),
 			);
 
-		const rgb = this._computeNodeColor(geometry);
+		const rgb = this._computeNodeColor(geometry, attributes);
 
-		const matrix = this._composeInstanceMatrix(group, node, nodeId);
+		const matrix = this._composeInstanceMatrix(
+			group,
+			nodeId,
+			this._worldMatrixOf(node),
+		);
 		group.nodeMatrices.set(nodeId, matrix);
+		const box = this._storeBox(group, nodeId, matrix);
 		group.nodeColors.set(nodeId, rgb);
 		group.nodeVisible.set(nodeId, true);
 
@@ -262,14 +309,8 @@ export class InstanceGroupManager {
 		}
 
 		const idx = group.count;
-		const tempMatrix = new THREE.Matrix4();
-		tempMatrix.fromArray(matrix);
-		group.defaultMesh.setMatrixAt(idx, tempMatrix);
-
-		group.defaultMesh.setColorAt(
-			idx,
-			new THREE.Color().setRGB(rgb[0], rgb[1], rgb[2]),
-		);
+		this._setSlotMatrix(group.defaultMesh, idx, matrix);
+		this._setSlotColor(group.defaultMesh, idx, rgb);
 
 		group.nodeToIndex.set(nodeId, idx);
 		group.indexToNode.set(idx, node);
@@ -282,7 +323,8 @@ export class InstanceGroupManager {
 		if (group.defaultMesh.instanceColor)
 			uploadSlot(group.defaultMesh.instanceColor, idx);
 
-		this._growBounds(group, group.defaultMesh, matrix);
+		this._growBounds(group, group.defaultMesh, matrix, box);
+		this._notePass(nodeId);
 		return group.defaultMesh;
 	}
 
@@ -314,6 +356,8 @@ export class InstanceGroupManager {
 		group.nodeRefs.delete(nodeId);
 		group.nodeGeometries.delete(nodeId);
 		group.nodeOffsets.delete(nodeId);
+		group.nodeWorlds.delete(nodeId);
+		group.nodeBoxes.delete(nodeId);
 		group.materialOverrides.delete(nodeId);
 		group.nodeSourceMaterialIds.delete(nodeId);
 		this._nodeToHash.delete(nodeId);
@@ -417,9 +461,13 @@ export class InstanceGroupManager {
 		return this._getNodeKeys(nodeId).length > 0;
 	}
 
-	/** Refresh the transform of an already registered instance. */
+	/**
+	 * Refresh the transform of an already registered instance. An occurrence
+	 * registered or refreshed in the pass that runs is left as it is.
+	 */
 	public updateNode(node: ITreeNode): void {
-		for (const nodeId of this._getNodeKeys(node.id)) {
+		for (const nodeId of this._nodeKeysByTreeNode.get(node.id) ?? []) {
+			if (this._passKeys.has(nodeId)) continue;
 			const instanceHash = this._nodeToHash.get(nodeId);
 			const group = instanceHash
 				? this._groups.get(instanceHash)
@@ -638,10 +686,12 @@ export class InstanceGroupManager {
 	public getDefaultMesh(
 		instanceHash: string | undefined,
 		geometry?: GeometryData,
+		groupKey?: string,
 	): THREE.InstancedMesh | undefined {
 		if (!instanceHash) return;
 		if (geometry)
-			return this._groups.get(this._getGroupKey(geometry))?.defaultMesh;
+			return this._groups.get(groupKey ?? this.getGroupKey(geometry))
+				?.defaultMesh;
 		return [...this._groups.values()].find(
 			(group) => group.instanceHash === instanceHash,
 		)?.defaultMesh;
@@ -737,6 +787,46 @@ export class InstanceGroupManager {
 		this._boundsDirtyGroups.clear();
 		this._boundsDirtyMeshes.clear();
 		this._looseGroups.clear();
+		this._passKeys.clear();
+		this._colorCache.clear();
+	}
+
+	/**
+	 * The scene pass ended: the occurrences it registered or refreshed are
+	 * refreshed again by the next pass.
+	 */
+	public endPass(): void {
+		this._passKeys.clear();
+	}
+
+	/**
+	 * The world box of an occurrence, made with its slot. `world` is the node's
+	 * world matrix of this pass: when the slot was composed from another one
+	 * (the node moved after it was registered), the slot is refreshed now.
+	 * Returns undefined for an occurrence without a box. Do not keep the box.
+	 */
+	public getOccurrenceBox(
+		node: ITreeNode,
+		nodeKey: string,
+		world: ArrayLike<number>,
+		localBox: IBox,
+	): THREE.Box3 | undefined {
+		const instanceHash = this._nodeToHash.get(nodeKey);
+		const group = instanceHash ? this._groups.get(instanceHash) : undefined;
+		const box = group?.nodeBoxes.get(nodeKey);
+		if (!group || !box) return;
+		// The slot box is made from the drawn geometry's box. The node's
+		// box comes from the data's box (the accessor's min and max), which
+		// can differ, for example for quantized positions: then the node
+		// keeps its own transform.
+		if (!this._sameLocalBox(localBox, group.defaultMesh.geometry)) return;
+		const composedFrom = group.nodeOffsets.has(nodeKey)
+			? group.nodeWorlds.get(nodeKey)
+			: group.nodeMatrices.get(nodeKey);
+		if (composedFrom && sameMatrix(composedFrom, world)) return box;
+		this._refreshNodeMatrix(group, node, nodeKey, world);
+		this._notePass(nodeKey);
+		return group.nodeBoxes.get(nodeKey);
 	}
 
 	/**
@@ -761,7 +851,7 @@ export class InstanceGroupManager {
 			return;
 		for (const group of this._boundsDirtyGroups) {
 			this._looseGroups.delete(group);
-			this._updateMeshBounds(group.defaultMesh);
+			this._updateGroupBounds(group);
 			group.effectMeshes.forEach((mesh) => {
 				this._boundsDirtyMeshes.delete(mesh);
 				this._updateMeshBounds(mesh);
@@ -792,12 +882,14 @@ export class InstanceGroupManager {
 	 * Grows the bounds of `mesh` by one instance at `matrix` (local box times
 	 * the matrix, as the regular meshes), instead of a pass over the group.
 	 * The bounds may then be larger than needed, which is safe for culling
-	 * and the ray test.
+	 * and the ray test. `box` is the occurrence's box when it is known (it is
+	 * then not transformed again).
 	 */
 	private _growBounds(
 		group: InstanceGroup,
 		mesh: THREE.InstancedMesh,
 		matrix: ArrayLike<number>,
+		box?: THREE.Box3,
 	): void {
 		if (this._boundsDirtyGroups.has(group)) return;
 		const geometry = mesh.geometry;
@@ -811,11 +903,13 @@ export class InstanceGroupManager {
 			this._markBounds(group);
 			return;
 		}
-		const box = GROW_BOX.copy(geometry.boundingBox).applyMatrix4(
-			GROW_MATRIX.fromArray(matrix),
-		);
-		mesh.boundingBox.union(box);
-		mesh.boundingSphere.union(box.getBoundingSphere(GROW_SPHERE));
+		const grown =
+			box ??
+			GROW_BOX.copy(geometry.boundingBox).applyMatrix4(
+				GROW_MATRIX.fromArray(matrix),
+			);
+		mesh.boundingBox.union(grown);
+		mesh.boundingSphere.union(grown.getBoundingSphere(GROW_SPHERE));
 		this._loosen(group);
 	}
 
@@ -864,10 +958,6 @@ export class InstanceGroupManager {
 
 	// #region Private Methods (22)
 
-	private _getNodeKey(node: ITreeNode, geometryId: string): string {
-		return `${node.id}:${geometryId}`;
-	}
-
 	private _writeInstanceSlot(
 		mesh: THREE.InstancedMesh,
 		index: number,
@@ -898,10 +988,6 @@ export class InstanceGroupManager {
 	}
 
 	public getGroupKey(geometry: GeometryData): string {
-		return this._getGroupKey(geometry);
-	}
-
-	private _getGroupKey(geometry: GeometryData): string {
 		return [
 			geometry.instanceHash,
 			geometry.renderOrder,
@@ -918,14 +1004,139 @@ export class InstanceGroupManager {
 	 */
 	private _computeNodeColor(
 		geometry: GeometryData,
+		attributes = this._renderingEngine.type === RENDERER_TYPE.ATTRIBUTES,
 	): [number, number, number] {
-		const colorRaw =
-			this._renderingEngine.type === RENDERER_TYPE.ATTRIBUTES
-				? (geometry.attributeMaterial?.color ?? [255, 255, 255, 255])
-				: (geometry.material?.color ??
-					geometry.instanceColors[0] ?? [255, 255, 255, 255]);
-		const color = this._renderingEngine.createThreeJsColor(colorRaw);
-		return [color.r, color.g, color.b];
+		const colorRaw = attributes
+			? (geometry.attributeMaterial?.color ?? [255, 255, 255, 255])
+			: (geometry.material?.color ??
+				geometry.instanceColors[0] ?? [255, 255, 255, 255]);
+		// Converted once per distinct colour value (and colour adjustment).
+		return this._colorCache.get(
+			colorRaw,
+			this._renderingEngine.automaticColorAdjustment,
+		);
+	}
+
+	private _worldMatrixOf(node: ITreeNode): ArrayLike<number> {
+		return this._renderingEngine.sceneTreeManager.worldMatrixOf(node);
+	}
+
+	/** Notes an occurrence as registered or refreshed in the running pass. */
+	private _notePass(nodeId: string): void {
+		if (this._renderingEngine.sceneTreeManager.passActive)
+			this._passKeys.add(nodeId);
+	}
+
+	/**
+	 * Whether the data's local box equals the drawn geometry's box (within
+	 * float precision). Each occurrence's data holds its own copy of the
+	 * box, so this compares the six values (no calls per value).
+	 */
+	private _sameLocalBox(
+		localBox: IBox,
+		geometry: THREE.BufferGeometry,
+	): boolean {
+		const threeBox = geometry.boundingBox;
+		if (!threeBox) return false;
+		const min = localBox.min;
+		const max = localBox.max;
+		const tmin = threeBox.min;
+		const tmax = threeBox.max;
+		return (
+			Math.abs(min[0] - tmin.x) <=
+				BOX_TOLERANCE * (Math.abs(min[0]) + 1) &&
+			Math.abs(min[1] - tmin.y) <=
+				BOX_TOLERANCE * (Math.abs(min[1]) + 1) &&
+			Math.abs(min[2] - tmin.z) <=
+				BOX_TOLERANCE * (Math.abs(min[2]) + 1) &&
+			Math.abs(max[0] - tmax.x) <=
+				BOX_TOLERANCE * (Math.abs(max[0]) + 1) &&
+			Math.abs(max[1] - tmax.y) <=
+				BOX_TOLERANCE * (Math.abs(max[1]) + 1) &&
+			Math.abs(max[2] - tmax.z) <= BOX_TOLERANCE * (Math.abs(max[2]) + 1)
+		);
+	}
+
+	/**
+	 * Makes the world box of an occurrence from the geometry's box and its
+	 * slot matrix, reusing its `Box3`. Returns undefined when the geometry
+	 * has no box.
+	 */
+	private _storeBox(
+		group: InstanceGroup,
+		nodeId: string,
+		matrix: ArrayLike<number>,
+	): THREE.Box3 | undefined {
+		const geometry = group.defaultMesh.geometry;
+		if (!geometry.boundingBox) geometry.computeBoundingBox();
+		const local = geometry.boundingBox;
+		if (!local) {
+			group.nodeBoxes.delete(nodeId);
+			return;
+		}
+		let box = group.nodeBoxes.get(nodeId);
+		if (!box) {
+			box = new THREE.Box3();
+			group.nodeBoxes.set(nodeId, box);
+		}
+		return transformBox(box, local, matrix);
+	}
+
+	/** Writes a slot matrix of the default mesh (`setMatrixAt`'s write). */
+	private _setSlotMatrix(
+		mesh: THREE.InstancedMesh,
+		index: number,
+		matrix: ArrayLike<number>,
+	): void {
+		(mesh.instanceMatrix.array as Float32Array).set(matrix, index * 16);
+	}
+
+	/** Writes a slot colour (`setColorAt`'s write). */
+	private _setSlotColor(
+		mesh: THREE.InstancedMesh,
+		index: number,
+		rgb: [number, number, number],
+	): void {
+		if (!mesh.instanceColor) {
+			mesh.setColorAt(index, SLOT_COLOR.setRGB(rgb[0], rgb[1], rgb[2]));
+			return;
+		}
+		const array = mesh.instanceColor.array as Float32Array;
+		array[index * 3] = rgb[0];
+		array[index * 3 + 1] = rgb[1];
+		array[index * 3 + 2] = rgb[2];
+	}
+
+	/**
+	 * Makes the bounds of the group's default mesh exact. The box is the union
+	 * of the occurrence boxes, which is what `InstancedMesh.computeBoundingBox`
+	 * gives; with a hidden slot or a missing box three.js does the pass.
+	 */
+	private _updateGroupBounds(group: InstanceGroup): void {
+		const mesh = group.defaultMesh;
+		if (mesh.count === 0) return;
+		if (!mesh.geometry.boundingSphere)
+			mesh.geometry.computeBoundingSphere();
+		mesh.computeBoundingSphere();
+
+		const union = UNION_BOX.makeEmpty();
+		let complete = true;
+		for (let i = 0, count = mesh.count; i < count; i++) {
+			const key = group.indexToKey.get(i);
+			const box =
+				key === undefined ? undefined : group.nodeBoxes.get(key);
+			if (!box || group.nodeVisible.get(key!) === false) {
+				complete = false;
+				break;
+			}
+			union.union(box);
+		}
+		if (!complete) {
+			mesh.computeBoundingBox();
+			return;
+		}
+		if (!mesh.boundingBox) mesh.boundingBox = new THREE.Box3();
+		mesh.boundingBox.copy(union);
 	}
 
 	private _setNodeColor(
@@ -1053,39 +1264,52 @@ export class InstanceGroupManager {
 		uploadSlot(group.defaultMesh.instanceMatrix, newIdx);
 		if (group.defaultMesh.instanceColor)
 			uploadSlot(group.defaultMesh.instanceColor, newIdx);
-		this._growBounds(group, group.defaultMesh, matrix);
+		this._growBounds(
+			group,
+			group.defaultMesh,
+			matrix,
+			group.nodeVisible.get(nodeId) !== false
+				? group.nodeBoxes.get(nodeId)
+				: undefined,
+		);
 	}
 
-	/** worldMatrix, composed with the baked-transform offset when present. */
+	/**
+	 * The world matrix, composed with the baked-transform offset when
+	 * present. The world matrix of an occurrence with an offset is stored in
+	 * `nodeWorlds`.
+	 */
 	private _composeInstanceMatrix(
 		group: InstanceGroup,
-		node: ITreeNode,
 		nodeId: string,
+		world: ArrayLike<number>,
 	): Float32Array {
 		const offset = group.nodeOffsets.get(nodeId);
-		if (!offset) return new Float32Array(node.worldMatrix);
-		const composed = new THREE.Matrix4()
-			.fromArray(node.worldMatrix)
-			.multiply(offset);
-		return new Float32Array(composed.elements);
+		if (offset) group.nodeWorlds.set(nodeId, new Float32Array(world));
+		return composeInstanceMatrix(world, offset);
 	}
 
 	private _refreshNodeMatrix(
 		group: InstanceGroup,
 		node: ITreeNode,
 		nodeId: string,
+		world: ArrayLike<number> = this._worldMatrixOf(node),
 	): void {
-		const matrix = this._composeInstanceMatrix(group, node, nodeId);
+		const matrix = this._composeInstanceMatrix(group, nodeId, world);
 		group.nodeMatrices.set(nodeId, matrix);
+		const box = this._storeBox(group, nodeId, matrix);
 
 		const idx = group.nodeToIndex.get(nodeId);
 		if (idx !== undefined) {
 			const visibleMatrix = this._getVisibleMatrix(group, nodeId);
-			const tempMatrix = new THREE.Matrix4();
-			tempMatrix.fromArray(visibleMatrix);
-			group.defaultMesh.setMatrixAt(idx, tempMatrix);
+			this._setSlotMatrix(group.defaultMesh, idx, visibleMatrix);
 			uploadSlot(group.defaultMesh.instanceMatrix, idx);
-			this._growBounds(group, group.defaultMesh, visibleMatrix);
+			this._growBounds(
+				group,
+				group.defaultMesh,
+				visibleMatrix,
+				visibleMatrix === matrix ? box : undefined,
+			);
 		}
 
 		const effectMesh = this._getEffectMesh(group, nodeId);
