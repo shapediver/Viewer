@@ -947,6 +947,8 @@ export interface IViewportApi {
 	 * converted yet, when the callback returns a different matrix or none was applied before, or when GPU instancing
 	 * of an item would change. All given nodes do when `type` is not `RENDERER_TYPE.ATTRIBUTES`, when the renderer
 	 * type or GPU instancing changed and `update` has not run since, or when it is called during a viewport update.
+	 * Matrices are not read here: a transformation matrix changed in place, without the node's methods, is drawn after
+	 * the next {@link IViewportApi.updateNode}, {@link IViewportApi.updateNodes} or {@link IViewportApi.update}.
 	 * The material batches are reconciled once; nested calls reconcile at the outermost call.
 	 * Like {@link IViewportApi.updateNodes}, it ignores `suspendSceneUpdates`. Only this viewport is affected.
 	 *
