@@ -445,6 +445,18 @@ export class ContactShadow implements IEnvironmentGeometry {
 
 		depthMaterial.depthTest = false;
 		depthMaterial.depthWrite = false;
+		// SS-10489: keep the darkest value where casters overlap, whatever
+		// the draw order. The renderer sorts its draws, and the copies of an
+		// instanced mesh are drawn nearest to the main camera first, so the
+		// last draw would depend on the camera. The colour (black) is
+		// written as is, so it never depends on what the target holds.
+		depthMaterial.blending = THREE.CustomBlending;
+		depthMaterial.blendEquation = THREE.AddEquation;
+		depthMaterial.blendSrc = THREE.OneFactor;
+		depthMaterial.blendDst = THREE.ZeroFactor;
+		depthMaterial.blendEquationAlpha = THREE.MaxEquation;
+		depthMaterial.blendSrcAlpha = THREE.OneFactor;
+		depthMaterial.blendDstAlpha = THREE.OneFactor;
 
 		return depthMaterial;
 	}
