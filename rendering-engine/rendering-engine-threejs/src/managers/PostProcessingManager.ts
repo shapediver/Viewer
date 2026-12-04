@@ -111,7 +111,8 @@ export const resolveBloomBlendFunction = (
 /**
  * The SMAA/FXAA pass of the composer. While `skip` returns true it leaves the
  * buffers alone (the way {@link HdrAccumulationPass} does when inactive), so the
- * next pass reads the image the pass would have anti-aliased.
+ * next pass reads the image the pass would have anti-aliased. `prepare` runs
+ * before the pass draws.
  */
 class AntiAliasingPass extends EffectPass {
 	private _copyPass?: CopyPass;
@@ -120,6 +121,7 @@ class AntiAliasingPass extends EffectPass {
 		camera: THREE.Camera,
 		effect: Effect,
 		private readonly _skip: () => boolean,
+		private readonly _prepare?: () => void,
 	) {
 		super(camera, effect);
 	}
@@ -137,6 +139,7 @@ class AntiAliasingPass extends EffectPass {
 		stencilTest?: boolean,
 	): void {
 		if (!this._skip()) {
+			this._prepare?.();
 			this.needsSwap = true;
 			super.render(
 				renderer,
@@ -171,7 +174,13 @@ class AntiAliasingPass extends EffectPass {
  */
 export interface IPostProcessingDraws {
 	/** The full-screen passes, and whether each draws onto the canvas. */
-	passes: {scene: THREE.Scene; camera: THREE.Camera; toScreen: boolean}[];
+	passes: {
+		scene: THREE.Scene;
+		camera: THREE.Camera;
+		toScreen: boolean;
+		/** Other materials the pass draws with, compiled in its place. */
+		extra?: {pass: Pass; materials: THREE.Material[]};
+	}[];
 	/**
 	 * The ambient occlusion normal passes: each mesh with the material it
 	 * is drawn with, and the gems of the mask.
@@ -194,6 +203,9 @@ export interface IPostProcessingDraws {
  * metal that reflects metal.
  */
 const SSR_SETTLE_DRAWS = 5;
+
+/** SS-10796: the strength of the "sharp" filter's unsharp mask. */
+const SHARPNESS = 0.5;
 
 export class PostProcessingManager implements IManager {
 	// #region Properties (23)
@@ -252,6 +264,10 @@ export class PostProcessingManager implements IManager {
 	private _renderScale = 1;
 	/** SS-10762: whether the pass list ends with the bicubic upscale pass. */
 	private _hasUpscalePass = false;
+	/** SS-10796: the temporal pass the passes were built for. */
+	private _temporalMode: "off" | "taa" | "fade" = "off";
+	/** SS-10796: the frame being rendered is a single one (a screenshot). */
+	private _singleFrame = false;
 	private _refreshingInstancedEffectSelections = false;
 	private _sceneExtents = 0;
 	private _selectiveBloomManagers: {
@@ -476,10 +492,15 @@ export class PostProcessingManager implements IManager {
 		return this._temporalAntiAliasingPass !== undefined;
 	}
 
+	/** SS-10796: the fraction of the drawing buffer the frames render at. */
+	public get renderScale(): number {
+		return this._renderScale;
+	}
+
 	/**
 	 * Filters the frames rendered from now on over time, until
 	 * {@link endTemporalFrame}: "moving" for a frame of a moving camera (it is
-	 * jittered), "still" for a frame of the HDR mean after the camera stopped,
+	 * jittered, except in fade-only mode), "still" for a frame of the HDR mean after the camera stopped,
 	 * which is cross-faded from the filtered image until the mean holds
 	 * `fadeFrames` frames. The scene itself must not have moved.
 	 */
@@ -793,6 +814,7 @@ export class PostProcessingManager implements IManager {
 			this._temporalAntiAliasingPass = undefined;
 			// SS-10762: no passes are built, so none is the upscale pass
 			this._hasUpscalePass = false;
+			this._temporalMode = "off";
 			this._renderingEngine.materialLoader.setScreenSpaceAmbientOcclusion(
 				false,
 			);
@@ -1574,15 +1596,9 @@ export class PostProcessingManager implements IManager {
 		// needsDepthBlit. The SSAA pass doesn't set it, so enable it only when the
 		// background-masked bloom needs depth (enabling it always would change
 		// existing SSAA renders of other depth-based effects).
-		const temporalAntiAliasing =
-			this._systemInfo.isMobile === true
-				? this._temporalAntiAliasingMobile
-				: this._temporalAntiAliasing;
-		this._ssaaRenderPass!.needsDepthBlit =
-			this._ssrEffect !== undefined ||
-			this._effects.some(
-				(e) => e.effect instanceof BackgroundMaskedBloomEffect,
-			);
+		const temporalMode = this.temporalMode();
+		this._temporalMode = temporalMode;
+		this._ssaaRenderPass!.needsDepthBlit = this.wantsDepthBlit();
 
 		this._effectPasses = [];
 		/**
@@ -1681,12 +1697,11 @@ export class PostProcessingManager implements IManager {
 		// The filter reads the scene depth. With "ssaa" the composer only has
 		// it when something else asked for the depth copy above; asking for it
 		// here would change the settled image of other depth-based effects.
+		// SS-10796: without the option, a render scale below 1 with HDR
+		// accumulation of more than 1 frame still gets the pass in fade-only
+		// mode, which needs no depth.
 		this._temporalAntiAliasingPass = undefined;
-		if (
-			temporalAntiAliasing &&
-			(antiAliasingTechnique !== ANTI_ALIASING_TECHNIQUE.SSAA ||
-				this._ssaaRenderPass!.needsDepthBlit)
-		) {
+		if (temporalMode !== "off") {
 			const scenePass =
 				antiAliasingTechnique === ANTI_ALIASING_TECHNIQUE.SSAA
 					? this._ssaaRenderPass!
@@ -1699,6 +1714,7 @@ export class PostProcessingManager implements IManager {
 							? (this._hdrAccumulationPass?.count ?? 0)
 							: 0,
 					() => this._sceneExtents,
+					temporalMode === "fade",
 				);
 				this.addPassToEffectComposer(
 					pass,
@@ -1788,16 +1804,21 @@ export class PostProcessingManager implements IManager {
 
 		// SS-10762: with the bicubic filter, the last pass enlarges the
 		// smaller frames of a moving camera. At full size it only copies the
-		// image to the canvas.
+		// image to the canvas. SS-10796: with the "sharp" filter it also runs
+		// at full size while the sharpening fades out after a stop.
 		this._hasUpscalePass = this.wantsUpscalePass();
-		if (this._hasUpscalePass)
+		if (this._hasUpscalePass) {
+			const upscale = new BicubicUpscaleEffect();
 			this.addPassToEffectComposer(
 				new AntiAliasingPass(
 					this._renderingEngine.camera,
-					new BicubicUpscaleEffect(),
-					() => this._renderScale >= 1,
+					upscale,
+					() => this._renderScale >= 1 && this.sharpenWeight() <= 0,
+					() =>
+						(upscale.sharpness = SHARPNESS * this.sharpenWeight()),
 				),
 			);
+		}
 		// a pass is added at the size of the drawing buffer
 		if (this._renderScale < 1 && this._lastSize)
 			this.resize(this._lastSize.width, this._lastSize.height);
@@ -1846,7 +1867,15 @@ export class PostProcessingManager implements IManager {
 				scene: THREE.Scene;
 				camera: THREE.Camera;
 			};
-			draws.passes.push({scene, camera, toScreen});
+			draws.passes.push({
+				scene,
+				camera,
+				toScreen,
+				extra:
+					pass instanceof TemporalAntiAliasingPass
+						? {pass, materials: pass.extraMaterials}
+						: undefined,
+			});
 		};
 		const addEffect = (effect: Effect) => {
 			if (effect instanceof AOEffect) {
@@ -2574,10 +2603,67 @@ export class PostProcessingManager implements IManager {
 	/** Whether the passes end with the bicubic upscale pass. */
 	private wantsUpscalePass(): boolean {
 		return (
-			this._renderingEngine.renderScaleFilter === "bicubic" &&
+			(this._renderingEngine.renderScaleFilter === "bicubic" ||
+				this._renderingEngine.renderScaleFilter === "sharp") &&
 			this._renderingEngine.renderScaleWhileMoving < 1 &&
 			!this._manualPostProcessing
 		);
+	}
+
+	/**
+	 * SS-10796: which temporal pass the chain wants: the filter ("taa"), only
+	 * the cross-fade after a stop ("fade", while the frames render smaller
+	 * than the drawing buffer without the filter), or none.
+	 */
+	private temporalMode(): "off" | "taa" | "fade" {
+		if (this._manualPostProcessing) return "off";
+		const mobile = this._systemInfo.isMobile === true;
+		const filter = mobile
+			? this._temporalAntiAliasingMobile
+			: this._temporalAntiAliasing;
+		// with "ssaa" the filter needs the depth copy of another effect
+		const filterBuildable =
+			(mobile
+				? this._antiAliasingTechniqueMobile
+				: this._antiAliasingTechnique) !==
+				ANTI_ALIASING_TECHNIQUE.SSAA || this.wantsDepthBlit();
+		if (filter && filterBuildable) return "taa";
+		// the cross-fade runs in the still frames of the HDR accumulation
+		const frames = mobile
+			? this._renderingEngine.accumulationFramesMobile
+			: this._renderingEngine.accumulationFrames;
+		return this._renderingEngine.renderScaleWhileMoving < 1 &&
+			this._hdrAccumulation &&
+			frames > 1 &&
+			this._composer?.inputBuffer.texture.type === THREE.HalfFloatType
+			? "fade"
+			: "off";
+	}
+
+	/** Whether the composer has to copy the scene depth for the effects. */
+	private wantsDepthBlit(): boolean {
+		return (
+			this._ssrEffect !== undefined ||
+			this._effects.some(
+				(e) => e.effect instanceof BackgroundMaskedBloomEffect,
+			)
+		);
+	}
+
+	/**
+	 * SS-10796: the share of the sharpening of the "sharp" filter the next
+	 * frame gets (0..1). Full below scale 1; at full size only while the frame
+	 * still shows the kept filtered image, fading out with the cross-fade to
+	 * the mean. Never for a screenshot.
+	 */
+	private sharpenWeight(): number {
+		if (
+			this._renderingEngine.renderScaleFilter !== "sharp" ||
+			this._singleFrame
+		)
+			return 0;
+		if (this._renderScale < 1) return 1;
+		return this._temporalAntiAliasingPass?.sharpenWeight ?? 0;
 	}
 
 	/**
@@ -2610,8 +2696,13 @@ export class PostProcessingManager implements IManager {
 		if (!this._composer) return;
 
 		// SS-10762: the bicubic pass is added or removed with the settings
-		if (this.wantsUpscalePass() !== this._hasUpscalePass)
+		// (SS-10796: and the temporal pass, which a scale below 1 needs)
+		if (
+			this.wantsUpscalePass() !== this._hasUpscalePass ||
+			this.temporalMode() !== this._temporalMode
+		)
 			this.changeEffectPass();
+		this._singleFrame = single;
 
 		// SS-10553: set on every frame, effects may have been added since
 		for (const e of this._effects)
@@ -2680,8 +2771,14 @@ export class PostProcessingManager implements IManager {
 		this._renderingEngine.renderer.setClearColor(currentClearColor);
 	}
 
-	public resize(width: number, height: number) {
+	/**
+	 * @param scaleOnly only the render scale changed, not the canvas
+	 * (SS-10796): the temporal pass keeps its image
+	 */
+	public resize(width: number, height: number, scaleOnly = false) {
 		if (!this._composer) return;
+
+		this._temporalAntiAliasingPass?.keepHistoryOnResize(scaleOnly);
 
 		// SS-10519: no compile is requested here. A shown viewport resizes
 		// inside the frame, where a compile would come too late; the

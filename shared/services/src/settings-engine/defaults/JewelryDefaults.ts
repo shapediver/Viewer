@@ -167,7 +167,7 @@ export const JewelryDefaults: () => ISettings = () => {
 			// of the pixels. 0.7 gives 45 f/s on a 4K head view where full
 			// size gives 24 f/s (measured on an NVIDIA Quadro T2000)
 			renderScaleWhileMoving: 0.7,
-			renderScaleFilter: "bilinear",
+			renderScaleFilter: "sharp",
 		},
 		session: {},
 		material: {

@@ -1625,13 +1625,15 @@ uniform vec3 sdvScreenAOColor;
 		const height = this._renderingEngine.renderer
 			? this._renderingEngine.renderer.getSize(new THREE.Vector2()).y
 			: 1080;
-		if (
-			height === this._height &&
-			p * (this._height / 1080) === this._pointSize
-		)
-			return;
+		// SS-10785: the frames render at a fraction of the drawing buffer (the
+		// render scale), the points shrink with them to keep their size on
+		// screen
+		const scale =
+			this._renderingEngine.postProcessingManager?.renderScale ?? 1;
+		const size = p * (height / 1080) * scale;
+		if (height === this._height && size === this._pointSize) return;
 		this._height = height;
-		this._pointSize = p * (this._height / 1080);
+		this._pointSize = size;
 
 		for (const cacheKey in this._materialCache) {
 			if (
@@ -1652,10 +1654,8 @@ uniform vec3 sdvScreenAOColor;
 						this._pointSize *
 						this._materialCache[cacheKey].material.userData
 							.customPointSize_0;
-					material.needsUpdate = true;
 				} else {
 					material.size_0 = this._pointSize;
-					material.needsUpdate = true;
 				}
 
 				if (
@@ -1668,10 +1668,8 @@ uniform vec3 sdvScreenAOColor;
 						this._pointSize *
 						this._materialCache[cacheKey].material.userData
 							.customPointSize_1;
-					material.needsUpdate = true;
 				} else {
 					material.size_1 = this._pointSize;
-					material.needsUpdate = true;
 				}
 
 				if (
@@ -1684,10 +1682,8 @@ uniform vec3 sdvScreenAOColor;
 						this._pointSize *
 						this._materialCache[cacheKey].material.userData
 							.customPointSize_2;
-					material.needsUpdate = true;
 				} else {
 					material.size_2 = this._pointSize;
-					material.needsUpdate = true;
 				}
 
 				if (
@@ -1700,10 +1696,8 @@ uniform vec3 sdvScreenAOColor;
 						this._pointSize *
 						this._materialCache[cacheKey].material.userData
 							.customPointSize_3;
-					material.needsUpdate = true;
 				} else {
 					material.size_3 = this._pointSize;
-					material.needsUpdate = true;
 				}
 
 				if (
@@ -1716,10 +1710,8 @@ uniform vec3 sdvScreenAOColor;
 						this._pointSize *
 						this._materialCache[cacheKey].material.userData
 							.customPointSize_4;
-					material.needsUpdate = true;
 				} else {
 					material.size_4 = this._pointSize;
-					material.needsUpdate = true;
 				}
 
 				if (
@@ -1732,10 +1724,8 @@ uniform vec3 sdvScreenAOColor;
 						this._pointSize *
 						this._materialCache[cacheKey].material.userData
 							.customPointSize_5;
-					material.needsUpdate = true;
 				} else {
 					material.size_5 = this._pointSize;
-					material.needsUpdate = true;
 				}
 
 				if (
@@ -1748,10 +1738,8 @@ uniform vec3 sdvScreenAOColor;
 						this._pointSize *
 						this._materialCache[cacheKey].material.userData
 							.customPointSize_6;
-					material.needsUpdate = true;
 				} else {
 					material.size_6 = this._pointSize;
-					material.needsUpdate = true;
 				}
 
 				if (
@@ -1764,10 +1752,8 @@ uniform vec3 sdvScreenAOColor;
 						this._pointSize *
 						this._materialCache[cacheKey].material.userData
 							.customPointSize_7;
-					material.needsUpdate = true;
 				} else {
 					material.size_7 = this._pointSize;
-					material.needsUpdate = true;
 				}
 			} else if (
 				this._materialCache[cacheKey].material instanceof
@@ -1787,10 +1773,8 @@ uniform vec3 sdvScreenAOColor;
 						this._pointSize *
 						this._materialCache[cacheKey].material.userData
 							.customPointSize;
-					material.needsUpdate = true;
 				} else {
 					material.size = this._pointSize;
-					material.needsUpdate = true;
 				}
 			}
 		}
@@ -2302,7 +2286,7 @@ uniform vec3 sdvScreenAOColor;
 
 				pointMaterialProperties.size =
 					materialData.size !== undefined
-						? materialData.size
+						? this._pointSize * materialData.size
 						: this._pointSize;
 				pointMaterialProperties.userData = {
 					customPointSizeEnabled: materialData.size !== undefined,

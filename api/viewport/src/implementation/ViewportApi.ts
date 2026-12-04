@@ -296,18 +296,18 @@ export class ViewportApi implements IViewportApi {
 		this.#applyUpdate("renderScaleWhileMoving");
 	}
 
-	public get renderScaleFilter(): "bilinear" | "bicubic" {
+	public get renderScaleFilter(): "bilinear" | "bicubic" | "sharp" {
 		return this.#renderingEngine.renderScaleFilter;
 	}
 
-	public set renderScaleFilter(value: "bilinear" | "bicubic") {
+	public set renderScaleFilter(value: "bilinear" | "bicubic" | "sharp") {
 		const scope = "renderScaleFilter";
 		this.#inputValidator.validateAndError(
 			`ViewportApi.${scope}`,
 			value,
 			"enum",
 			true,
-			["bilinear", "bicubic"],
+			["bilinear", "bicubic", "sharp"],
 		);
 		this.#renderingEngine.renderScaleFilter = value;
 		this.#logger.debug(

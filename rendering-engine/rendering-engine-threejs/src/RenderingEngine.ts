@@ -173,7 +173,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	private _accumulationMode: "display" | "hdr" = "display";
 	private _ambientOcclusionWhileMoving: boolean = true;
 	private _renderScaleWhileMoving: number = 1;
-	private _renderScaleFilter: "bilinear" | "bicubic" = "bilinear";
+	private _renderScaleFilter: "bilinear" | "bicubic" | "sharp" = "bilinear";
 	private _arRotation: vec3 = vec3.create();
 	private _arScale: vec3 = vec3.fromValues(1, 1, 1);
 	private _arTranslation: vec3 = vec3.create();
@@ -428,12 +428,17 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 		this._renderScaleWhileMoving = value;
 	}
 
-	/** How the smaller frames of {@link renderScaleWhileMoving} are enlarged. */
-	public get renderScaleFilter(): "bilinear" | "bicubic" {
+	/**
+	 * How the smaller frames of {@link renderScaleWhileMoving} are enlarged:
+	 * "bicubic" with a Catmull-Rom filter, "sharp" with that filter and a
+	 * sharpening that ends at the stop, or fades out with HDR accumulation of
+	 * more than 1 frame (SS-10796).
+	 */
+	public get renderScaleFilter(): "bilinear" | "bicubic" | "sharp" {
 		return this._renderScaleFilter;
 	}
 
-	public set renderScaleFilter(value: "bilinear" | "bicubic") {
+	public set renderScaleFilter(value: "bilinear" | "bicubic" | "sharp") {
 		this._renderScaleFilter = value;
 	}
 
