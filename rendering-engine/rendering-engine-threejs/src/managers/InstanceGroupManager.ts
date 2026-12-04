@@ -892,11 +892,16 @@ export class InstanceGroupManager {
 			: undefined;
 		for (const group of this._groups.values()) {
 			const mesh = group.defaultMesh;
+			const material = mesh.material as THREE.Material;
+			// Without a depth test or depth write the last drawn copy wins:
+			// the order would decide the picture, so keep the slot order.
 			if (
 				group.count < 2 ||
 				!mesh.visible ||
 				!mesh.boundingSphere ||
-				(mesh.material as THREE.Material).transparent
+				material.transparent ||
+				!material.depthTest ||
+				!material.depthWrite
 			)
 				continue;
 			const direction = forward

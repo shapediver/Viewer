@@ -335,6 +335,15 @@ describe("InstanceGroupManager.updateDepthOrder", () => {
 		expect(transparent.manager.depthOrderSorts).toBe(0);
 		expect(slotXs(transparent.mesh)).toEqual([-5, -3, -1, 1, 3, 5]);
 
+		// without a depth test or depth write the last copy drawn wins:
+		// the slot order stays as it is
+		for (const depthOff of [{depthTest: false}, {depthWrite: false}]) {
+			const group = createGroup(6, new THREE.MeshBasicMaterial(depthOff));
+			group.manager.updateDepthOrder(cameraAt(100, 0, 0));
+			expect(group.manager.depthOrderSorts).toBe(0);
+			expect(slotXs(group.mesh)).toEqual([-5, -3, -1, 1, 3, 5]);
+		}
+
 		const off = createGroup();
 		off.manager.depthOrder = false;
 		off.manager.updateDepthOrder(cameraAt(100, 0, 0));

@@ -454,3 +454,231 @@ test("SS-10489 picking and hiding find the same instance after a sort", async ({
 	expect(result.after, text).toEqual(result.before);
 	expect(result.hidden, text).toEqual(result.before.slice(1));
 });
+
+type Caster = {name: string; low: boolean};
+
+/**
+ * Opens a scene with a contact shadow and the given casters: a 2x2 box on
+ * the ground (`low`) or the same box 1.5 higher, plus a fixed anchor box
+ * off to the side, so the scene bounds (and with them the shadow camera)
+ * are the same in every scene. Returns the shadow value (alpha, 0-255)
+ * and the largest colour channel under the casters, read from the
+ * contact-shadow target right after the casters were drawn into it
+ * (before the blur).
+ */
+async function contactShadowValue(
+	page: Page,
+	casters: Caster[],
+	options: {instanced: boolean; eye: number[]},
+): Promise<{
+	alpha: number;
+	colour: number;
+	instanced: number;
+	batched: number;
+}> {
+	await open(page);
+	return page.evaluate(
+		async ({casters, options}) => {
+			const perf = (window as any).__perf;
+			const SDV = (window as any).SDV;
+			await perf.create({shadows: false, contactShadow: true});
+			// light enough that no caster saturates: a blend that darkens
+			// overlaps (additive, alpha over) would show
+			perf.viewport.contactShadowDarkness = 0.5;
+			// a white canvas background: the shadow must still be black
+			perf.viewport.clearColor = "#ffffff";
+			const material = new SDV.MaterialStandardData({
+				color: "#cccccc",
+				side: SDV.MATERIAL_SIDE.FRONT,
+			});
+			const anchor = perf.boxGeometry([5, 5, 0], [5.5, 5.5, 2]);
+			anchor.material = material;
+			const anchorNode = new SDV.TreeNode("anchor");
+			anchorNode.addData(anchor);
+			SDV.sceneTree.root.addChild(anchorNode);
+			const primitive = perf.boxGeometry(
+				[-1, -1, 0],
+				[1, 1, 0.5],
+			).primitive;
+			for (const caster of casters) {
+				const lift = caster.low ? 0 : 1.5;
+				const node = new SDV.TreeNode(caster.name);
+				if (options.instanced) {
+					const geometry = new SDV.GeometryData(
+						primitive,
+						SDV.PRIMITIVE_MODE.TRIANGLES,
+					);
+					geometry.material = material;
+					geometry.instantiable = true;
+					geometry.instanceHash = "SS-10489-caster";
+					node.addData(geometry);
+					node.addTransformation({
+						id: caster.name,
+						matrix: [
+							1,
+							0,
+							0,
+							0,
+							0,
+							1,
+							0,
+							0,
+							0,
+							0,
+							1,
+							0,
+							0,
+							0,
+							lift,
+							1,
+						],
+					});
+				} else {
+					const geometry = perf.boxGeometry(
+						[-1, -1, lift],
+						[1, 1, lift + 0.5],
+					);
+					geometry.material = material;
+					node.addData(geometry);
+				}
+				SDV.sceneTree.root.addChild(node);
+			}
+			SDV.sceneTree.root.updateVersion();
+			perf.viewport.update();
+			perf.viewport.show = true;
+			await perf.nextFrame();
+			await perf.viewport.camera.set(options.eye, [0, 0, 1], {
+				duration: 0,
+			});
+
+			const renderer = perf.renderer;
+			const scene = perf.viewport.threeJsCoreObjects.scene;
+			const original = renderer.render;
+			let value = {alpha: -1, colour: -1};
+			renderer.render = (target: any, camera: any) => {
+				const result = original.call(renderer, target, camera);
+				const renderTarget = renderer.getRenderTarget();
+				if (
+					target !== scene ||
+					!camera.isOrthographicCamera ||
+					!renderTarget
+				)
+					return result;
+				// the caster centre (0, 0, 0.25) in the target's pixels
+				const view = camera.matrixWorldInverse.elements;
+				const projection = camera.projectionMatrix.elements;
+				const point = [0, 0, 0.25];
+				const eye = [0, 1, 2].map(
+					(row) =>
+						view[row] * point[0] +
+						view[4 + row] * point[1] +
+						view[8 + row] * point[2] +
+						view[12 + row],
+				);
+				const ndc = [0, 1].map(
+					(row) =>
+						projection[row] * eye[0] +
+						projection[4 + row] * eye[1] +
+						projection[8 + row] * eye[2] +
+						projection[12 + row],
+				);
+				const x = Math.round((ndc[0] * 0.5 + 0.5) * renderTarget.width);
+				const y = Math.round(
+					(ndc[1] * 0.5 + 0.5) * renderTarget.height,
+				);
+				const pixel = new Uint8Array(4);
+				renderer.readRenderTargetPixels(
+					renderTarget,
+					x,
+					y,
+					1,
+					1,
+					pixel,
+				);
+				value = {
+					alpha: pixel[3],
+					colour: Math.max(pixel[0], pixel[1], pixel[2]),
+				};
+				return result;
+			};
+			// two frames: the instances are sorted for this camera in the
+			// first, and the contact shadow is drawn again in each
+			for (let i = 0; i < 2; i++) {
+				perf.viewport.update();
+				await perf.nextFrame();
+			}
+			renderer.render = original;
+			// the two copies are one instanced mesh; separate boxes are one
+			// static batch, which keeps tree order
+			let instanced = 0;
+			let batched = 0;
+			scene.traverse((object: any) => {
+				if (object.isInstancedMesh && object.count === 2) instanced++;
+				if (object.isBatchedMesh) batched++;
+			});
+			return {...value, instanced, batched};
+		},
+		{casters, options},
+	);
+}
+
+test("SS-10489 the contact shadow keeps the darkest caster, whatever the draw order", async ({
+	page,
+}) => {
+	const above = [0, -8, 6];
+	const below = [0, -8, -6];
+	const low = {name: "low", low: true};
+	const high = {name: "high", low: false};
+	const separate = {instanced: false, eye: above};
+	// the shadow is black: the colour under a caster must be 0
+	const colours: number[] = [];
+	// [instanced meshes with 2 copies, static batches] per scene
+	const meshes: number[][] = [];
+	const shadow = async (
+		casters: Caster[],
+		options: {instanced: boolean; eye: number[]},
+	) => {
+		const value = await contactShadowValue(page, casters, options);
+		colours.push(value.colour);
+		if (casters.length === 2)
+			meshes.push([value.instanced, value.batched > 0 ? 1 : 0]);
+		return value.alpha;
+	};
+	const lowOnly = await shadow([low], separate);
+	const highOnly = await shadow([high], separate);
+	const values = {
+		lowOnly,
+		highOnly,
+		lowFirst: await shadow([low, high], separate),
+		highFirst: await shadow([high, low], separate),
+		// copies of one instanced mesh, drawn nearest to the main camera
+		// first: from below, the low copy is drawn first
+		instancedAbove: await shadow([low, high], {
+			instanced: true,
+			eye: above,
+		}),
+		instancedBelow: await shadow([low, high], {
+			instanced: true,
+			eye: below,
+		}),
+	};
+	const text = JSON.stringify({values, colours, meshes});
+	expect(colours, text).toEqual([0, 0, 0, 0, 0, 0]);
+	// separate boxes: one static batch (tree order); copies: one instanced
+	// mesh (the anchor box may be batched alone or not)
+	expect(
+		meshes.map((counts) => counts[0]),
+		text,
+	).toEqual([0, 0, 1, 1]);
+	expect(
+		meshes.slice(0, 2).map((counts) => counts[1]),
+		text,
+	).toEqual([1, 1]);
+	// the high box casts a lighter shadow than the low one
+	expect(values.highOnly, text).toBeGreaterThan(0);
+	expect(values.highOnly, text).toBeLessThan(values.lowOnly);
+	expect(values.lowFirst, text).toBe(lowOnly);
+	expect(values.highFirst, text).toBe(lowOnly);
+	expect(values.instancedAbove, text).toBe(lowOnly);
+	expect(values.instancedBelow, text).toBe(lowOnly);
+});
