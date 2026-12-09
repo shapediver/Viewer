@@ -1446,6 +1446,17 @@ export class RenderingManager implements IManager {
 	}
 
 	/**
+	 * SS-10805: an environment helper got a new drawable while the viewport is
+	 * hidden (the grid is rebuilt for the scene extents). The one that was
+	 * queued for a slice may have left the scene by then, so the new one is
+	 * compiled in the next frame, still before the viewport shows. A shown
+	 * viewport reuses the program of the old one.
+	 */
+	public replaceHiddenEnvironment(root: THREE.Object3D): void {
+		if (this._hidden) this.addHiddenEnvironment(root);
+	}
+
+	/**
 	 * Compiles the objects that {@link visibleCompileTargets} left out once
 	 * they are shown: the grid and ground plane, whose setters only change
 	 * the visibility, and scene objects an animation shows. Neither goes
