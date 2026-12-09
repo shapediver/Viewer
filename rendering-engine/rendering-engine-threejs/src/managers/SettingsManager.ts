@@ -21,6 +21,8 @@ import {
 	TONE_MAPPING,
 } from "@shapediver/viewer.shared.types";
 
+import {quat} from "gl-matrix";
+
 import {RenderingEngine} from "..";
 import {PostProcessingManager} from "./PostProcessingManager";
 
@@ -128,6 +130,7 @@ export class SettingsManager implements IManager {
 		// The gem options are set first and synchronously: gemTracing and
 		// gemNormalMapResolution only affect gems that are captured afterwards,
 		// and the scene is converted once the viewport is updated.
+		let applyGemEnvironmentMap: (() => void) | undefined;
 		if (sections.general) {
 			// TODO: drop the cast once the @shapediver/viewer.settings pin includes settings 7.2
 			// a missing or invalid value is the old look
@@ -142,6 +145,8 @@ export class SettingsManager implements IManager {
 				gemLighting?: unknown;
 				gemSceneRefraction?: unknown;
 				gemEnvironmentMapIntensity?: unknown;
+				gemEnvironmentMap?: unknown;
+				gemEnvironmentMapRotation?: unknown;
 				gemClampColor?: unknown;
 				gemTracing?: unknown;
 				gemNormalMapResolution?: unknown;
@@ -178,6 +183,32 @@ export class SettingsManager implements IManager {
 				material.gemEnvironmentMapIntensity >= 0
 					? material.gemEnvironmentMapIntensity
 					: 1;
+			// null or a missing value means no gem environment map
+			const gemMap =
+				typeof material.gemEnvironmentMap === "string" ||
+				(Array.isArray(material.gemEnvironmentMap) &&
+					material.gemEnvironmentMap.every(
+						(entry) => typeof entry === "string",
+					))
+					? (material.gemEnvironmentMap as string | string[])
+					: undefined;
+			const gemRotationValue = material.gemEnvironmentMapRotation as
+				| {x?: unknown; y?: unknown; z?: unknown; w?: unknown}
+				| null
+				| undefined;
+			const gemRotation: quat =
+				gemRotationValue &&
+				typeof gemRotationValue.x === "number" &&
+				typeof gemRotationValue.y === "number" &&
+				typeof gemRotationValue.z === "number" &&
+				typeof gemRotationValue.w === "number"
+					? [
+							gemRotationValue.x,
+							gemRotationValue.y,
+							gemRotationValue.z,
+							gemRotationValue.w,
+						]
+					: [0, 0, 0, 1];
 			const clampColor =
 				typeof material.gemClampColor === "boolean"
 					? material.gemClampColor
@@ -225,6 +256,24 @@ export class SettingsManager implements IManager {
 				gemIntensity
 			)
 				this._renderingEngine.gemEnvironmentMapIntensity = gemIntensity;
+			// the gem map is loaded with the environment map filtering, so it is set
+			// after the filtering is assigned (in the environment section below)
+			applyGemEnvironmentMap = () => {
+				if (
+					JSON.stringify(this._renderingEngine.gemEnvironmentMap) !==
+					JSON.stringify(gemMap)
+				)
+					this._renderingEngine.gemEnvironmentMap = gemMap;
+				if (
+					!quat.equals(
+						this._renderingEngine.gemEnvironmentMapRotation,
+						gemRotation,
+					)
+				)
+					this._renderingEngine.gemEnvironmentMapRotation =
+						gemRotation;
+			};
+			if (!sections.environment) applyGemEnvironmentMap();
 			this._renderingEngine.gemClampColor = clampColor;
 			this._renderingEngine.gemTracing = tracing;
 			this._renderingEngine.gemNormalMapResolution = resolution;
@@ -387,6 +436,9 @@ export class SettingsManager implements IManager {
 						);
 					}
 
+					// the gem map is loaded with the filtering assigned above
+					applyGemEnvironmentMap?.();
+
 					// set it like this to not trigger the loading
 					this._renderingEngine.environmentMap =
 						this._renderingEngine.environmentMapLoader.reconstructSavedEnvironmentMapContent(
@@ -525,6 +577,13 @@ export class SettingsManager implements IManager {
 			gemLighting?: string;
 			gemSceneRefraction?: boolean;
 			gemEnvironmentMapIntensity?: number;
+			gemEnvironmentMap?: string | string[] | null;
+			gemEnvironmentMapRotation?: {
+				x: number;
+				y: number;
+				z: number;
+				w: number;
+			};
 			gemClampColor?: boolean;
 			gemTracing?: string;
 			gemNormalMapResolution?: number;
@@ -545,6 +604,14 @@ export class SettingsManager implements IManager {
 			this._renderingEngine.gemSceneRefraction;
 		materialGem.gemEnvironmentMapIntensity =
 			this._renderingEngine.gemEnvironmentMapIntensity;
+		materialGem.gemEnvironmentMap =
+			this._renderingEngine.gemEnvironmentMap ?? null;
+		materialGem.gemEnvironmentMapRotation = {
+			x: this._renderingEngine.gemEnvironmentMapRotation[0],
+			y: this._renderingEngine.gemEnvironmentMapRotation[1],
+			z: this._renderingEngine.gemEnvironmentMapRotation[2],
+			w: this._renderingEngine.gemEnvironmentMapRotation[3],
+		};
 		materialGem.gemClampColor = this._renderingEngine.gemClampColor;
 		materialGem.gemTracing = this._renderingEngine.gemTracing;
 		materialGem.gemNormalMapResolution =

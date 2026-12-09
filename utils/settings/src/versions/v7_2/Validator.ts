@@ -196,6 +196,13 @@ export const materialSettingsSchemaV7_2 = materialSettingsSchema.extend({
 	gemLighting: z.enum(["all", "firstSurface", "environment"]),
 	gemSceneRefraction: z.boolean(),
 	gemEnvironmentMapIntensity: z.number().min(0),
+	gemEnvironmentMap: z.union([z.string(), z.array(z.string())]).nullable(),
+	gemEnvironmentMapRotation: z.object({
+		x: zNumOrInf,
+		y: zNumOrInf,
+		z: zNumOrInf,
+		w: zNumOrInf,
+	}),
 	gemClampColor: z.boolean(),
 	gemTracing: z.enum(["sphere", "facets"]),
 	gemNormalMapResolution: z.union([

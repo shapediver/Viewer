@@ -323,6 +323,13 @@ export class SettingsManager {
 				gemLighting?: string;
 				gemSceneRefraction?: boolean;
 				gemEnvironmentMapIntensity?: number;
+				gemEnvironmentMap?: string | string[] | null;
+				gemEnvironmentMapRotation?: {
+					x: number;
+					y: number;
+					z: number;
+					w: number;
+				};
 				gemClampColor?: boolean;
 				gemTracing?: string;
 				gemNormalMapResolution?: number;
@@ -341,6 +348,9 @@ export class SettingsManager {
 			currentMaterial.gemSceneRefraction = material.gemSceneRefraction;
 			currentMaterial.gemEnvironmentMapIntensity =
 				material.gemEnvironmentMapIntensity;
+			currentMaterial.gemEnvironmentMap = material.gemEnvironmentMap;
+			currentMaterial.gemEnvironmentMapRotation =
+				material.gemEnvironmentMapRotation;
 			currentMaterial.gemClampColor = material.gemClampColor;
 			currentMaterial.gemTracing = material.gemTracing;
 			currentMaterial.gemNormalMapResolution =

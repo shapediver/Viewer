@@ -247,6 +247,16 @@ export interface ISettings extends IGlobalSettings {
 		 */
 		gemEnvironmentMapIntensity: number;
 		/**
+		 * Separate environment map for gem materials without their own `envMap`: a built-in map name, an .hdr URL, or a six-image cube map folder/URL array (same inputs as `environment.map`). null = not set, gems use `environment.map`.
+		 * Settings converted from before 7.2 use null.
+		 */
+		gemEnvironmentMap: string | string[] | null;
+		/**
+		 * Rotation quaternion of `gemEnvironmentMap` (y-up, like `environment.rotation`, and separate from it). No effect while `gemEnvironmentMap` is null.
+		 * Settings converted from before 7.2 use the identity {x: 0, y: 0, z: 0, w: 1}.
+		 */
+		gemEnvironmentMapRotation: {x: number; y: number; z: number; w: number};
+		/**
 		 * Whether gems clamp their traced colors at 1 when the scene is not rendered into an HDR buffer (no post-processing effect, or `hdr` off).
 		 * With the clamp, stones never reach white after tone mapping in viewports without effects.
 		 * Settings converted from before 7.2 use true.

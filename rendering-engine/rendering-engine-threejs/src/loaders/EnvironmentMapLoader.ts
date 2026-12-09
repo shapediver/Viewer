@@ -223,6 +223,9 @@ export class EnvironmentMapLoader implements ILoader {
 	private readonly _httpClient: HttpClient = HttpClient.instance;
 	private readonly _stateEngine: StateEngine = StateEngine.instance;
 	private readonly _uuidGenerator: UuidGenerator = UuidGenerator.instance;
+	// ids created by {@link createTaskId} that are not ended yet, true if the task was cancelled
+	// by a failure path of {@link loadEnvMap} (so that {@link endTask} does not end it again)
+	private readonly _externalTaskIds = new Map<string, boolean>();
 
 	private _disposed: boolean = false;
 	private _envMap: THREE.CubeTexture | THREE.Texture | null = null;
@@ -254,6 +257,14 @@ export class EnvironmentMapLoader implements ILoader {
 	 */
 	public get isBuiltInEnvironmentMap(): boolean {
 		return this._isBuiltInEnvironmentMap;
+	}
+
+	/**
+	 * Whether the loaded environment map with this name (as returned by
+	 * {@link loadEnvMap}) is a built-in preset.
+	 */
+	public isBuiltInEnvironmentMapName(name: string): boolean {
+		return this._environmentMaps[name]?.isBuiltIn === true;
 	}
 
 	public get isHDRMap(): boolean {
@@ -576,6 +587,35 @@ export class EnvironmentMapLoader implements ILoader {
 	}
 
 	/**
+	 * Creates the id of a loading task that the caller ends with {@link endTask}.
+	 */
+	public createTaskId(): string {
+		const id = this._uuidGenerator.create();
+		this._externalTaskIds.set(id, false);
+		return id;
+	}
+
+	/**
+	 * Ends the loading task of a {@link loadEnvMap} call whose map is not the
+	 * map of the viewport (for example the gem environment map). Never signals
+	 * that the environment map of the viewport is loaded.
+	 *
+	 * @param eventId the id that was passed to {@link loadEnvMap}
+	 * @param failed the load failed: cancels the task, unless a failure path of
+	 * {@link loadEnvMap} has cancelled it already
+	 */
+	public endTask(eventId: string, failed = false) {
+		const cancelled = this._externalTaskIds.get(eventId) === true;
+		this._externalTaskIds.delete(eventId);
+		if (cancelled) return;
+		if (failed) {
+			this.notify(eventId, true);
+		} else {
+			this.notify(eventId, false, false);
+		}
+	}
+
+	/**
 	 * In case one of our new custom HDR environment maps is loaded, the content is an url to the HDR file.
 	 * We extract the name of the environment map from the url and return it.
 	 *
@@ -849,6 +889,8 @@ export class EnvironmentMapLoader implements ILoader {
 	private notify(eventId: string, failed = false, mapAssigned = true) {
 		let event: ITaskEvent;
 		if (failed) {
+			if (this._externalTaskIds.has(eventId))
+				this._externalTaskIds.set(eventId, true);
 			event = {
 				type: TASK_TYPE.ENVIRONMENT_MAP_LOADING,
 				id: eventId,
