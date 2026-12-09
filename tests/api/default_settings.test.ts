@@ -38,6 +38,13 @@ const readOptions = () => {
 		gemLighting: viewport.gemLighting,
 		gemSceneRefraction: viewport.gemSceneRefraction,
 		gemEnvironmentMapIntensity: viewport.gemEnvironmentMapIntensity,
+		// null stands for no gem environment map
+		gemEnvironmentMap: viewport.gemEnvironmentMap ?? null,
+		// the raw default of the getter is undefined, not null
+		gemEnvironmentMapIsUndefined: viewport.gemEnvironmentMap === undefined,
+		gemEnvironmentMapRotation: Array.from(
+			viewport.gemEnvironmentMapRotation,
+		),
 		gemClampColor: viewport.gemClampColor,
 		gemTracing: viewport.gemTracing,
 		gemNormalMapResolution: viewport.gemNormalMapResolution,
@@ -100,6 +107,9 @@ const OLD_LOOK = {
 	gemLighting: "all",
 	gemSceneRefraction: false,
 	gemEnvironmentMapIntensity: 1,
+	gemEnvironmentMap: null,
+	gemEnvironmentMapIsUndefined: true,
+	gemEnvironmentMapRotation: [0, 0, 0, 1],
 	gemClampColor: true,
 	gemTracing: "sphere",
 	gemNormalMapResolution: 1024,
@@ -155,6 +165,10 @@ const NEW_LOOK = {
 	// showing the scene behind a stone is an option (SS-10512)
 	gemSceneRefraction: false,
 	gemEnvironmentMapIntensity: 1.2,
+	// no preset sets a gem environment map
+	gemEnvironmentMap: null,
+	gemEnvironmentMapIsUndefined: true,
+	gemEnvironmentMapRotation: [0, 0, 0, 1],
 	gemClampColor: false,
 	gemTracing: "facets",
 	gemNormalMapResolution: 512,
