@@ -59,12 +59,24 @@ describe("LoadingProgressTracker", () => {
 		expect(tracker.value.total).toBe(3);
 	});
 
-	it("skips geometry, scene and attributes without work once the download is complete", () => {
+	it("skips geometry, scene, attributes and environment without work once the download is complete", () => {
 		const tracker = new LoadingProgressTracker();
 		tracker.set(LOADING_PHASE.SESSION, 1, 1);
 		tracker.set(LOADING_PHASE.DOWNLOAD, 1, 1);
-		// weights 100 - 20 - 10 - 10 - 15 (conversion) = 45
-		expect(tracker.value.progress).toBeCloseTo((5 + 25) / 45, 10);
+		// weights 100 - 20 - 10 - 10 - 5 (environment) - 15 (conversion) = 40
+		expect(tracker.value.progress).toBeCloseTo((5 + 25) / 40, 10);
+	});
+
+	it("skips the environment without work after a re-hide cycle with a new load", () => {
+		const tracker = new LoadingProgressTracker();
+		tracker.reset();
+		tracker.set(LOADING_PHASE.DOWNLOAD, 2, 2);
+		tracker.set(LOADING_PHASE.GEOMETRY, 1, 1);
+		tracker.set(LOADING_PHASE.SCENE, 1, 1);
+		tracker.set(LOADING_PHASE.ATTRIBUTES, 1, 1);
+		// weights: download 25, geometry 20, scene 10, attributes 10 and
+		// shaders 10 (no work yet): everything but the shaders is done
+		expect(tracker.value.progress).toBeCloseTo(65 / 75, 10);
 	});
 
 	it("does not skip them while the download is running", () => {
@@ -78,8 +90,8 @@ describe("LoadingProgressTracker", () => {
 		const tracker = new LoadingProgressTracker();
 		tracker.set(LOADING_PHASE.GEOMETRY, 1, 2);
 		tracker.set(LOADING_PHASE.DOWNLOAD, 1, 1);
-		// session, scene, attributes and conversion are skipped
-		expect(tracker.value.progress).toBeCloseTo((25 + 10) / 60, 10);
+		// session, scene, attributes, environment and conversion are skipped
+		expect(tracker.value.progress).toBeCloseTo((25 + 10) / 55, 10);
 	});
 
 	it("skips the environment when conversion gets its first total", () => {
@@ -253,8 +265,8 @@ describe("LoadingProgressTracker", () => {
 		const tracker = new LoadingProgressTracker();
 		tracker.set(LOADING_PHASE.SESSION, 1, 1);
 		tracker.set(LOADING_PHASE.DOWNLOAD, 1, 1);
-		// weights 100 - 40 (geometry, scene, attributes) - 15 = 45
-		expect(tracker.value.progress).toBeCloseTo(30 / 45, 10);
+		// weights 100 - 40 (geometry, scene, attributes) - 5 - 15 = 40
+		expect(tracker.value.progress).toBeCloseTo(30 / 40, 10);
 		tracker.set(LOADING_PHASE.CONVERSION, 2, 2);
 		// the environment is skipped, conversion counts: weights 100 - 40 - 5
 		expect(tracker.value.progress).toBeCloseTo(45 / 55, 10);
@@ -330,8 +342,8 @@ describe("LoadingProgressTracker", () => {
 		// the progress never goes down
 		expect(tracker.value.progress).toBe(skipped);
 		tracker.set(LOADING_PHASE.GEOMETRY, 4, 4);
-		// weights 45 + 20 = 65
-		expect(tracker.value.progress).toBeCloseTo(50 / 65, 10);
+		// weights 40 + 20 = 60
+		expect(tracker.value.progress).toBeCloseTo(50 / 60, 10);
 	});
 
 	it("selects the last phase that got a total when nothing is working", () => {

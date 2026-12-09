@@ -36,7 +36,8 @@ import {open, test} from "./harness";
  *   all sessions, and with a `VISIBILITY_MODE.SESSIONS` viewport that lists
  *   the session by its engine id (the loaders of the download, geometry, scene
  *   and attributes report the id of the session at the backend, the session
- *   phase the engine id: both must count),
+ *   phase the engine id; the fourth test and the unit tests prove that the
+ *   lookup of the backend id works),
  * - a second viewport (created before the session) with `VISIBILITY_MODE.SESSIONS`
  *   and a `visibilitySessionIds` that does not list the session counts
  *   nothing of it: read in the `SESSION_CREATED` listener, its phase is not
@@ -136,6 +137,8 @@ function installRecorder() {
 				total: number;
 				done: number;
 				doneCalls: number;
+				doneDeltas: number[];
+				viewportAfter: {phase: string; done: number; total: number}[];
 				exceeded: boolean;
 			}
 		>,
@@ -186,11 +189,25 @@ function installRecorder() {
 						total: 0,
 						done: 0,
 						doneCalls: 0,
+						doneDeltas: [],
+						viewportAfter: [],
 						exceeded: false,
 					});
 					entry.total += totalDelta;
 					entry.done += doneDelta;
-					if (doneDelta > 0) entry.doneCalls++;
+					if (doneDelta > 0) {
+						entry.doneCalls++;
+						entry.doneDeltas.push(doneDelta);
+						// the viewport's own listener ran before this one (it
+						// was added first): its value after this report
+						const viewport = (window as any).__perf.viewport;
+						const {
+							phase: shown,
+							done,
+							total,
+						} = viewport?.loadingProgress ?? {};
+						entry.viewportAfter.push({phase: shown, done, total});
+					}
 					// a done before its total is dropped by the tracker
 					if (entry.done > entry.total) entry.exceeded = true;
 				},
@@ -223,7 +240,7 @@ function installRecorder() {
 	SDV.addListener(SDV.EVENTTYPE.SESSION.SESSION_CREATED, () => {
 		const viewport = (window as any).__perf.viewport;
 		state.sessionCreated.push({
-			progress: viewport?.loadingProgress.progress,
+			...viewport?.loadingProgress,
 			visibleBefore: state.visible.length,
 			second: state.second
 				? {...state.second.loadingProgress}
@@ -328,12 +345,17 @@ function expectOneEventPerFrame(events: any[], text: string) {
 /**
  * The value read in the SESSION_CREATED listener: the viewport is still
  * hidden (the first show comes later), and session, download, geometry, scene
- * and attributes are complete. The tracker counts all of them (weights 5, 25,
- * 20, 10 and 10 = 70) and, at most, the environment (5) and shaders (10) as
- * open work, the conversion is skipped: the weights add up to at most 85, so
- * the value is at least 70 / 85. A session that is not counted (the id of the
+ * and attributes are complete (weights 5, 25, 20, 10 and 10 = 70). The
+ * viewport's own environment map load (5) is done by then, the conversion
+ * (15) is skipped as it has no reporter yet. The shaders (10) are skipped or
+ * done when the renderer can't wait for a parallel compile or an early compile
+ * found no new programs: then every counted phase is complete and the value is
+ * the clamp 0.99 (below 1 until `finish()`). With an early compile still
+ * running it is at least 70 / 80. A session that is not counted (the id of the
  * backend session was not matched to the session of the viewport) leaves the
- * value near 5 / 85.
+ * value near 5 / 80. With every counted phase complete the value
+ * cannot tell that one parse phase is dropped; the test about the parse phases
+ * (`viewportAfter` in the main test) does.
  */
 function expectSessionCreated(state: any, text: string) {
 	expect(state.sessionCreated.length, text).toBe(1);
@@ -342,8 +364,8 @@ function expectSessionCreated(state: any, text: string) {
 		throw new Error(
 			`the viewport was visible before SESSION_CREATED, the test is not valid: ${text}`,
 		);
-	expect(reading.progress, text).toBeGreaterThanOrEqual(70 / 85 - 1e-9);
-	expect(reading.progress, text).toBeLessThan(1);
+	expect(reading.progress, text).toBeGreaterThanOrEqual(70 / 80);
+	expect(reading.progress, text).toBeLessThanOrEqual(0.99);
 }
 
 test("SS-10802 the loading progress of a viewport goes from 0 to 1 right before it is visible", async ({
@@ -420,25 +442,38 @@ test("SS-10802 the loading progress of a viewport goes from 0 to 1 right before 
 		expect(reports[phase].exceeded, `${phase} ${text}`).toBe(false);
 
 	// The reports reach the viewport. The synthetic parse is over within a
-	// frame or two, so the stream does not show the phases geometry, scene or
-	// attributes themselves (they are asserted through the reports below).
-	// What is visible: the session and download phases, and that the parse
-	// counts are in the progress by the time the download phase is left
-	// (session 5 + download 25 + geometry 20 + scene 10 + attributes 10 of 85).
-	const phases = new Set(events.map((e: any) => e.phase));
-	expect([...phases], text).toContain("firstFrame");
+	// frame or two, so the stream does not necessarily show the phases
+	// geometry, scene or attributes (the reports above assert them, and the
+	// value at SESSION_CREATED below shows that the session counts). The
+	// stream is timing dependent and not asserted further.
+	// The viewport counts the parse phases: after the 39th of the 40 sdTF
+	// attribute items its value shows the attributes phase with 39 of 40 (a
+	// viewport that drops the attributes would show another phase here)
+	const attributesAfter = reports.attributes.viewportAfter;
+	expect(attributesAfter[38], text).toEqual({
+		phase: "attributes",
+		done: 39,
+		total: 40,
+	});
 	// the value at SESSION_CREATED (deterministic, see `expectSessionCreated`)
 	expectSessionCreated(state, text);
 
-	// SCENE got one done call per converted node (the `finally` top-up alone
-	// would be one call), so the count steps are real
+	// SCENE is reported in the batches of the node task event (every
+	// ceil(N / 20) nodes and at the last node), so the count steps are real
 	const items = 40;
 	// the nodes of the synthetic glb: a root, a group per mesh and one
 	// instance node per group
 	const nodeCount = 1 + items * 2;
-	// (one top-up call at the end is allowed: at least one call per node
-	// but one)
-	expect(reports.scene.doneCalls, text).toBeGreaterThanOrEqual(nodeCount - 1);
+	const sceneStep = Math.max(1, Math.ceil(nodeCount / 20));
+	const expectedBatches: number[] = [];
+	for (let done = 0; done < nodeCount; done += sceneStep)
+		expectedBatches.push(Math.min(sceneStep, nodeCount - done));
+	// every batch but the last has exactly `sceneStep` nodes; the `finally`
+	// of `load()` has nothing left to add
+	expect(reports.scene.doneDeltas, text).toEqual(expectedBatches);
+	expect(reports.scene.doneCalls, text).toBe(
+		Math.ceil(nodeCount / sceneStep),
+	);
 	expect(reports.scene.total, text).toBe(nodeCount);
 	// GEOMETRY: the synthetic glb has no textures and no Draco meshes, so
 	// its accessors are reported in one bulk call (3 per mesh); the other

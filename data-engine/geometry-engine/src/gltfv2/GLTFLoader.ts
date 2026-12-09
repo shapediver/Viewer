@@ -170,7 +170,9 @@ export class GLTFLoader {
 			this.addGeometryDone(this._geometryTotal - this._geometryDone);
 			LoadingProgressReporter.instance.addDone(
 				LOADING_PHASE.SCENE,
-				Math.max(0, this._sceneTotal - this._sceneDone),
+				this._sceneTotal > this._sceneDone
+					? this._sceneTotal - this._sceneDone
+					: 0,
 				sessionId,
 			);
 			this._sceneDone = this._sceneTotal;
@@ -857,20 +859,27 @@ export class GLTFLoader {
 		}
 
 		this._numberOfConvertedNodes++;
-		// SS-10802: one scene item per converted node, never more than the number of glTF nodes; the rest is completed in `load()`
-		if (this._sceneDone < this._sceneTotal) {
-			this._sceneDone++;
-			LoadingProgressReporter.instance.addDone(
-				LOADING_PHASE.SCENE,
-				1,
-				this._progressSessionId,
-			);
-		}
-		const progressStep = Math.max(1, Math.ceil(this._numberOfNodes / 20));
+		// SS-10802: no Math.max/Math.min per node, the GPU budgets count those calls
+		const step = Math.ceil(this._numberOfNodes / 20);
+		const progressStep = step > 1 ? step : 1;
 		if (
 			this._numberOfConvertedNodes % progressStep === 0 ||
 			this._numberOfConvertedNodes === this._numberOfNodes
 		) {
+			// SS-10802: the scene items are reported in the same batches as the task event, never more than the number of glTF nodes; the rest is completed in `load()`
+			const sceneDone =
+				this._numberOfConvertedNodes < this._sceneTotal
+					? this._numberOfConvertedNodes
+					: this._sceneTotal;
+			if (sceneDone > this._sceneDone) {
+				LoadingProgressReporter.instance.addDone(
+					LOADING_PHASE.SCENE,
+					sceneDone - this._sceneDone,
+					this._progressSessionId,
+				);
+				this._sceneDone = sceneDone;
+			}
+
 			const eventProgress: ITaskEvent = {
 				type: TASK_TYPE.GLTF_CONTENT_LOADING,
 				id: this._eventId,
@@ -938,7 +947,8 @@ export class GLTFLoader {
 
 	private addGeometryDone(count: number): void {
 		// never more done than announced
-		const n = Math.min(count, this._geometryTotal - this._geometryDone);
+		const open = this._geometryTotal - this._geometryDone;
+		const n = count < open ? count : open;
 		if (!(n > 0)) return;
 		this._geometryDone += n;
 		LoadingProgressReporter.instance.addDone(

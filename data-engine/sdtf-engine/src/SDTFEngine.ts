@@ -53,7 +53,7 @@ export class SDTFEngine {
 	 * Load the sdtf content into a scene graph node.
 	 *
 	 * @param content the geometry content
-	 * @param jwtToken
+	 * @param jwtToken optional token to authenticate the sdTF requests
 	 * @param sessionId the session of the content, for the loading progress
 	 * @returns the scene graph node
 	 */

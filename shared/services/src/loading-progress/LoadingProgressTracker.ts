@@ -122,11 +122,11 @@ export class LoadingProgressTracker {
 		const state = this._phases[phase];
 		if (!state) return;
 
-		const total = Math.max(0, state.total + (totalDelta || 0));
-		const done = Math.min(
-			Math.max(0, state.done + (doneDelta || 0)),
-			total,
-		);
+		// no Math.max/Math.min here: this runs per loader report, and the GPU budgets count those calls
+		const sumTotal = state.total + (totalDelta || 0);
+		const total = sumTotal > 0 ? sumTotal : 0;
+		const sumDone = state.done + (doneDelta || 0);
+		const done = sumDone > total ? total : sumDone > 0 ? sumDone : 0;
 		if (total === state.total && done === state.done) return;
 
 		this._apply(phase, state, done, total);
@@ -164,8 +164,8 @@ export class LoadingProgressTracker {
 		const state = this._phases[phase];
 		if (!state) return;
 
-		const newTotal = Math.max(0, total || 0);
-		const newDone = Math.max(0, done || 0);
+		const newTotal = total > 0 ? total : 0;
+		const newDone = done > 0 ? done : 0;
 		if (newTotal === state.total && newDone === state.done) return;
 
 		this._apply(phase, state, newDone, newTotal);
@@ -211,6 +211,7 @@ export class LoadingProgressTracker {
 				LOADING_PHASE.GEOMETRY,
 				LOADING_PHASE.SCENE,
 				LOADING_PHASE.ATTRIBUTES,
+				LOADING_PHASE.ENVIRONMENT,
 			]) {
 				if (this._phases[phase].total === 0)
 					this._phases[phase].skipped = true;
@@ -276,6 +277,7 @@ export class LoadingProgressTracker {
 	}
 
 	private _update(): void {
+		// runs per loader report: no Math.max/Math.min, the GPU budgets count those calls
 		let weighted = 0;
 		let weights = 0;
 		for (const phase of PIPELINE) {
@@ -283,15 +285,15 @@ export class LoadingProgressTracker {
 			if (!state.skipped) weights += WEIGHTS[phase];
 			if (state.total > 0)
 				weighted +=
-					(WEIGHTS[phase] * Math.min(state.done, state.total)) /
+					(WEIGHTS[phase] *
+						(state.done < state.total ? state.done : state.total)) /
 					state.total;
 		}
 
 		const share = weights > 0 ? weighted / weights : 0;
-		this._progress = Math.max(
-			this._progress,
-			Math.min(share, MAX_UNFINISHED_PROGRESS),
-		);
+		const capped =
+			share < MAX_UNFINISHED_PROGRESS ? share : MAX_UNFINISHED_PROGRESS;
+		if (capped > this._progress) this._progress = capped;
 
 		// the first phase that is still working, else the last phase with work.
 		// The download of a content item only completes after its parse, so
@@ -320,7 +322,7 @@ export class LoadingProgressTracker {
 		this._setValue(
 			this._progress,
 			current,
-			Math.min(state.done, state.total),
+			state.done < state.total ? state.done : state.total,
 			state.total,
 		);
 	}

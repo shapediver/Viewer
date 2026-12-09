@@ -531,22 +531,16 @@ export interface IViewportApi {
 	 */
 	readonly sceneState: ISceneState;
 	/**
-	 * The loading progress of the viewport: `progress` is between 0 and 1,
-	 * never goes down within one load, and is 1 when the viewport is shown.
-	 * A load starts when the viewport is created or hidden again and ends when
-	 * it is shown. `phase`, `done` and `total` tell which step runs (see
-	 * `LOADING_PHASE`).
-	 * A viewport counts the work of the sessions it shows. It skips sessions
-	 * whose `excludeViewports` contains it. With `VISIBILITY_MODE.SESSIONS` it
-	 * counts only its `visibilitySessionIds`. Environment maps and shaders of
-	 * the viewport itself always count.
+	 * The loading progress of the viewport: `progress` is between 0 and 1 and
+	 * never goes down within one load. `phase`, `done` and `total` tell which
+	 * step runs (see `LOADING_PHASE`). A load starts when the viewport is
+	 * created or hidden again and ends when it is shown (progress 1).
+	 * It counts the sessions the viewport shows. Only the load until the
+	 * viewport is shown counts; the value can be 1 early or stay low and jump
+	 * to 1, see `ILoadingProgress`.
 	 * `EVENTTYPE_VIEWPORT.LOADING_PROGRESS` is sent when the value changes, at
-	 * most once per animation frame, plus the final event.
-	 * Only the load until the viewport is shown counts. Two limits: the value
-	 * is 1 as soon as the viewport is shown, even while sessions still load
-	 * (`INSTANT`, `MANUAL` with an early `show = true`); and the value holds
-	 * when the viewport loads nothing new (the session loaded before the
-	 * viewport existed, `loadOutputs: false`, a re-hide) and then jumps to 1.
+	 * most once per animation frame, plus the final event before
+	 * `VIEWPORT_VISIBLE`.
 	 * The object is a snapshot that is replaced on each change; read the
 	 * property again or listen to `LOADING_PROGRESS`.
 	 */
