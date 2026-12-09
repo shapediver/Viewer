@@ -6,6 +6,7 @@ import {
 	EventEngine,
 	EVENTTYPE,
 	isViewerError,
+	LoadingProgressReporter,
 	Logger,
 	SESSION_SETTINGS_MODE,
 	ShapeDiverViewerSessionError,
@@ -16,6 +17,7 @@ import {
 import {
 	type ISettingsSections,
 	type ITaskEvent,
+	LOADING_PHASE,
 	type SessionCreationDefinition,
 	TASK_TYPE,
 } from "@shapediver/viewer.shared.types";
@@ -216,6 +218,25 @@ export class CreationControlCenterSession implements ICreationControlCenterSessi
 				? false
 				: properties.loadOutputs;
 
+		// SS-10802: one counted step for the session creation, done after
+		// the session engine is initialized (or when the creation fails); the
+		// outputs count in the later phases
+		let sessionStepDone = false;
+		const completeSessionStep = () => {
+			if (sessionStepDone) return;
+			sessionStepDone = true;
+			LoadingProgressReporter.instance.addDone(
+				LOADING_PHASE.SESSION,
+				1,
+				sessionEngineId,
+			);
+		};
+		LoadingProgressReporter.instance.addTotal(
+			LOADING_PHASE.SESSION,
+			1,
+			sessionEngineId,
+		);
+
 		try {
 			const eventStart: ITaskEvent = {
 				type: TASK_TYPE.SESSION_CREATION,
@@ -283,6 +304,7 @@ export class CreationControlCenterSession implements ICreationControlCenterSessi
 			this.#eventEngine.emitEvent(EVENTTYPE.TASK.TASK_PROCESS, eventInit);
 
 			await sessionEngine.init(properties.initialParameterValues);
+			completeSessionStep();
 
 			if (properties.loadOutputs !== false) {
 				if (properties.waitForOutputs !== false) {
@@ -405,6 +427,9 @@ export class CreationControlCenterSession implements ICreationControlCenterSessi
 			});
 			return sessionEngine;
 		} catch (e) {
+			// SS-10802: the step counts as done, also when it was not reached
+			completeSessionStep();
+
 			// special behavior, if this was the only session, display the error on the logo screen
 			if (isViewerError(e)) {
 				if (

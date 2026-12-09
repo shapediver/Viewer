@@ -23,6 +23,7 @@ import {
 	type IAnimationData,
 	type IGeometryData,
 	type IIntersectionFilter,
+	type ILoadingProgress,
 	type ISceneState,
 	type ISDTFAttributeVisualizationData,
 	type ISDTFItemData,
@@ -529,6 +530,21 @@ export interface IViewportApi {
 	 * `reasons` change.
 	 */
 	readonly sceneState: ISceneState;
+	/**
+	 * The loading progress of the viewport: `progress` is between 0 and 1,
+	 * never goes down within one load, and is 1 when the viewport is shown.
+	 * A load starts when the viewport is created or hidden again and ends when
+	 * it is shown. `phase`, `done` and `total` tell which step runs (see
+	 * `LOADING_PHASE`).
+	 * A viewport counts the work of the sessions it shows: not those created
+	 * with `excludeViewports` containing it; a viewport with
+	 * `VISIBILITY_MODE.SESSIONS` counts only its `visibilitySessionIds`.
+	 * `EVENTTYPE_VIEWPORT.LOADING_PROGRESS` is sent when the value changes, at
+	 * most once per animation frame, plus the final event.
+	 * Only the load until the viewport is shown counts; see the release notes
+	 * for cases where the value is 1 early or holds.
+	 */
+	readonly loadingProgress: ILoadingProgress;
 	/**
 	 * How the shadow of a light is filtered. (default: "smooth")
 	 * "smooth": the shadow edge is smoothed (3×3 filter, 16 shadow-map reads per pixel).

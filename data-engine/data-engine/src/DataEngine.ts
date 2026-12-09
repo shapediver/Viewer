@@ -119,7 +119,11 @@ export class DataEngine {
 				progress: 0,
 				status: "Loading sdTF content.",
 			});
-			node = await this._sdtfEngine.loadContent(content, jwtToken);
+			node = await this._sdtfEngine.loadContent(
+				content,
+				jwtToken,
+				sessionId,
+			);
 			this._eventEngine.emitEvent(EVENTTYPE.TASK.TASK_END, {
 				type: TASK_TYPE.SDTF_CONTENT_LOADING,
 				id: taskEventId,

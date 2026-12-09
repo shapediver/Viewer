@@ -10,12 +10,14 @@ import {
 	EventEngine,
 	EVENTTYPE,
 	type IEvent,
+	LoadingProgressReporter,
 	PerformanceEvaluator,
 } from "@shapediver/viewer.shared.services";
 import {
 	type IMaterialAbstractData,
 	type ITaskEvent,
 	type ITaskEventDescription,
+	LOADING_PHASE,
 } from "@shapediver/viewer.shared.types";
 
 import {type ISessionTreeNode} from "../interfaces/ISessionTreeNode";
@@ -294,25 +296,44 @@ export class OutputLoader {
 		} = {};
 
 		const outputIDs = Object.keys(outputs);
+		// the progress entries that are expected: one per content item that is loaded and one per output that needs no loading (delayed outputs do not count)
+		let expectedProgressEntries = 0;
+		// SS-10802: the emitted progress of this call never goes down, also when
+		// a task of a content item starts while more entries are still added
+		let lastProgress = 0;
 
 		const cb = (e: IEvent) => {
 			const taskEvent = e as ITaskEvent;
 			if (outputIDs.find((oId) => taskEvent.id.startsWith(oId))) {
-				progress[taskEvent.id] = taskEvent.progress;
+				progress[taskEvent.id] = Math.min(
+					1,
+					Math.max(0, taskEvent.progress),
+				);
 
 				let sum = 0;
-				Object.values(progress).forEach((p) => {
+				const entries = Object.values(progress);
+				entries.forEach((p) => {
 					sum += p;
 				});
 
+				// SS-10802: more tasks than expected (nested loaders) never push the value over the range
 				const outputLoadingProgress =
 					(taskEventInfo.progressRange.max -
 						taskEventInfo.progressRange.min) *
-						(sum / outputIDs.length) +
+						Math.min(
+							1,
+							sum /
+								Math.max(
+									1,
+									expectedProgressEntries,
+									entries.length,
+								),
+						) +
 					taskEventInfo.progressRange.min;
+				lastProgress = Math.max(lastProgress, outputLoadingProgress);
 				const eventProgressUpdate: ITaskEvent = {
 					...taskEventInfo,
-					progress: outputLoadingProgress,
+					progress: lastProgress,
 					status: "Output content loading progress.",
 				};
 				this._eventEngine.emitEvent(
@@ -354,6 +375,7 @@ export class OutputLoader {
 					];
 				// no loading necessary, progress done
 				progress[outputID] = 1;
+				expectedProgressEntries++;
 			} else if (outputs[outputID].delay) {
 				maxDelay = Math.max(maxDelay, outputs[outputID].delay!);
 			} else if (
@@ -408,8 +430,8 @@ export class OutputLoader {
 						)
 							changeOfMaterialDatabase = true;
 
-						if (this._globalAccessObjects.loadContent)
-							promises.push(
+						if (this._globalAccessObjects.loadContent) {
+							const contentPromise =
 								this._globalAccessObjects.loadContent(
 									outputs[outputID].content![i],
 									{
@@ -426,8 +448,24 @@ export class OutputLoader {
 										"_" +
 										i,
 									this._outputManager.sessionId,
-								),
+								);
+							promises.push(contentPromise);
+							expectedProgressEntries++;
+							// SS-10802: one download item per content item, done when it settles
+							LoadingProgressReporter.instance.addTotal(
+								LOADING_PHASE.DOWNLOAD,
+								1,
+								this._outputManager.sessionId,
 							);
+							const contentDone = () =>
+								LoadingProgressReporter.instance.addDone(
+									LOADING_PHASE.DOWNLOAD,
+									1,
+									this._outputManager.sessionId,
+								);
+							// both handlers: the rejection stays with `promises`
+							contentPromise.then(contentDone, contentDone);
+						}
 						promisesInfo.push({
 							node: currentNodes[outputID][
 								outputInfo[outputID].version
@@ -444,6 +482,7 @@ export class OutputLoader {
 					];
 				// no loading necessary, progress done
 				progress[outputID] = 1;
+				expectedProgressEntries++;
 			}
 		}
 

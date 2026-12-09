@@ -24,6 +24,8 @@ import {HashCreator} from "./hash-creator/HashCreator";
 import {HttpClient} from "./http-client/HttpClient";
 import {HttpResponse} from "./http-client/HttpResponse";
 import {InputValidator} from "./input-validator/InputValidator";
+import {LoadingProgressReporter} from "./loading-progress/LoadingProgressReporter";
+import {LoadingProgressTracker} from "./loading-progress/LoadingProgressTracker";
 import {
 	isARError,
 	isViewerCameraError,
@@ -132,6 +134,8 @@ export {
 	isViewerValidationError,
 	isViewerViewportError,
 	isViewerWebGLError,
+	LoadingProgressReporter,
+	LoadingProgressTracker,
 	Logger,
 	LOGGING_LEVEL,
 	numberCleaner,

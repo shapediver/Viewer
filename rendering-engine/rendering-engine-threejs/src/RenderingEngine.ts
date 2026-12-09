@@ -44,6 +44,7 @@ import {
 	FLAG_TYPE,
 	type IGeometryData,
 	type IIntersectionFilter,
+	type ILoadingProgress,
 	type ISceneState,
 	type ISDTFAttributeVisualizationData,
 	type ISDTFItemData,
@@ -74,6 +75,10 @@ import {CameraManager} from "./managers/CameraManager";
 import {EnvironmentGeometryManager} from "./managers/EnvironmentGeometryManager";
 import {FlagManager} from "./managers/FlagManager";
 import {InstanceGroupManager} from "./managers/InstanceGroupManager";
+import {
+	LoadingProgressManager,
+	sessionCountsForViewport,
+} from "./managers/LoadingProgressManager";
 import {MaterialBatchManager} from "./managers/MaterialBatchManager";
 import {PostProcessingManager} from "./managers/PostProcessingManager";
 import {PulseEffectManager} from "./managers/PulseEffectManager";
@@ -145,6 +150,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	private readonly _flagManager: FlagManager;
 	private readonly _geometryLoader: GeometryLoader;
 	private readonly _instanceGroupManager: InstanceGroupManager;
+	private readonly _loadingProgress: LoadingProgressManager;
 	private readonly _materialBatchManager: MaterialBatchManager;
 	private readonly _htmlElementAnchorLoader: HTMLElementAnchorLoader;
 	private readonly _id: string;
@@ -350,6 +356,20 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 		// start the creation and initialization process
 		this._renderer = this.renderingManager.createRenderer(
 			this._canvas.canvasElement,
+		);
+		// SS-10802: created after the renderer, so a failing renderer
+		// leaves no listener at the reporter (close() would never run)
+		this._loadingProgress = new LoadingProgressManager(
+			this.id,
+			this._eventEngine,
+			(sessionId) =>
+				sessionCountsForViewport(
+					sessionId,
+					this._stateEngine.sessionEngines,
+					this.id,
+					this._visibility,
+					this._visibilitySessionIds,
+				),
 		);
 		this._spinnerDivElement = this.renderingManager.addSpinner(
 			this._canvas.canvasElement,
@@ -1575,6 +1595,16 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 		return this._sceneTracingManager;
 	}
 
+	/** The loading progress of this viewport (see `ILoadingProgress`). */
+	public get loadingProgress(): ILoadingProgress {
+		return this._loadingProgress.value;
+	}
+
+	/** The manager of the loading progress, for the work of the viewport. */
+	public get loadingProgressManager(): LoadingProgressManager {
+		return this._loadingProgress;
+	}
+
 	/** The scene state of this viewport (see `ISceneState`). */
 	public get sceneState(): ISceneState {
 		return this._sceneTreeManager.sceneState;
@@ -1903,6 +1933,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 
 	public async close(): Promise<void> {
 		this._closed = true;
+		this._loadingProgress.close();
 		this._pulseEffectManager.dispose();
 		this._sceneTracingManager.dispose();
 		this._instanceGroupManager.clear();

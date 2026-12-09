@@ -17,10 +17,14 @@ import {
 	TreeNode,
 } from "@shapediver/viewer.shared.node-tree";
 import {
+	LoadingProgressReporter,
 	Logger,
 	ShapeDiverViewerDataProcessingError,
 } from "@shapediver/viewer.shared.services";
-import {type ISDTFOverview} from "@shapediver/viewer.shared.types";
+import {
+	type ISDTFOverview,
+	LOADING_PHASE,
+} from "@shapediver/viewer.shared.types";
 
 export class SDTFEngine {
 	// #region Properties (4)
@@ -49,11 +53,14 @@ export class SDTFEngine {
 	 * Load the sdtf content into a scene graph node.
 	 *
 	 * @param content the geometry content
+	 * @param jwtToken
+	 * @param sessionId the session of the content, for the loading progress
 	 * @returns the scene graph node
 	 */
 	public async loadContent(
 		content: ResOutputContent,
 		jwtToken?: string,
+		sessionId?: string,
 	): Promise<ITreeNode> {
 		const node = new TreeNode("sdtf");
 
@@ -77,7 +84,9 @@ export class SDTFEngine {
 
 		// load all chunks in parallel
 		const chunks = await Promise.all(
-			this._parsedFile.chunks.map((chunk, i) => this.loadChunk(chunk, i)),
+			this._parsedFile.chunks.map((chunk, i) =>
+				this.loadChunk(chunk, i, sessionId),
+			),
 		);
 		for (const chunk of chunks) node.children.push(chunk);
 
@@ -229,11 +238,13 @@ export class SDTFEngine {
 	 *
 	 * @param chunk
 	 * @param chunkId
+	 * @param sessionId
 	 * @returns
 	 */
 	private async loadChunk(
 		chunk: ISdtfReadableChunk,
 		chunkId: number,
+		sessionId?: string,
 	): Promise<TreeNode> {
 		const chunkDef = new TreeNode(chunk.name || "chunk_" + chunkId);
 
@@ -245,12 +256,14 @@ export class SDTFEngine {
 		// load items and nodes in parallel
 		const [items, nodes] = await Promise.all([
 			chunk.items !== undefined && chunk.items.length > 0
-				? Promise.all(
-						chunk.items.map((item, i) => this.loadItem(item, i)),
-					)
+				? Promise.all(this.loadItems(chunk.items, sessionId))
 				: [],
 			chunk.nodes !== undefined && chunk.nodes.length > 0
-				? Promise.all(chunk.nodes.map((n, i) => this.loadNode(n, i)))
+				? Promise.all(
+						chunk.nodes.map((n, i) =>
+							this.loadNode(n, i, sessionId),
+						),
+					)
 				: [],
 		]);
 
@@ -258,6 +271,37 @@ export class SDTFEngine {
 		if (nodes.length > 0) chunkDef.addChild(nodes);
 
 		return chunkDef;
+	}
+
+	/**
+	 * SS-10802: Starts loading the items and reports them to the loading
+	 * progress: announced here, done when each item settles.
+	 *
+	 * @param items
+	 * @param sessionId
+	 * @returns the promises of the items
+	 */
+	private loadItems(
+		items: ISdtfReadableDataItem[],
+		sessionId?: string,
+	): Promise<TreeNode>[] {
+		LoadingProgressReporter.instance.addTotal(
+			LOADING_PHASE.ATTRIBUTES,
+			items.length,
+			sessionId,
+		);
+		return items.map((item, i) => {
+			const promise = this.loadItem(item, i);
+			const done = () =>
+				LoadingProgressReporter.instance.addDone(
+					LOADING_PHASE.ATTRIBUTES,
+					1,
+					sessionId,
+				);
+			// both handlers: the rejection stays with the returned promise
+			promise.then(done, done);
+			return promise;
+		});
 	}
 
 	/**
@@ -312,11 +356,13 @@ export class SDTFEngine {
 	 *
 	 * @param node
 	 * @param nodeId
+	 * @param sessionId
 	 * @returns
 	 */
 	private async loadNode(
 		node: ISdtfReadableNode,
 		nodeId: number,
+		sessionId?: string,
 	): Promise<TreeNode> {
 		const nodeDef = new TreeNode(node.name || "node_" + nodeId);
 
@@ -328,12 +374,14 @@ export class SDTFEngine {
 		// load items and nodes in parallel
 		const [items, nodes] = await Promise.all([
 			node.items !== undefined && node.items.length > 0
-				? Promise.all(
-						node.items.map((item, i) => this.loadItem(item, i)),
-					)
+				? Promise.all(this.loadItems(node.items, sessionId))
 				: [],
 			node.nodes !== undefined && node.nodes.length > 0
-				? Promise.all(node.nodes.map((n, i) => this.loadNode(n, i)))
+				? Promise.all(
+						node.nodes.map((n, i) =>
+							this.loadNode(n, i, sessionId),
+						),
+					)
 				: [],
 		]);
 

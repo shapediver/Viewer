@@ -15,10 +15,13 @@ export interface ISessionGlobalAccessObjectDefinition {
 	// #region Properties (9)
 
 	readonly canUploadGLTF: boolean;
+	readonly excludeViewports: string[];
 	readonly id: string;
 	readonly initialOutputsLoaded: StatePromise<boolean>;
 	readonly initialized: StatePromise<boolean>;
 	readonly modelViewUrl: string;
+	/** The id of the session at the backend (not the session engine id). */
+	readonly sessionId: string | undefined;
 	readonly settingsEngine: SettingsEngine;
 	readonly settingsRegistered: StatePromise<boolean>;
 	readonly sessionCreationDefinition: SessionCreationDefinition;

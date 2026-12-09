@@ -59,7 +59,6 @@ export class GLTFLoader {
 	);
 	private readonly _eventEngine: EventEngine = EventEngine.instance;
 	private readonly _performanceEvaluator = PerformanceEvaluator.instance;
-	private readonly _progressUpdateLimit = 500;
 
 	private _baseUri: string | undefined;
 	private _body: ArrayBuffer | undefined;
@@ -67,7 +66,6 @@ export class GLTFLoader {
 	private _eventId: string = "";
 	private _numberOfNodes = 0;
 	private _numberOfConvertedNodes = 0;
-	private _progressTimer = 0;
 
 	// #endregion Properties (5)
 
@@ -99,7 +97,6 @@ export class GLTFLoader {
 		this._numberOfNodes = content.nodes
 			? Object.values(content.nodes).length
 			: 0;
-		this._progressTimer = performance.now();
 
 		this._baseUri = baseUri;
 		if (gltfBinary && gltfHeader)
@@ -583,11 +580,12 @@ export class GLTFLoader {
 
 		this._numberOfConvertedNodes++;
 
+		// SS-10802: a count step, so the number of events does not depend on the machine speed
+		const progressStep = Math.max(1, Math.ceil(this._numberOfNodes / 20));
 		if (
-			performance.now() - this._progressTimer >
-			this._progressUpdateLimit
+			this._numberOfConvertedNodes % progressStep === 0 ||
+			this._numberOfConvertedNodes === this._numberOfNodes
 		) {
-			this._progressTimer = performance.now();
 			const eventProgress: ITaskEvent = {
 				type: TASK_TYPE.GLTF_CONTENT_LOADING,
 				id: this._eventId,

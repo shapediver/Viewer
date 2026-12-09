@@ -352,6 +352,15 @@ export enum EVENTTYPE_VIEWPORT {
 	 * The VIEWPORT_HIDDEN-event is sent when the viewport has become hidden.
 	 */
 	VIEWPORT_HIDDEN = "viewport.hidden",
+	/**
+	 * The LOADING_PROGRESS-event is sent while the viewport loads, at most once
+	 * per animation frame, plus the final event with 1 right before the
+	 * VIEWPORT_VISIBLE-event. Its payload ({@link IViewportLoadingProgressEvent})
+	 * has the `loadingProgress` ({@link ILoadingProgress}). The progress value
+	 * never goes down within one load. When the viewport is hidden again, the
+	 * next event starts at 0 again.
+	 */
+	LOADING_PROGRESS = "viewport.loadingProgress",
 }
 
 // #endregion Enums (10)

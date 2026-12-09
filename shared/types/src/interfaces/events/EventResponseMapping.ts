@@ -17,6 +17,7 @@ import {type ISessionErrorEvent, type ISessionEvent} from "./ISessionEvent";
 import {type ITaskEvent} from "./ITaskEvent";
 import {
 	type IViewportEvent,
+	type IViewportLoadingProgressEvent,
 	type IViewportSceneStateEvent,
 	type IViewportUpdatedEvent,
 } from "./IViewportEvent";
@@ -40,6 +41,7 @@ export type EventResponseMapping = {
 	[EVENTTYPE_VIEWPORT.VIEWPORT_CREATED]: IViewportEvent;
 	[EVENTTYPE_VIEWPORT.VIEWPORT_UPDATED]: IViewportUpdatedEvent;
 	[EVENTTYPE_VIEWPORT.SCENE_STATE_CHANGED]: IViewportSceneStateEvent;
+	[EVENTTYPE_VIEWPORT.LOADING_PROGRESS]: IViewportLoadingProgressEvent;
 	[EVENTTYPE_VIEWPORT.VIEWPORT_CLOSED]: IViewportEvent;
 	[EVENTTYPE_VIEWPORT.VIEWPORT_VISIBLE]: IViewportEvent;
 	[EVENTTYPE_VIEWPORT.VIEWPORT_HIDDEN]: IViewportEvent;

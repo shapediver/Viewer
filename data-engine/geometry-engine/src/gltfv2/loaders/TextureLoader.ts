@@ -61,7 +61,10 @@ export class TextureLoader {
 		return this._loaded[textureId];
 	}
 
-	public async load(): Promise<void> {
+	/**
+	 * @param onSettled called when the load of a texture is settled (loaded or failed)
+	 */
+	public async load(onSettled?: () => void): Promise<void> {
 		if (!this._content.textures) return;
 		if (!this._content.images) {
 			const error = new ResponseError(
@@ -186,6 +189,10 @@ export class TextureLoader {
 				);
 			}
 		}
+
+		// SS-10802: both handlers, the rejection is reported below
+		if (onSettled)
+			for (const promise of promises) promise.then(onSettled, onSettled);
 
 		const results = await Promise.allSettled(promises);
 		for (const result of results) {
