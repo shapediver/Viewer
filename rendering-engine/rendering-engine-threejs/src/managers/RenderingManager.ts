@@ -43,6 +43,7 @@ import {ToneMappingEffect} from "./postprocessing/effects/tone-mapping/ToneMappi
 import {SSAARenderPass} from "./postprocessing/SSAARenderPass";
 import {SSREffect} from "./postprocessing/ssr/SSREffect";
 import {StillFrameAccumulator} from "./postprocessing/StillFrameAccumulator";
+import {installSeededRenderListSort} from "./RenderListOrder";
 import {updateMorphWeights} from "./sceneTree/SceenTreeManagerUtils";
 import {SHADOW_MAP_CHANNEL_INDICES} from "./sceneTree/sceneState";
 import {SceneTreeManager} from "./SceneTreeManager";
@@ -458,6 +459,8 @@ export class RenderingManager implements IManager {
 		// transparent objects blended in tree order and the GPU shaded hidden
 		// surfaces. Batches and instanced meshes are one draw each here.
 		renderer.sortObjects = true;
+		// SS-10835: sort each list starting from its previous order
+		installSeededRenderListSort(renderer);
 		renderer.setSize(canvas.width, canvas.height);
 		renderer.setClearColor(new THREE.Color("#ffffff"), 1);
 		this._maxTextureUnits = renderer
@@ -500,6 +503,8 @@ export class RenderingManager implements IManager {
 	 */
 	private readonly onContextRestored = (): void => {
 		if (this._renderingEngine.closed) return;
+		// SS-10835: three.js made a new renderLists object
+		installSeededRenderListSort(this._renderingEngine.renderer);
 		const restore = ++this._contextRestoreCount;
 		this._logger.info(
 			"RenderingManager: The WebGL context was restored. Restoring the scene.",
