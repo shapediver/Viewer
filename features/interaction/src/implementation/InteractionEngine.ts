@@ -40,6 +40,19 @@ import {filterHits} from "./utils/filterHits";
 // distances closer than this count as a tie
 const EPSILON = 1e-4;
 
+// the pointer travel (px) from which a press is a drag, the values of
+// DRAG_THRESHOLD and DRAG_THRESHOLD_TOUCH in managers/DragManager.ts
+const DRAG_THRESHOLD = 4;
+const DRAG_THRESHOLD_TOUCH = 10;
+
+/** The press of a gesture which reached the managers, see onPointerMove. */
+type PressedGesture = {
+	x: number;
+	y: number;
+	threshold: number;
+	dragging: boolean;
+};
+
 type PointerClaimEntry = {
 	claim: (event: PointerEvent, ray: IRay) => PointerClaim;
 	owner?: InteractionEngine;
@@ -174,8 +187,13 @@ export class InteractionEngine implements IInteractionEngine {
 	readonly #onWindowPointerDown = (event: PointerEvent) =>
 		this.#pressedPointers.add(event.pointerId);
 	// released outside of the canvas (after the canvas listeners otherwise)
-	readonly #onWindowPointerEnd = (event: PointerEvent) =>
+	readonly #onWindowPointerEnd = (event: PointerEvent) => {
 		this.#pressedPointers.delete(event.pointerId);
+		this.#pressedGestures.delete(event.pointerId);
+	};
+	// The press of each pointer whose pointerdown reached the managers. While
+	// such a pointer is dragged, hover is not picked (see onPointerMove).
+	readonly #pressedGestures = new Map<number, PressedGesture>();
 	readonly #interruptedPointers = new Set<number>();
 	// pointers which cannot hover whose interrupted gesture ended: the
 	// following pointerout is ignored too
@@ -374,6 +392,7 @@ export class InteractionEngine implements IInteractionEngine {
 			InteractionEngine.#engines.delete(this.#viewport.id);
 		this.#intersectionCache = undefined;
 		this.#queryCache = undefined;
+		this.#pressedGestures.clear();
 		this.#closed = true;
 	}
 
@@ -422,6 +441,7 @@ export class InteractionEngine implements IInteractionEngine {
 			);
 			for (const m in this.#managers)
 				this.#managers[m].cancelInteraction?.();
+			this.#pressedGestures.clear();
 			// a box selection in progress ends without selecting
 			if (this.#boxSelectionActive) {
 				if (this.#cameraFreezeFlag)
@@ -517,6 +537,15 @@ export class InteractionEngine implements IInteractionEngine {
 			this.holdClaimedPress(event, ray);
 			return;
 		}
+		this.#pressedGestures.set(event.pointerId, {
+			x: event.clientX,
+			y: event.clientY,
+			threshold:
+				event.pointerType === "touch"
+					? DRAG_THRESHOLD_TOUCH
+					: DRAG_THRESHOLD,
+			dragging: false,
+		});
 		this.onDown(event, ray);
 	}
 
@@ -634,6 +663,7 @@ export class InteractionEngine implements IInteractionEngine {
 		if (this.#closed) return;
 		const pressed = this.#pressedPointers.has(event.pointerId);
 		const interrupted = this.endGesture(event.pointerId);
+		this.#pressedGestures.delete(event.pointerId);
 		this.#pointerDownClaimed = false;
 		this.#claimedPress = undefined;
 		this.#outAfterUpPointers.add(event.pointerId);
@@ -681,6 +711,8 @@ export class InteractionEngine implements IInteractionEngine {
 		)
 			return false;
 		this.#pressedPointers.add(event.pointerId);
+		// no press point here: moves pick as before
+		this.#pressedGestures.delete(event.pointerId);
 		this.#interruptedPointers.delete(event.pointerId);
 		this.#outAfterUpPointers.delete(event.pointerId);
 		this.#pointerDownClaimed = false;
@@ -728,6 +760,32 @@ export class InteractionEngine implements IInteractionEngine {
 		this.#outAfterUpPointers.delete(event.pointerId);
 		if (this.#paused) return;
 		const ray = this.#viewport.pointerEventToRay(event);
+		// A pressed pointer dragged past the threshold (camera orbit or pan, a
+		// node drag) while the camera settings let the user move the camera:
+		// the hover under it is
+		// of no use and would change the highlight on every move, so the scene
+		// is not queried. The managers get onMove with no intersections on
+		// each move of the drag (which ends a hover), and one pick at the
+		// release (see onPointerUp). With a fixed camera, hover follows the
+		// pointer as before.
+		const press = this.#pressedGestures.get(event.pointerId);
+		if (press && event.buttons === 0) {
+			// released outside of the canvas without a pointerup reaching us
+			this.#pressedGestures.delete(event.pointerId);
+		} else if (press && !this.#boxSelectionActive) {
+			if (
+				!press.dragging &&
+				Math.hypot(event.clientX - press.x, event.clientY - press.y) >=
+					press.threshold &&
+				this.cameraMovable()
+			)
+				press.dragging = true;
+			if (press.dragging) {
+				for (const m in this.#managers)
+					this.#managers[m].onMove(event, ray, []);
+				return;
+			}
+		}
 		if (this.isPointerClaimed(event, ray, INTERACTION_STATE.MOVE)) {
 			for (const m in this.#managers)
 				this.#managers[m].onMove(event, ray, []);
@@ -741,6 +799,7 @@ export class InteractionEngine implements IInteractionEngine {
 		// the pointerout following the pointerup of an interrupted gesture of
 		// a pointer which cannot hover (e.g. touch) belongs to that gesture
 		if (this.#outAfterUpPointers.delete(event.pointerId)) return;
+		this.#pressedGestures.delete(event.pointerId);
 		if (this.#paused) return;
 		// the pointer of an interrupted gesture leaves: its end does not reach
 		// the managers, a hover since the continue ends
@@ -765,6 +824,8 @@ export class InteractionEngine implements IInteractionEngine {
 		const pressed = this.#pressedPointers.has(event.pointerId);
 		// the gesture ends, also while paused
 		const interrupted = this.endGesture(event.pointerId);
+		const dragged = this.#pressedGestures.get(event.pointerId)?.dragging;
+		this.#pressedGestures.delete(event.pointerId);
 		if (interrupted && event.pointerType === "touch")
 			this.#outAfterUpPointers.add(event.pointerId);
 		if (this.#paused || interrupted || !pressed) {
@@ -779,6 +840,26 @@ export class InteractionEngine implements IInteractionEngine {
 		}
 		const ray = this.#viewport.pointerEventToRay(event);
 		this.onEnd(event, ray, INTERACTION_STATE.UP);
+		// the one hover pick the drag skipped (it reuses the UP ray query while
+		// the scene is unchanged); skipped when the pointer is claimed, as for a move
+		if (
+			dragged &&
+			// a listener of the end may have paused or closed the engine
+			!this.#closed &&
+			!this.#paused &&
+			!this.isPointerClaimed(event, ray, INTERACTION_STATE.MOVE)
+		)
+			this.onMove(event, ray);
+	}
+
+	/** Whether the user can move the camera of the viewport with the pointer. */
+	private cameraMovable(): boolean {
+		const camera = this.#viewport.camera;
+		return (
+			!!camera &&
+			camera.enabled &&
+			(camera.enableRotation || camera.enablePan || camera.enableZoom)
+		);
 	}
 
 	/**
