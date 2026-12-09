@@ -13,6 +13,13 @@ import {collectErrors, openScenePage} from "../rendering-options/scene";
  * SS-10738: the same without accumulation, where the still image is a single
  * frame. The length of the still phase (`beautyRenderBlendingDuration`)
  * changes how many frames it draws.
+ *
+ * SS-10845: the soft-shadow fade of the still phase draws frames even without
+ * shadows and restarts the accumulation with each of them. The lasting mean
+ * starts from a fresh reflection history, so the number of fade frames does
+ * not show in the still image. The test uses a smooth metal, a strong
+ * reflection and a short mean, so that the first frame of the mean counts and
+ * its reflections do not settle by themselves.
  */
 
 /**
@@ -26,8 +33,10 @@ const settledCanvas = async (
 	reflections: boolean,
 	accumulationFrames = 8,
 	blendingDuration = 100,
+	ssrIntensity = 1,
+	sceneOptions: Parameters<typeof openScenePage>[1] = {},
 ) => {
-	const page = await openScenePage(browser);
+	const page = await openScenePage(browser, sceneOptions);
 	try {
 		const errors = collectErrors(page);
 		await page.evaluate(
@@ -36,6 +45,7 @@ const settledCanvas = async (
 				reflections,
 				accumulationFrames,
 				blendingDuration,
+				ssrIntensity,
 			}) => {
 				const w = <any>window;
 				const viewer = w.viewer;
@@ -48,7 +58,7 @@ const settledCanvas = async (
 				if (reflections)
 					viewer.postProcessing.addEffect({
 						type: w.SDV.POST_PROCESSING_EFFECT_TYPE.SSR,
-						properties: {intensity: 1},
+						properties: {intensity: ssrIntensity},
 					});
 				for (let i = 0; i < framesBefore; i++) await w.rendered();
 				viewer.accumulationMode = "hdr";
@@ -56,7 +66,13 @@ const settledCanvas = async (
 				viewer.beautyRenderBlendingDuration = blendingDuration;
 				await w.rendered();
 			},
-			{framesBefore, reflections, accumulationFrames, blendingDuration},
+			{
+				framesBefore,
+				reflections,
+				accumulationFrames,
+				blendingDuration,
+				ssrIntensity,
+			},
 		);
 		const image = await page.locator("#canvas").screenshot();
 		expect(errors).toEqual([]);
@@ -96,5 +112,17 @@ test.describe("Screen space reflections on a still scene", () => {
 		expect(second.equals(first)).toBe(true);
 		expect(third.equals(first)).toBe(true);
 		expect(longer.equals(first)).toBe(true);
+	});
+
+	test("the accumulated image does not depend on the fade frames", async ({
+		browser,
+	}) => {
+		const smooth = {metalRoughness: 0};
+		// no fade frames
+		const without = await settledCanvas(browser, 1, true, 2, 0, 4, smooth);
+		// several fade frames
+		const faded = await settledCanvas(browser, 1, true, 2, 1000, 4, smooth);
+
+		expect(faded.equals(without)).toBe(true);
 	});
 });
