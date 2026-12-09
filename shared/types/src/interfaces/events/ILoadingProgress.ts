@@ -6,7 +6,7 @@ export enum LOADING_PHASE {
 	SESSION = "session",
 	/** Loading the output content (download and parse); done when a content item is loaded. */
 	DOWNLOAD = "download",
-	/** Decoding the geometry (Draco meshes, accessors, textures; glTF 2 only). */
+	/** Reading the geometry data: Draco meshes, accessors and textures, including the texture downloads (glTF 2 only). */
 	GEOMETRY = "geometry",
 	/** Converting the glTF nodes to scene nodes (glTF 2 only). */
 	SCENE = "scene",
@@ -23,7 +23,9 @@ export enum LOADING_PHASE {
 }
 
 /**
- * The loading progress of a viewport.
+ * The loading progress of a viewport. The object is a snapshot that is
+ * replaced on each change; read the property again or listen to
+ * `LOADING_PROGRESS`.
  */
 export interface ILoadingProgress {
 	/**

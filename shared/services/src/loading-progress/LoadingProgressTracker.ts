@@ -50,7 +50,13 @@ export class LoadingProgressTracker {
 	private _lastTotalPhase?: LOADING_PHASE;
 	private _phases: {[key: string]: IPhaseState} = {};
 	private _progress = 0;
-	private _value!: ILoadingProgress;
+	// the current state as mutable fields; the frozen value is built lazily
+	private _currentDone = 0;
+	private _currentPhase: LOADING_PHASE = LOADING_PHASE.SESSION;
+	private _currentProgress = 0;
+	private _currentTotal = 0;
+	private _hasState = false;
+	private _value?: ILoadingProgress;
 	private _version = 0;
 
 	// #endregion Properties (6)
@@ -74,15 +80,22 @@ export class LoadingProgressTracker {
 	}
 
 	/**
-	 * The current state. The object is replaced when the state changes, so the
-	 * same state always gives the same object.
+	 * The current state. The object is built when it is read after a change
+	 * and cached, so the same state always gives the same object.
 	 */
 	public get value(): ILoadingProgress {
+		if (!this._value)
+			this._value = Object.freeze({
+				progress: this._currentProgress,
+				phase: this._currentPhase,
+				done: this._currentDone,
+				total: this._currentTotal,
+			});
 		return this._value;
 	}
 
 	/**
-	 * Counts up every time {@link value} was replaced. The owner can compare
+	 * Counts up every time {@link value} changed. The owner can compare
 	 * it with the version of its last emit.
 	 */
 	public get version(): number {
@@ -126,12 +139,7 @@ export class LoadingProgressTracker {
 		if (!this._active) return;
 		this._active = false;
 		this._progress = 1;
-		this._setValue({
-			progress: 1,
-			phase: LOADING_PHASE.FIRST_FRAME,
-			done: 1,
-			total: 1,
-		});
+		this._setValue(1, LOADING_PHASE.FIRST_FRAME, 1, 1);
 	}
 
 	/**
@@ -144,12 +152,7 @@ export class LoadingProgressTracker {
 		this._phases = {};
 		for (const phase of PIPELINE)
 			this._phases[phase] = {done: 0, total: 0, skipped: false};
-		this._setValue({
-			progress: 0,
-			phase: LOADING_PHASE.SESSION,
-			done: 0,
-			total: 0,
-		});
+		this._setValue(0, LOADING_PHASE.SESSION, 0, 0);
 	}
 
 	/**
@@ -247,18 +250,28 @@ export class LoadingProgressTracker {
 			environment.skipped = true;
 	}
 
-	private _setValue(value: ILoadingProgress): void {
-		const current = this._value;
+	private _setValue(
+		progress: number,
+		phase: LOADING_PHASE,
+		done: number,
+		total: number,
+	): void {
 		if (
-			current &&
-			current.progress === value.progress &&
-			current.phase === value.phase &&
-			current.done === value.done &&
-			current.total === value.total
+			this._hasState &&
+			this._currentProgress === progress &&
+			this._currentPhase === phase &&
+			this._currentDone === done &&
+			this._currentTotal === total
 		)
 			return;
 
-		this._value = Object.freeze(value);
+		this._hasState = true;
+		this._currentProgress = progress;
+		this._currentPhase = phase;
+		this._currentDone = done;
+		this._currentTotal = total;
+		// the frozen value is built when it is read
+		this._value = undefined;
 		this._version++;
 	}
 
@@ -304,12 +317,12 @@ export class LoadingProgressTracker {
 		current = current ?? this._lastTotalPhase ?? LOADING_PHASE.SESSION;
 		const state = this._phases[current];
 
-		this._setValue({
-			progress: this._progress,
-			phase: current,
-			done: Math.min(state.done, state.total),
-			total: state.total,
-		});
+		this._setValue(
+			this._progress,
+			current,
+			Math.min(state.done, state.total),
+			state.total,
+		);
 	}
 
 	// #endregion Private Methods (4)

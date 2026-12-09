@@ -277,13 +277,19 @@ describe("LoadingProgressTracker", () => {
 	});
 
 	it("does not skip the session and download for work of the environment, conversion or shaders", () => {
-		for (const phase of [
-			LOADING_PHASE.ENVIRONMENT,
-			LOADING_PHASE.CONVERSION,
-			LOADING_PHASE.SHADERS,
-		]) {
+		// the share of the finished phase while session and download (total
+		// 0) are still in the weights: 5/85, 15/95 and 10/80 (the environment
+		// is skipped when shaders or conversion have work, the conversion is
+		// skipped without work). It would be larger if the phase dropped them.
+		const expected: [LOADING_PHASE, number][] = [
+			[LOADING_PHASE.ENVIRONMENT, 5 / 85],
+			[LOADING_PHASE.CONVERSION, 15 / 95],
+			[LOADING_PHASE.SHADERS, 10 / 80],
+		];
+		for (const [phase, share] of expected) {
 			const tracker = new LoadingProgressTracker();
 			tracker.set(phase, 1, 1);
+			expect(tracker.value.progress).toBeCloseTo(share, 10);
 			tracker.set(LOADING_PHASE.SESSION, 1, 2);
 			tracker.set(LOADING_PHASE.DOWNLOAD, 1, 2);
 			// session and download stay in the weights: they have a total and

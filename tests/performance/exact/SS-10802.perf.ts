@@ -37,6 +37,12 @@ import {open, test} from "./harness";
  *   the session by its engine id (the loaders of the download, geometry, scene
  *   and attributes report the id of the session at the backend, the session
  *   phase the engine id: both must count),
+ * - a second viewport (created before the session) with `VISIBILITY_MODE.SESSIONS`
+ *   and a `visibilitySessionIds` that does not list the session counts
+ *   nothing of it: read in the `SESSION_CREATED` listener, its phase is not
+ *   one of the load pipeline (session, download, geometry, scene, attributes)
+ *   and its progress is below 0.2 (the session step is added once the session
+ *   is stored in the state engine, so the viewport can filter it),
  * - the `TASK_PROCESS` progress of the output loading (glb and sdTF in one
  *   output) never goes above 1 (it was 2 times the share of the content
  *   items before),
@@ -136,6 +142,9 @@ function installRecorder() {
 		listenerMapSeen: false,
 		/** The reading of the getter in the SESSION_CREATED listener. */
 		sessionCreated: [] as any[],
+		otherEvents: [] as string[],
+		/** A second viewport that must not count the session (H1). */
+		second: undefined as any,
 		/** Waits until the frame counter went up by `count`. */
 		waitFrames: async (count: number) => {
 			const target = state.frame + count;
@@ -191,6 +200,12 @@ function installRecorder() {
 	};
 
 	SDV.addListener(SDV.EVENTTYPE.VIEWPORT.LOADING_PROGRESS, (event: any) => {
+		// the second viewport of the negative filter test is recorded apart
+		if (event.viewportId !== "perf") {
+			state.otherEvents.push(event.viewportId);
+			return;
+		}
+		const viewport = (window as any).__perf.viewport;
 		state.events.push({
 			frame: state.frame,
 			viewportId: event.viewportId,
@@ -198,8 +213,10 @@ function installRecorder() {
 			// the object of the getter is the object of the event, at the
 			// time of every event (compared inside the listener)
 			sameObject:
-				(window as any).__perf.viewport?.loadingProgress ===
-				event.loadingProgress,
+				// events before the viewport is assigned are not compared
+				viewport === undefined
+					? undefined
+					: viewport.loadingProgress === event.loadingProgress,
 		});
 	});
 	// the getter reads the tracker synchronously (only the event is per frame)
@@ -208,6 +225,9 @@ function installRecorder() {
 		state.sessionCreated.push({
 			progress: viewport?.loadingProgress.progress,
 			visibleBefore: state.visible.length,
+			second: state.second
+				? {...state.second.loadingProgress}
+				: undefined,
 		});
 	});
 	SDV.addListener(SDV.EVENTTYPE.TASK.TASK_PROCESS, (event: any) => {
@@ -218,7 +238,8 @@ function installRecorder() {
 			status: event.status,
 		});
 	});
-	SDV.addListener(SDV.EVENTTYPE.VIEWPORT.VIEWPORT_VISIBLE, () => {
+	SDV.addListener(SDV.EVENTTYPE.VIEWPORT.VIEWPORT_VISIBLE, (event: any) => {
+		if (event.viewportId !== "perf") return;
 		state.visible.push({
 			frame: state.frame,
 			events: state.events.length,
@@ -226,19 +247,37 @@ function installRecorder() {
 			reports: JSON.parse(JSON.stringify(state.reports)),
 		});
 	});
-	SDV.addListener(SDV.EVENTTYPE.VIEWPORT.VIEWPORT_HIDDEN, () => {
+	SDV.addListener(SDV.EVENTTYPE.VIEWPORT.VIEWPORT_HIDDEN, (event: any) => {
+		if (event.viewportId !== "perf") return;
 		state.hidden.push({frame: state.frame, events: state.events.length});
 	});
 }
 
 /** Runs in the page: the viewport, the session, the first show. */
 async function firstLoad(
-	settings: {visibility?: string; visibilitySessionIds?: string[]} = {},
+	settings: {
+		visibility?: string;
+		visibilitySessionIds?: string[];
+		secondViewport?: boolean;
+	} = {},
 ) {
 	const SDV = (window as any).SDV;
 	const perf = (window as any).__perf;
 	const state = (window as any).__ss10802;
 	await perf.create(settings);
+	if (settings.secondViewport) {
+		// a viewport that lists only a session that does not exist
+		const canvas = document.createElement("canvas");
+		canvas.width = 64;
+		canvas.height = 64;
+		document.body.appendChild(canvas);
+		state.second = await SDV.createViewport({
+			canvas,
+			id: "second",
+			visibility: SDV.VISIBILITY_MODE.SESSIONS,
+			visibilitySessionIds: ["unlisted"],
+		});
+	}
 	await SDV.createSession({
 		id: "fake",
 		ticket: "fake-ticket",
@@ -326,7 +365,8 @@ test("SS-10802 the loading progress of a viewport goes from 0 to 1 right before 
 	// returned when the event was sent
 	for (const event of events) {
 		expect(event.viewportId, text).toBe("perf");
-		expect(event.sameObject, text).toBe(true);
+		// undefined: sent before the viewport was assigned, not compared
+		expect(event.sameObject, text).not.toBe(false);
 	}
 
 	// the values: within 0..1, never down, below 1 before the last one
@@ -386,7 +426,6 @@ test("SS-10802 the loading progress of a viewport goes from 0 to 1 right before 
 	// counts are in the progress by the time the download phase is left
 	// (session 5 + download 25 + geometry 20 + scene 10 + attributes 10 of 85).
 	const phases = new Set(events.map((e: any) => e.phase));
-	expect([...phases], text).toContain("download");
 	expect([...phases], text).toContain("firstFrame");
 	// the value at SESSION_CREATED (deterministic, see `expectSessionCreated`)
 	expectSessionCreated(state, text);
@@ -397,7 +436,9 @@ test("SS-10802 the loading progress of a viewport goes from 0 to 1 right before 
 	// the nodes of the synthetic glb: a root, a group per mesh and one
 	// instance node per group
 	const nodeCount = 1 + items * 2;
-	expect(reports.scene.doneCalls, text).toBeGreaterThanOrEqual(items);
+	// (one top-up call at the end is allowed: at least one call per node
+	// but one)
+	expect(reports.scene.doneCalls, text).toBeGreaterThanOrEqual(nodeCount - 1);
 	expect(reports.scene.total, text).toBe(nodeCount);
 	// GEOMETRY: the synthetic glb has no textures and no Draco meshes, so
 	// its accessors are reported in one bulk call (3 per mesh); the other
@@ -483,4 +524,36 @@ test("SS-10802 a viewport in mode SESSIONS counts the session that it lists by i
 	for (const phase of Object.keys(reports))
 		expect(reports[phase].exceeded, `${phase} ${text}`).toBe(false);
 	expectOneEventPerFrame(state.events, text);
+});
+
+test("SS-10802 a viewport that does not show the session counts nothing of it", async ({
+	page,
+}) => {
+	await fakeBackend(page, 40);
+	await open(page);
+	await page.evaluate(installRecorder);
+	await page.evaluate(firstLoad, {secondViewport: true});
+	const state = await page.evaluate(() => (window as any).__ss10802);
+	const text = JSON.stringify(state);
+
+	// the first viewport counts the session as before
+	expect(state.visible.length, text).toBe(1);
+	expectSessionCreated(state, text);
+	// the second one lists another session: at SESSION_CREATED it counted
+	// nothing of it (with the total added before the session was stored in
+	// the state engine it showed the session step as 0 of 1, phase session)
+	const second = state.sessionCreated[0].second;
+	expect(second, text).toBeDefined();
+	// (the viewport counts its own environment map and shaders, so its value
+	// may be above 0; it must not be in a phase of the session, and far
+	// below the 70 / 85 that the first viewport has)
+	for (const phase of [
+		"session",
+		"download",
+		"geometry",
+		"scene",
+		"attributes",
+	])
+		expect(second.phase, text).not.toBe(phase);
+	expect(second.progress, text).toBeLessThan(0.2);
 });

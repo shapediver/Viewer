@@ -358,7 +358,7 @@ export enum EVENTTYPE_VIEWPORT {
 	 * VIEWPORT_VISIBLE-event. Its payload ({@link IViewportLoadingProgressEvent})
 	 * has the `loadingProgress` ({@link ILoadingProgress}). The progress value
 	 * never goes down within one load. When the viewport is hidden again, the
-	 * next event starts at 0 again.
+	 * value goes back to 0 and counts up again.
 	 */
 	LOADING_PROGRESS = "viewport.loadingProgress",
 }

@@ -220,10 +220,13 @@ export class CreationControlCenterSession implements ICreationControlCenterSessi
 
 		// SS-10802: one counted step for the session creation, done after
 		// the session engine is initialized (or when the creation fails); the
-		// outputs count in the later phases
+		// outputs count in the later phases. The total is added once the
+		// session is stored in the state engine, so the viewports can resolve
+		// its id and filter it
+		let sessionStepTotal = false;
 		let sessionStepDone = false;
 		const completeSessionStep = () => {
-			if (sessionStepDone) return;
+			if (!sessionStepTotal || sessionStepDone) return;
 			sessionStepDone = true;
 			LoadingProgressReporter.instance.addDone(
 				LOADING_PHASE.SESSION,
@@ -231,11 +234,6 @@ export class CreationControlCenterSession implements ICreationControlCenterSessi
 				sessionEngineId,
 			);
 		};
-		LoadingProgressReporter.instance.addTotal(
-			LOADING_PHASE.SESSION,
-			1,
-			sessionEngineId,
-		);
 
 		try {
 			const eventStart: ITaskEvent = {
@@ -293,6 +291,13 @@ export class CreationControlCenterSession implements ICreationControlCenterSessi
 
 			this.#stateEngine.sessionEngines[sessionEngineId] =
 				new SessionGlobalAccessObject(sessionEngine, properties);
+
+			sessionStepTotal = true;
+			LoadingProgressReporter.instance.addTotal(
+				LOADING_PHASE.SESSION,
+				1,
+				sessionEngineId,
+			);
 
 			const eventInit: ITaskEvent = {
 				type: TASK_TYPE.SESSION_CREATION,

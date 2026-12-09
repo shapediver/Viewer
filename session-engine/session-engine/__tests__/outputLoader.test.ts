@@ -390,13 +390,15 @@ describe("OutputLoader task progress", () => {
 		);
 		expect(high.length).toBeGreaterThan(0);
 		expect(high[0]).toBeCloseTo(0.5);
-		// a negative report counts as 0, not as -3
+		// a negative report counts as 0, not as -3: when the second item
+		// reports 1 afterwards, the output is at 0.5, not at -1
 		const low = await loadWithReports(["glb", "sdtf"], "clamp-low", (id) =>
-			id.endsWith("_0") ? [{id, progress: -3}] : [],
+			id.endsWith("_0") ? [{id, progress: -3}] : [{id, progress: 1}],
 		);
 		expect(low.length).toBeGreaterThan(0);
 		for (const p of low) expect(p).toBeGreaterThanOrEqual(0);
 		expect(low[0]).toBeCloseTo(0);
+		expect(low[low.length - 1]).toBeCloseTo(0.5);
 	});
 
 	it("divides by the number of tasks when there are more tasks than content items", async () => {
@@ -457,11 +459,15 @@ describe("OutputLoader task progress", () => {
 		const reporter = LoadingProgressReporter.instance;
 		const totals: number[] = [];
 		const dones: number[] = [];
-		const token = reporter.addListener((phase, totalDelta, doneDelta) => {
-			if (phase !== LOADING_PHASE.DOWNLOAD) return;
-			if (totalDelta) totals.push(totalDelta);
-			if (doneDelta) dones.push(doneDelta);
-		});
+		const sessionIds: (string | undefined)[] = [];
+		const token = reporter.addListener(
+			(phase, totalDelta, doneDelta, sessionId) => {
+				if (phase !== LOADING_PHASE.DOWNLOAD) return;
+				if (totalDelta) totals.push(totalDelta);
+				if (doneDelta) dones.push(doneDelta);
+				sessionIds.push(sessionId);
+			},
+		);
 		try {
 			GlobalAccessObjects.instance.loadContent = async (content) => {
 				await Promise.resolve();
@@ -482,6 +488,9 @@ describe("OutputLoader task progress", () => {
 			const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
 			expect(sum(totals)).toBe(2);
 			expect(sum(dones)).toBe(2);
+			// every report carries the backend session id of the loader
+			expect(sessionIds.length).toBeGreaterThan(0);
+			for (const id of sessionIds) expect(id).toBe("s");
 		} finally {
 			reporter.removeListener(token);
 		}
