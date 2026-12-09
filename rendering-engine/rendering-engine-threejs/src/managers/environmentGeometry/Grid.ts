@@ -97,6 +97,10 @@ export class Grid implements IEnvironmentGeometry {
 		this._gridObject.add(this._grid);
 
 		this._grid.position.set(position[0], position[1], position[2]);
+		// SS-10805: the compile of the grid that was just replaced is queued
+		this._renderingEngine.renderingManager.replaceHiddenEnvironment(
+			this._grid,
+		);
 	}
 
 	public updatePosition(position: vec3): void {
