@@ -34,6 +34,10 @@ import {shadowShapeKey} from "../materials/shadowShape";
 import {renderInScope} from "../objects/SDObject";
 import {RenderingEngine} from "../RenderingEngine";
 import {
+	shaderProgressCounts,
+	shaderProgressReport,
+} from "./LoadingProgressManager";
+import {
 	canWaitForParallelCompile,
 	dropParallelCompileProbe,
 	ParallelCompileWait,
@@ -174,6 +178,15 @@ export class RenderingManager implements IManager {
 	private _compileSliceCamera: THREE.Camera | null = null;
 	/** The programs before the first pending slice; the wait starts after the last. */
 	private _compileSlicesBefore: Set<IProgramStatus> | null = null;
+	/**
+	 * SS-10805: the programs the compiles of this loading cycle created while
+	 * the viewport was hidden. They give the shaders progress.
+	 */
+	private _cyclePrograms = new Set<IProgramStatus>();
+	/** SS-10805: the programs of the cycle whose link was finished here. */
+	private _cycleLinked = new Set<IProgramStatus>();
+	/** SS-10805: the shaders counts last reported in this cycle. */
+	private _shadersReported: {done: number; total: number} | null = null;
 	/** The draw the whole scene was last compiled for. */
 	private _compiledFor: SceneDraw | null = null;
 	/** The depth materials of {@link compileShadowDepth}, one per side. */
@@ -935,6 +948,7 @@ export class RenderingManager implements IManager {
 					this._postProcessingCompileRequested = true;
 			}
 		}
+		this.collectCyclePrograms(last ? first : before);
 		// SS-10805: also covers the programs of the contact shadow. The last
 		// slice covers those of every slice: the parallel compile can turn
 		// unreliable (SS-10786) after earlier slices relied on it.
@@ -950,7 +964,58 @@ export class RenderingManager implements IManager {
 	private finishLinks(before: Set<IProgramStatus>): void {
 		if (canWaitForParallelCompile(this._renderingEngine.renderer)) return;
 		for (const program of this.livePrograms())
-			if (!before.has(program)) program.getUniforms?.();
+			if (!before.has(program)) {
+				program.getUniforms?.();
+				this._cycleLinked.add(program);
+			}
+	}
+
+	/**
+	 * SS-10805: adds the programs created since `before` to the programs of
+	 * the loading cycle, if the viewport is hidden.
+	 */
+	private collectCyclePrograms(before: Set<IProgramStatus>): void {
+		if (!this._hidden) return;
+		for (const program of this.livePrograms())
+			if (!before.has(program)) this._cyclePrograms.add(program);
+	}
+
+	/** SS-10805: starts the shaders counts of a new loading cycle. */
+	private resetCyclePrograms(): void {
+		this._cyclePrograms.clear();
+		this._cycleLinked.clear();
+		this._shadersReported = null;
+	}
+
+	/**
+	 * SS-10805: reports the programs of the cycle that are ready (linked,
+	 * without the parallel compile) and the programs expected in total.
+	 * Called once per frame, while the viewport is hidden.
+	 */
+	private reportShaderProgress(): void {
+		const manager = this._renderingEngine.loadingProgressManager;
+		if (!this._hidden || !manager.active) return;
+		let pendingKeys = 0;
+		for (const slice of this._compileSlices) pendingKeys += slice.keys.size;
+		const last = this._shadersReported;
+		const live = new Set(this.livePrograms());
+		// Linked here (no parallel compile), released by a wait that ended,
+		// or finished by the driver. The SS-10786 probe is not read: only a
+		// real wait ages it.
+		const report = shaderProgressReport(
+			shaderProgressCounts(
+				this._cyclePrograms,
+				pendingKeys,
+				(program) =>
+					!live.has(program) ||
+					this._cycleLinked.has(program) ||
+					program.isReady(),
+			),
+			last,
+		);
+		if (!report) return;
+		this._shadersReported = report;
+		manager.set(LOADING_PHASE.SHADERS, report.done, report.total);
 	}
 
 	/**
@@ -962,33 +1027,18 @@ export class RenderingManager implements IManager {
 	 */
 	private waitForNewPrograms(before: Set<IProgramStatus>): void {
 		const renderer = this._renderingEngine.renderer;
-		// SS-10786: also false when the driver does not report finished programs
-		if (!canWaitForParallelCompile(renderer)) {
-			// SS-10802: no program count can come, the phase has no work
+		// SS-10805: the compile created no program and none is pending: the
+		// phase has no work (a skip has no effect once the phase has a total)
+		if (this._cyclePrograms.size === 0 && this._compileSlices.length === 0)
 			this._renderingEngine.loadingProgressManager.skip(
 				LOADING_PHASE.SHADERS,
 			);
-			return;
-		}
+		// SS-10786: also false when the driver does not report finished programs
+		if (!canWaitForParallelCompile(renderer)) return;
 		const pending = this._compilingPrograms ?? new Set<IProgramStatus>();
-		const sizeBefore = pending.size;
 		for (const program of this.livePrograms())
 			if (!before.has(program)) pending.add(program);
-		// SS-10802: the compile found no new program, the phase has no work
-		// (a skip has no effect once the phase has a total)
-		if (pending.size === 0 || pending.size <= sizeBefore)
-			this._renderingEngine.loadingProgressManager.skip(
-				LOADING_PHASE.SHADERS,
-			);
 		if (pending.size === 0) return;
-		// SS-10802: one item per program, until SS-10805 replaces these counts
-		// with `loadingProgressManager.set()`
-		if (pending.size > sizeBefore)
-			this._renderingEngine.loadingProgressManager.addWork(
-				LOADING_PHASE.SHADERS,
-				pending.size - sizeBefore,
-				0,
-			);
 		if (!this._compilingPrograms)
 			this._compileWait = new ParallelCompileWait(renderer);
 		this._compilingPrograms = pending;
@@ -1076,6 +1126,7 @@ export class RenderingManager implements IManager {
 			renderer.initRenderTarget(target);
 
 		// SS-10805: the programs link before the viewport shows
+		this.collectCyclePrograms(before);
 		if (this._hidden) this.finishLinks(before);
 		this.waitForNewPrograms(before);
 	}
@@ -1662,6 +1713,7 @@ export class RenderingManager implements IManager {
 		this._compileSliceObjects.clear();
 		this._compileSlicesBefore = null;
 		this._compileSliceCamera = null;
+		this.resetCyclePrograms();
 		for (const depth of this._shadowDepthMaterials.values())
 			depth.dispose();
 		this._shadowDepthMaterials.clear();
@@ -2109,6 +2161,8 @@ export class RenderingManager implements IManager {
 		// wait of SS-10786 starts to count after the last slice, so the frame
 		// of the last slice does not check it.
 		const compiling = slicesBusy || !this.shadersCompiled();
+		// SS-10805: at most once per frame, and only when the counts changed
+		this.reportShaderProgress();
 
 		// toggle the blurring
 		this.toggleBusyMode(states.busyMode);
@@ -2125,6 +2179,7 @@ export class RenderingManager implements IManager {
 			if (this._hidden === false) {
 				// SS-10802: hiding again starts a new loading cycle
 				this._renderingEngine.loadingProgressManager.start();
+				this.resetCyclePrograms();
 				this._eventEngine.emitEvent(
 					EVENTTYPE.VIEWPORT.VIEWPORT_HIDDEN,
 					{viewportId: this._renderingEngine.id},
@@ -2147,6 +2202,8 @@ export class RenderingManager implements IManager {
 					this._hasBeenVisible = true;
 					// SS-10802: progress 1 arrives before VIEWPORT_VISIBLE
 					this._renderingEngine.loadingProgressManager.finish();
+					// the counts are done: drop the program references
+					this.resetCyclePrograms();
 					this._eventEngine.emitEvent(
 						EVENTTYPE.VIEWPORT.VIEWPORT_VISIBLE,
 						{viewportId: this._renderingEngine.id},
@@ -3248,13 +3305,9 @@ export class RenderingManager implements IManager {
 	 * context compiles new programs, with a wait of their own.
 	 */
 	private forgetPendingCompile(): void {
-		// SS-10802: the programs that are left count as done
-		if (this._compilingPrograms?.size)
-			this._renderingEngine.loadingProgressManager.addWork(
-				LOADING_PHASE.SHADERS,
-				0,
-				this._compilingPrograms.size,
-			);
+		// SS-10805: the programs that are left count as done
+		for (const program of this._compilingPrograms ?? [])
+			this._cycleLinked.add(program);
 		this._compilingPrograms = null;
 		this._compileWait = null;
 		dropParallelCompileProbe(this._renderingEngine.renderer);
@@ -3281,22 +3334,10 @@ export class RenderingManager implements IManager {
 				break;
 			}
 			programs.delete(program);
-			// SS-10802: one item per program, until SS-10805 replaces these
-			// counts with `loadingProgressManager.set()`
-			this._renderingEngine.loadingProgressManager.addWork(
-				LOADING_PHASE.SHADERS,
-				0,
-				1,
-			);
 		}
 
-		// SS-10802: the programs that are left (the wait ended) count as done
-		if (programs.size > 0)
-			this._renderingEngine.loadingProgressManager.addWork(
-				LOADING_PHASE.SHADERS,
-				0,
-				programs.size,
-			);
+		// SS-10805: the programs that are left (the wait ended) count as done
+		for (const program of programs) this._cycleLinked.add(program);
 		this._compilingPrograms = null;
 		this._compileWait = null;
 		// Frames were skipped. Draw the next one; render() would also restart
