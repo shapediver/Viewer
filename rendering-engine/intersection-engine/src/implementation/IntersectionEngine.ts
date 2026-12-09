@@ -34,6 +34,52 @@ export type InstanceSlotCache = Map<
 	{entersMesh: boolean; slots: Map<number, THREE.Intersection[]>}
 >;
 
+/**
+ * The hits of the standard raycast of one object for one ray. A hit that
+ * belongs to none of the geometry data of a node is returned by the first
+ * entry of the node only (`unmatchedTaken`). The hits are grouped by the key
+ * of their geometry data once, and the batched meshes the ray can hit are
+ * found once, so the entries of a node only look up their own.
+ */
+export interface IObjectIntersections {
+	hits: THREE.Intersection[];
+	/** the hits of the geometry data of the index, by key */
+	byKey: Map<string, THREE.Intersection[]>;
+	/** the hits of no geometry data of the index */
+	unmatched: THREE.Intersection[];
+	unmatchedTaken: boolean;
+	batchedMeshes: Set<THREE.BatchedMesh>;
+}
+
+export type ObjectIntersectionCache = Map<THREE.Object3D, IObjectIntersections>;
+
+const LINE_OR_POINT_TYPES = new Set([
+	"Line",
+	"LineLoop",
+	"LineSegments",
+	"Line2",
+	"Points",
+]);
+
+/**
+ * Whether the object is a line or points object whose material opacity (every
+ * entry of an array) is at or below the threshold.
+ */
+function isInvisibleLineOrPoints(
+	object: THREE.Object3D,
+	threshold: number,
+): boolean {
+	if (!LINE_OR_POINT_TYPES.has(object.type)) return false;
+	const material = (object as THREE.Line).material as
+		| THREE.Material
+		| THREE.Material[]
+		| undefined;
+	if (!material) return false;
+	return Array.isArray(material)
+		? material.every((entry) => entry.opacity <= threshold)
+		: material.opacity <= threshold;
+}
+
 export class IntersectionEngine implements IIntersectionEngine {
 	// #region Properties (9)
 
@@ -131,6 +177,12 @@ export class IntersectionEngine implements IIntersectionEngine {
 		options?: {
 			rayCasterParams?: THREE.RaycasterParameters;
 			selectionBox?: SelectionBox;
+			/**
+			 * Lines and points whose material opacity is at or below this
+			 * value (for an array of materials: every entry) are not
+			 * raycast. Meshes are always raycast.
+			 */
+			skipInvisibleLinesAndPointsBelow?: number;
 		},
 	): IIntersectionDefinition[] {
 		if (options?.selectionBox) {
@@ -149,6 +201,9 @@ export class IntersectionEngine implements IIntersectionEngine {
 				THREE.Intersection[]
 			>();
 			const instanceSlotCache: InstanceSlotCache = new Map();
+			// The objects of one ray are raycast once, not once for each
+			// geometry data of the node.
+			const objectIntersectionCache: ObjectIntersectionCache = new Map();
 			let intersections: IRayTracingIntersection[] = [];
 			// Only the nodes a ray can hit are tested, in list order, and of
 			// their instances only those the ray can hit.
@@ -171,6 +226,8 @@ export class IntersectionEngine implements IIntersectionEngine {
 					batchedIntersectionCache,
 					hierarchy.instanceSlots(index),
 					instanceSlotCache,
+					objectIntersectionCache,
+					options?.skipInvisibleLinesAndPointsBelow,
 				);
 				if (currentIntersections)
 					intersections = intersections.concat(currentIntersections);
@@ -228,6 +285,8 @@ export class IntersectionEngine implements IIntersectionEngine {
 	 * Without them every instance is tested.
 	 * @param instanceSlotCache the hits of single instances of this ray, so
 	 * nodes that share an instance test it once.
+	 * @param objectIntersectionCache only for the entries of this engine's own
+	 * list (`intersect`): the hits are split by the keys of its index.
 	 */
 	public intersectNode(
 		ray: IRay,
@@ -246,6 +305,8 @@ export class IntersectionEngine implements IIntersectionEngine {
 		> = new Map(),
 		instanceSlots?: readonly IInstanceSlot[],
 		instanceSlotCache: InstanceSlotCache = new Map(),
+		objectIntersectionCache?: ObjectIntersectionCache,
+		skipInvisibleBelow?: number,
 	): IRayTracingIntersection[] | undefined {
 		if (node.visible === false) return;
 
@@ -274,6 +335,8 @@ export class IntersectionEngine implements IIntersectionEngine {
 						batchedIntersectionCache,
 						instanceSlots,
 						instanceSlotCache,
+						objectIntersectionCache,
+						skipInvisibleBelow,
 					);
 			}
 		} else {
@@ -288,6 +351,8 @@ export class IntersectionEngine implements IIntersectionEngine {
 				batchedIntersectionCache,
 				instanceSlots,
 				instanceSlotCache,
+				objectIntersectionCache,
+				skipInvisibleBelow,
 			);
 		}
 	}
@@ -347,16 +412,25 @@ export class IntersectionEngine implements IIntersectionEngine {
 	private intersectSkippingBatchedSources(
 		object: THREE.Object3D,
 		output: THREE.Intersection[] = [],
+		skipInvisibleBelow?: number,
 	): THREE.Intersection[] {
 		// The raycast of `Object3D` (groups, the placeholders of instances)
 		// finds nothing: it is not called.
 		if (
 			object.userData.batchedMesh == null &&
-			object.raycast !== THREE.Object3D.prototype.raycast
+			object.raycast !== THREE.Object3D.prototype.raycast &&
+			!(
+				skipInvisibleBelow !== undefined &&
+				isInvisibleLineOrPoints(object, skipInvisibleBelow)
+			)
 		)
 			this.raycastObject(object, output);
 		for (let i = 0; i < object.children.length; i++)
-			this.intersectSkippingBatchedSources(object.children[i], output);
+			this.intersectSkippingBatchedSources(
+				object.children[i],
+				output,
+				skipInvisibleBelow,
+			);
 		return output;
 	}
 
@@ -581,6 +655,8 @@ export class IntersectionEngine implements IIntersectionEngine {
 		> = new Map(),
 		instanceSlots?: readonly IInstanceSlot[],
 		instanceSlotCache: InstanceSlotCache = new Map(),
+		objectIntersectionCache?: ObjectIntersectionCache,
+		skipInvisibleBelow?: number,
 	): IRayTracingIntersection[] | undefined {
 		installRaycastWorkCounters();
 		if (rayCasterParams) this._raycaster.params = rayCasterParams;
@@ -701,23 +777,19 @@ export class IntersectionEngine implements IIntersectionEngine {
 			});
 		});
 
-		const batchedMeshes = new Set<THREE.BatchedMesh>();
 		const convertedNode = node.convertedObject[viewportId!] as
 			| THREE.Object3D
 			| undefined;
-		convertedNode?.traverse((child) => {
-			const batch = child.userData.batchedMesh as
-				| THREE.BatchedMesh
-				| undefined;
-			// A batch is only tested if the ray can hit one of its members
-			// of this node (the batch raycast visits every instance).
-			if (
-				batch &&
-				!batchedMeshes.has(batch) &&
-				this.rayHitsMemberBounds(this._raycaster.ray, child, batch)
-			)
-				batchedMeshes.add(batch);
-		});
+		const objectIntersections = convertedNode
+			? this.objectIntersections(
+					node,
+					convertedNode,
+					skipInvisibleBelow,
+					objectIntersectionCache,
+				)
+			: undefined;
+		const batchedMeshes =
+			objectIntersections?.batchedMeshes ?? new Set<THREE.BatchedMesh>();
 		batchedMeshes.forEach((mesh) => {
 			let meshIntersections = batchedIntersectionCache.get(mesh);
 			if (!meshIntersections) {
@@ -781,16 +853,24 @@ export class IntersectionEngine implements IIntersectionEngine {
 		});
 
 		// Standard (non-instanced) path
-		const threeJsObject = node.convertedObject[
-			viewportId!
-		] as THREE.Object3D;
-		if (threeJsObject) {
-			// A batched member is already returned from the BatchedMesh, so
-			// its hidden source mesh would be a second hit of the same
-			// surface. It is not raycast at all.
-			const intersectionThree = this.intersectSkippingBatchedSources(
-				threeJsObject,
-			).sort((a, b) => a.distance - b.distance);
+		if (objectIntersections) {
+			const cached = objectIntersections;
+			// The hits of the object are the same for every geometry data of
+			// the node: each one is returned by the geometry data it belongs to.
+			// Hits that belong to none of them are returned once.
+			let intersectionThree = cached.hits;
+			if (objectIntersectionCache && cached.hits.length > 0) {
+				intersectionThree = [];
+				for (const key in geometryData) {
+					const own = cached.byKey.get(key);
+					if (own) intersectionThree = intersectionThree.concat(own);
+				}
+				if (!cached.unmatchedTaken)
+					intersectionThree = intersectionThree.concat(
+						cached.unmatched,
+					);
+			}
+			if (objectIntersectionCache) cached.unmatchedTaken = true;
 			intersections = intersections.concat(
 				intersectionThree.map((i) => {
 					const parent = i.object.parent as {
@@ -835,6 +915,75 @@ export class IntersectionEngine implements IIntersectionEngine {
 		}
 		intersections.sort((a, b) => a.distance - b.distance);
 		return intersections.length > 0 ? intersections : undefined;
+	}
+
+	/**
+	 * The standard hits of the converted object of the node and the batched
+	 * meshes the ray can hit, from the cache of the ray if there is one. A
+	 * batched member is already returned from the BatchedMesh, so its hidden
+	 * source mesh is not raycast at all. A hit is of the geometry data of the
+	 * index entries of the node with its key, or of none of them.
+	 */
+	private objectIntersections(
+		node: ITreeNode,
+		object: THREE.Object3D,
+		skipInvisibleBelow: number | undefined,
+		cache?: ObjectIntersectionCache,
+	): IObjectIntersections {
+		const cached = cache?.get(object);
+		if (cached) return cached;
+
+		const hits = this.intersectSkippingBatchedSources(
+			object,
+			[],
+			skipInvisibleBelow,
+		).sort((a, b) => a.distance - b.distance);
+		const byKey = new Map<string, THREE.Intersection[]>();
+		const unmatched: THREE.Intersection[] = [];
+		if (cache && hits.length > 0) {
+			// The keys the entries of the node have, which can differ from the
+			// versions of its data until the index is refreshed.
+			const ownKeys = new Set<string>();
+			this._index.get(node.id)?.value.forEach((v) => ownKeys.add(v.key));
+			for (const hit of hits) {
+				const parent = hit.object.parent as {
+					SDid?: string;
+					SDversion?: string;
+				} | null;
+				const key = `${parent?.SDid}_${parent?.SDversion}`;
+				if (!ownKeys.has(key)) unmatched.push(hit);
+				else {
+					const list = byKey.get(key);
+					if (list) list.push(hit);
+					else byKey.set(key, [hit]);
+				}
+			}
+		}
+
+		const batchedMeshes = new Set<THREE.BatchedMesh>();
+		object.traverse((child) => {
+			const batch = child.userData.batchedMesh as
+				| THREE.BatchedMesh
+				| undefined;
+			// A batch is only tested if the ray can hit one of its members
+			// of this node (the batch raycast visits every instance).
+			if (
+				batch &&
+				!batchedMeshes.has(batch) &&
+				this.rayHitsMemberBounds(this._raycaster.ray, child, batch)
+			)
+				batchedMeshes.add(batch);
+		});
+
+		const result = {
+			hits,
+			byKey,
+			unmatched,
+			unmatchedTaken: false,
+			batchedMeshes,
+		};
+		cache?.set(object, result);
+		return result;
 	}
 
 	/**

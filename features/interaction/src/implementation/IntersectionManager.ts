@@ -212,6 +212,7 @@ export class IntersectionManager implements IIntersectionEngine {
 			undefined,
 			{
 				rayCasterParams,
+				skipInvisibleLinesAndPointsBelow: opacityThreshold,
 			},
 		);
 		for (const hit of hits) {
