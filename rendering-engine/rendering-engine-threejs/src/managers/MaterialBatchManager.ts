@@ -7,6 +7,7 @@ import {PRIMITIVE_MODE} from "@shapediver/viewer.shared.types";
 import * as THREE from "three";
 import {GemMaterial} from "../materials/GemMaterial";
 import {BatchedLines, type BatchedLinesMode} from "../objects/BatchedLines";
+import {BatchOverlayMesh} from "../objects/BatchOverlayMesh";
 import {SD_DATA_TYPE, SDObject, setBatchHidden} from "../objects/SDObject";
 import {RenderingEngine} from "../RenderingEngine";
 import {canPatchBatchMaterial, patchBatchRangeShader} from "./batchDrawRanges";
@@ -131,6 +132,15 @@ export class MaterialBatchManager {
 	private readonly _lone = new Map<BatchSource, BatchEntry>();
 	private readonly _loneByKey = new Map<string, Set<BatchSource>>();
 	private readonly _orphans = new Set<BatchMember>();
+	/**
+	 * The overlay that draws a highlighted member's source mesh (SS-10798).
+	 * It sits under `root`, and the source mesh stays hidden like a batch
+	 * member, so the render-list walk of its parent stays cut and nothing is
+	 * drawn twice.
+	 */
+	private readonly _overlays = new Map<BatchMember, BatchOverlayMesh>();
+	/** Whether `_overlays` is not empty. A plain field, read once per frame. */
+	public hasOverlays = false;
 	/** The nodes the scene updates visited since the last `rebuild`. */
 	private readonly _touched = new Map<string, ITreeNode>();
 	private readonly _dragged = new Set<string>();
@@ -230,6 +240,7 @@ export class MaterialBatchManager {
 		const member = this._byMesh.get(mesh);
 		if (!member || member.orphan) return;
 		member.orphan = true;
+		this.removeOverlay(member);
 		this._orphans.add(member);
 		this._byMesh.delete(mesh);
 		member.batch.mesh.setVisibleAt(member.instanceId, false);
@@ -1315,6 +1326,26 @@ export class MaterialBatchManager {
 	private applyMember(member: BatchMember): void {
 		// The mesh is gone. The member is removed with the next rebuild.
 		if (member.orphan) return;
+		if (this.drawsFromOverlay(member)) {
+			member.batch.mesh.setVisibleAt(member.instanceId, false);
+			let overlay = this._overlays.get(member);
+			if (!overlay || overlay.source !== member.mesh) {
+				this.removeOverlay(member);
+				overlay = new BatchOverlayMesh(member.mesh as THREE.Mesh);
+				this._overlays.set(member, overlay);
+				this.hasOverlays = true;
+				this.root.add(overlay);
+				this._renderingEngine.renderingManager.requestCompile(overlay);
+			}
+			overlay.material = member.mesh.material;
+			// Hidden like a batch member: the overlay draws it. Picking
+			// raycasts the hidden source through the tree.
+			setBatchHidden(member.mesh, true);
+			delete member.mesh.userData.batchedMesh;
+			delete member.mesh.userData.batchId;
+			return;
+		}
+		this.removeOverlay(member);
 		if (this.isIndividual(member)) {
 			member.batch.mesh.setVisibleAt(member.instanceId, false);
 			// A source mesh that is drawn on its own from now on needs its
@@ -1342,18 +1373,82 @@ export class MaterialBatchManager {
 		member.mesh.userData.batchId = member.instanceId;
 	}
 
-	private isIndividual(member: BatchMember): boolean {
+	/** Take the overlay of a member off the scene. The caller sets the source mesh's draw state. */
+	private removeOverlay(member: BatchMember): void {
+		const overlay = this._overlays.get(member);
+		if (!overlay) return;
+		this._overlays.delete(member);
+		this.hasOverlays = this._overlays.size > 0;
+		this.root.remove(overlay);
+	}
+
+	/**
+	 * Copy the material of each source mesh onto its overlay when they
+	 * differ. The pulse effect writes `material` of an object directly, so
+	 * the overlay would not see it otherwise.
+	 */
+	public syncOverlayMaterials(): void {
+		for (const overlay of this._overlays.values())
+			if (overlay.material !== overlay.source.material)
+				overlay.material = overlay.source.material;
+	}
+
+	/**
+	 * A member that is individual only because of an effect material or a
+	 * pulse (hover, selection) is drawn by an overlay mesh, while its source
+	 * mesh stays hidden as a batch member is (SS-10798). A visible source mesh
+	 * would make three.js visit every child of its parent in each render.
+	 * Anything else that makes a member individual, or a source that is not a
+	 * plain mesh, is drawn by the source itself.
+	 */
+	private drawsFromOverlay(member: BatchMember): boolean {
+		if (
+			!member.geometry.effectMaterialFor(member.node.id) &&
+			member.geometry.effectPulses.length === 0
+		)
+			return false;
+		const mesh = member.mesh as THREE.Mesh &
+			Partial<
+				Record<
+					| "isLine"
+					| "isPoints"
+					| "isSkinnedMesh"
+					| "isInstancedMesh"
+					| "isBatchedMesh",
+					boolean
+				>
+			>;
+		if (
+			mesh.isMesh !== true ||
+			mesh.isLine ||
+			mesh.isPoints ||
+			mesh.isSkinnedMesh ||
+			mesh.isInstancedMesh ||
+			mesh.isBatchedMesh ||
+			mesh.children.length > 0 ||
+			mesh.onBeforeRender !== THREE.Object3D.prototype.onBeforeRender ||
+			mesh.onAfterRender !== THREE.Object3D.prototype.onAfterRender
+		)
+			return false;
+		return !this.isIndividual(member, true);
+	}
+
+	private isIndividual(member: BatchMember, ignoreEffect = false): boolean {
 		if (this._dragged.has(member.node.id)) return true;
 		if (this._held.has(member.node.id)) return true;
 		if (this._lightSources.has(member.node.id)) return true;
-		if (member.geometry.effectMaterialFor(member.node.id)) return true;
-		if (member.geometry.effectPulses.length > 0) return true;
+		if (!ignoreEffect) {
+			if (member.geometry.effectMaterialFor(member.node.id)) return true;
+			if (member.geometry.effectPulses.length > 0) return true;
+		}
 		if (member.geometry.morphWeights.length > 0) return true;
 		if (Object.keys(member.mesh.geometry.morphAttributes).length > 0)
 			return true;
 		if (Array.isArray(member.mesh.material)) return true;
 		if (member.mesh instanceof THREE.Mesh && this.mirrored(member.mesh))
 			return true;
+		// The effect material changes the key, which is expected there.
+		if (ignoreEffect) return false;
 		return this.batchKey(member.mesh) !== member.batch.key;
 	}
 
@@ -1466,6 +1561,7 @@ export class MaterialBatchManager {
 
 	/** Remove a member from the lookups. Its source mesh is drawn again. */
 	private forget(member: BatchMember, released: BatchSource[]): void {
+		this.removeOverlay(member);
 		member.batch.members.delete(member);
 		this._members.delete(member.id);
 		this._orphans.delete(member);

@@ -1696,6 +1696,11 @@ export class RenderingManager implements IManager {
 			} as IViewportUpdatedEvent);
 		}
 
+		// Overlays copy the material of their source mesh (SS-10798),
+		// after the scene update and before this frame is drawn.
+		if (this._renderingEngine.materialBatchManager.hasOverlays)
+			this._renderingEngine.materialBatchManager.syncOverlayMaterials();
+
 		if (this._renderingEngine.preRenderingCallback)
 			this._renderingEngine.preRenderingCallback(
 				this._renderingEngine.renderer,
@@ -1955,6 +1960,8 @@ export class RenderingManager implements IManager {
 		)
 			return;
 		if (!this._renderingEngine.cameraEngine.camera) return;
+		if (this._renderingEngine.materialBatchManager.hasOverlays)
+			this._renderingEngine.materialBatchManager.syncOverlayMaterials();
 
 		// Before the first presented frame, the interactive shaders are the
 		// ones that frame will use. After that, keep whatever is on screen,
