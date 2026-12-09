@@ -49,6 +49,7 @@ import {
 	type ISDTFAttributeVisualizationData,
 	type ISDTFItemData,
 	type ISDTFOverview,
+	type IViewportLoadingProgressEvent,
 	type IViewportSettingsSections,
 	type IViewportUpdatedEvent,
 	LOADING_PHASE,
@@ -198,6 +199,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 
 	// viewer global vars
 	private _closed: boolean = false;
+	private _loadingOverlayToken?: string;
 	private _enableAR: boolean = true;
 	private _environmentMap: string | string[] = "null";
 	private _environmentMapAnalyticDfg: boolean = false;
@@ -391,6 +393,20 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 			this._canvas.canvasElement,
 			this._branding,
 		);
+		// SS-10803: the logo overlay shows the loading progress
+		if (
+			this._branding.loadingProgressDisplay !==
+				LOADING_PROGRESS_DISPLAY.NONE ||
+			this._branding.loadingStatusText
+		)
+			this._loadingOverlayToken = this._eventEngine.addListener(
+				EVENTTYPE_VIEWPORT.LOADING_PROGRESS,
+				(e) => {
+					const event = e as IViewportLoadingProgressEvent;
+					if (event.viewportId === this.id)
+						this.updateLoadingProgress(event.loadingProgress);
+				},
+			);
 
 		// creation of the managers (all singleton engines were created already)
 		this._cameraManager.init();
@@ -1940,6 +1956,8 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	public async close(): Promise<void> {
 		this._closed = true;
 		this._loadingProgress.close();
+		if (this._loadingOverlayToken)
+			this._eventEngine.removeListener(this._loadingOverlayToken);
 		this._pulseEffectManager.dispose();
 		this._sceneTracingManager.dispose();
 		this._instanceGroupManager.clear();
