@@ -211,6 +211,8 @@ test.describe("viewport", () => {
 			_renderingEngine: {
 				renderer,
 				environmentGeometryManager: {contactShadow: null},
+				// the shader counts of the loading progress (SS-10802)
+				loadingProgressManager: {addWork: () => {}, skip: () => {}},
 			},
 			_compilingPrograms: null as Set<unknown> | null,
 			_compileWait: null as ParallelCompileWait | null,
