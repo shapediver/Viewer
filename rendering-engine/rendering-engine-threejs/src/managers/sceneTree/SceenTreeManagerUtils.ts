@@ -74,49 +74,7 @@ export const removeData = (
 					renderingEngine.geometryLoader.removeFromGeometryCache(
 						o.userData.cacheKey,
 					);
-					renderingEngine.materialLoader.removeFromMaterialCache(
-						material.userData.cacheKey,
-					);
-
-					const texturesToRemove: THREE.Texture[] = [];
-					for (const t in material) {
-						if (material[t] instanceof THREE.Texture) {
-							material[t].name = t;
-							if (t !== "envMap") {
-								if (!texturesToRemove.includes(material[t]))
-									texturesToRemove.push(material[t]);
-							}
-						}
-					}
-
-					// a gem normal map is shared by the meshes of one shape
-					renderingEngine.geometryLoader.releaseGemNormalMap(o);
-
-					for (const texture of texturesToRemove) {
-						// the loader disposes a gem normal map with its last user
-						if (
-							texture.name === "sphericalNormalMap" ||
-							renderingEngine.geometryLoader.isGemNormalMap(
-								texture,
-							)
-						)
-							continue;
-						if (
-							texture.userData.cacheKey &&
-							renderingEngine.materialLoader.threeJsTextureCache[
-								texture.userData.cacheKey
-							]
-						) {
-							renderingEngine.materialLoader.threeJsTextureCache[
-								texture.userData.cacheKey
-							].usage--;
-							renderingEngine.materialLoader.markTextureDirty(
-								texture.userData.cacheKey,
-							);
-						} else {
-							texture.dispose();
-						}
-					}
+					removeSourceMaterial(renderingEngine, material, o);
 				}
 			});
 			// maps left unused by a material change are freed with a removal
@@ -142,6 +100,62 @@ export const removeData = (
 		default:
 			// if there is no valid conversion here, call the convertData of the implementation
 			break;
+	}
+};
+
+/**
+ * Drops a source material from the material cache (it is disposed) and lets
+ * go of its textures: a texture of the texture cache loses one use, any other
+ * texture is disposed. `mesh` is the object that held the material, it lets
+ * go of its gem normal map.
+ */
+export const removeSourceMaterial = (
+	renderingEngine: RenderingEngine,
+	material: THREE.Material,
+	mesh?: THREE.Object3D,
+) => {
+	renderingEngine.materialLoader.removeFromMaterialCache(
+		material.userData.cacheKey,
+	);
+
+	const texturesToRemove: THREE.Texture[] = [];
+	const fields = material as unknown as Record<string, unknown>;
+	for (const t in fields) {
+		const value = fields[t];
+		if (value instanceof THREE.Texture) {
+			value.name = t;
+			if (t !== "envMap") {
+				if (!texturesToRemove.includes(value))
+					texturesToRemove.push(value);
+			}
+		}
+	}
+
+	// a gem normal map is shared by the meshes of one shape
+	if (mesh) renderingEngine.geometryLoader.releaseGemNormalMap(mesh);
+
+	for (const texture of texturesToRemove) {
+		// the loader disposes a gem normal map with its last user
+		if (
+			texture.name === "sphericalNormalMap" ||
+			renderingEngine.geometryLoader.isGemNormalMap(texture)
+		)
+			continue;
+		if (
+			texture.userData.cacheKey &&
+			renderingEngine.materialLoader.threeJsTextureCache[
+				texture.userData.cacheKey
+			]
+		) {
+			renderingEngine.materialLoader.threeJsTextureCache[
+				texture.userData.cacheKey
+			].usage--;
+			renderingEngine.materialLoader.markTextureDirty(
+				texture.userData.cacheKey,
+			);
+		} else {
+			texture.dispose();
+		}
 	}
 };
 
