@@ -6,6 +6,7 @@ import {vec3, vec4} from "gl-matrix";
 import {
 	BUSY_MODE_DISPLAY,
 	FLAG_TYPE,
+	LOADING_PROGRESS_DISPLAY,
 	SPINNER_POSITIONING,
 	VISIBILITY_MODE,
 } from "./interfaces/renderingEngine/enums";
@@ -180,6 +181,30 @@ export type ViewportCreationDefinition = {
 		 * Where the spinner that is specified by {@link BUSY_MODE_DISPLAY} is displayed on the screen. (default: BUSY_MODE_DISPLAY.BOTTOM_RIGHT)
 		 */
 		spinnerPositioning?: SPINNER_POSITIONING;
+		/**
+		 * How the loading progress is shown in the logo overlay. (default: LOADING_PROGRESS_DISPLAY.NONE)
+		 * With {@link LOADING_PROGRESS_DISPLAY.FILL} or {@link LOADING_PROGRESS_DISPLAY.OPACITY} and the default logo,
+		 * the static logo `https://viewer.shapediver.com/v3/graphics/logo.png` is used with a CSS breathing animation
+		 * on the container, so it keeps moving while the page is busy.
+		 * A custom logo is used as is and should be a static image for best results
+		 * (an animated SVG animates inside itself and freezes when the page is busy).
+		 */
+		loadingProgressDisplay?: LOADING_PROGRESS_DISPLAY;
+		/**
+		 * Show a status line under the logo while loading, e.g. "Loading attributes 3/12". (default: false)
+		 */
+		loadingStatusText?: boolean;
+		/**
+		 * Override or translate the label of a loading phase. `{done}` and `{total}` are replaced by the counts.
+		 * While the total is not known, the text up to the first placeholder is shown.
+		 * An empty string hides the line for that phase.
+		 * Phase keys: `session`, `download`, `geometry`, `scene`, `attributes`, `environment`, `conversion`, `shaders`, `firstFrame` (no default label, the logo is hidden in the same frame).
+		 */
+		loadingStatusLabels?: {[phase: string]: string};
+		/**
+		 * CSS color of the status line. (default: a light grey suited to the default dark background)
+		 */
+		loadingStatusColor?: string;
 	};
 	/** The id of the session of which the settings should be used. Only works when `sessionSettingsMode` is set to `SESSION_SETTINGS_MODE.SESSION`. */
 	sessionSettingsId?: string;

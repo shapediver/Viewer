@@ -23,7 +23,6 @@ import {
 	type IViewportUpdatedEvent,
 	LOADING_PHASE,
 	RENDERER_TYPE,
-	SPINNER_POSITIONING,
 	TONE_MAPPING,
 } from "@shapediver/viewer.shared.types";
 import {RenderPass} from "postprocessing";
@@ -33,6 +32,11 @@ import {GemMaterial} from "../materials/GemMaterial";
 import {shadowShapeKey} from "../materials/shadowShape";
 import {renderInScope} from "../objects/SDObject";
 import {RenderingEngine} from "../RenderingEngine";
+import {
+	LoadingOverlay,
+	type LoadingProgressUpdate,
+	type RenderingBranding,
+} from "./LoadingOverlay";
 import {
 	shaderProgressCounts,
 	shaderProgressReport,
@@ -288,6 +292,7 @@ export class RenderingManager implements IManager {
 		end: () => void;
 	};
 	private _statsDisplayed = false;
+	private _loadingOverlay?: LoadingOverlay;
 	private _usingSwiftShader: boolean = false;
 	private _width: number = 0;
 	private _accumulator?: StillFrameAccumulator;
@@ -388,13 +393,7 @@ export class RenderingManager implements IManager {
 
 	public addLogo(
 		canvas: HTMLCanvasElement,
-		branding: {
-			logo: string | null;
-			backgroundColor: string;
-			busyModeSpinner: string;
-			busyModeDisplay: BUSY_MODE_DISPLAY;
-			spinnerPositioning: SPINNER_POSITIONING;
-		},
+		branding: RenderingBranding,
 	): HTMLDivElement {
 		const logoDivElement = document.createElement("div");
 		logoDivElement.style.backgroundColor = branding.backgroundColor;
@@ -404,25 +403,14 @@ export class RenderingManager implements IManager {
 			canvas.parentElement?.firstChild,
 		);
 
-		if (branding.logo) {
-			const img = new Image();
-			img.classList.add("sdv-logo");
-			img.src = branding.logo;
-			logoDivElement.appendChild(img);
-		}
+		this._loadingOverlay = new LoadingOverlay(logoDivElement, branding);
 
 		return logoDivElement;
 	}
 
 	public addSpinner(
 		canvas: HTMLCanvasElement,
-		branding: {
-			logo: string | null;
-			backgroundColor: string;
-			busyModeSpinner: string;
-			busyModeDisplay: BUSY_MODE_DISPLAY;
-			spinnerPositioning: SPINNER_POSITIONING;
-		},
+		branding: RenderingBranding,
 	): HTMLDivElement {
 		const spinnerDivElement = document.createElement("div");
 		spinnerDivElement.classList.add("sdv-spinner-container");
@@ -445,6 +433,14 @@ export class RenderingManager implements IManager {
 		}
 
 		return spinnerDivElement;
+	}
+
+	/**
+	 * Update the progress and the status line of the logo overlay.
+	 * Does nothing if neither a progress display nor the status text is enabled.
+	 */
+	public updateLoadingProgress(value: LoadingProgressUpdate): void {
+		this._loadingOverlay?.update(value);
 	}
 
 	public createRenderer(canvas: HTMLCanvasElement): THREE.WebGLRenderer {
