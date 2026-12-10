@@ -3364,6 +3364,14 @@ uniform vec3 sdvScreenAOColor;
 		}
 	}
 
+	/** Whether the material is the one the cache holds under its key. */
+	public isInMaterialCache(material: THREE.Material): boolean {
+		const key = material.userData.cacheKey;
+		return (
+			key !== undefined && this._materialCache[key]?.material === material
+		);
+	}
+
 	public removeFromMaterialCache(cacheKey: string): void {
 		if (!this._materialCache[cacheKey]) return;
 		this.removeSidePair(this._materialCache[cacheKey].material);
