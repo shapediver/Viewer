@@ -1705,6 +1705,17 @@ export class RenderingManager implements IManager {
 
 		this._renderingEngine.evaluateFlagState();
 
+		// Scene updates are suspended while a sliced pass is pending: the
+		// pass is not finished and nothing is drawn, as a half-converted
+		// scene must not show. The release of the suspension finishes the
+		// pass (`update`) and starts the rendering again.
+		if (
+			this._renderingEngine.show === true &&
+			this._renderingEngine.sceneTreeManager.suspendSceneUpdates &&
+			this._renderingEngine.sceneTreeManager.slicedPassPending
+		)
+			return;
+
 		// a shown viewport never draws a half-converted scene: the pass is
 		// finished here, and this frame takes its changes like an update.
 		// The update below then only applies what changed in the gaps of

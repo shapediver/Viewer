@@ -109,6 +109,9 @@ export class SceneTreeManager implements IManager {
 	private _mainConvertedObject!: SDObject;
 	private _newRendererType: boolean = false;
 	private _suspendSceneUpdates: boolean = false;
+	// Sliced passes held while scene updates are suspended: called once the
+	// suspension ends or the viewport closes.
+	private _resumeWaiters: (() => void)[] = [];
 	private _deferBatch = false;
 	private _batchDepth = 0;
 	// World matrices of the nodes of the pass that runs (SS-10782), made once
@@ -273,6 +276,15 @@ export class SceneTreeManager implements IManager {
 
 	public set suspendSceneUpdates(value: boolean) {
 		this._suspendSceneUpdates = value;
+		if (!value) this.releaseResumeWaiters();
+	}
+
+	/** Lets the sliced passes held by a suspension go on. */
+	private releaseResumeWaiters(): void {
+		const waiters = this._resumeWaiters;
+		if (waiters.length === 0) return;
+		this._resumeWaiters = [];
+		for (let i = 0; i < waiters.length; i++) waiters[i]();
 	}
 
 	public init(): void {
@@ -295,6 +307,7 @@ export class SceneTreeManager implements IManager {
 		this._pendingPass?.return();
 		this._pendingPass = undefined;
 		this._slice = undefined;
+		this.releaseResumeWaiters();
 		if (this._sdtfLoadedToken === undefined) return;
 		this._eventEngine.removeListener(this._sdtfLoadedToken);
 		this._sdtfLoadedToken = undefined;
@@ -1338,6 +1351,17 @@ export class SceneTreeManager implements IManager {
 				onProgress?.(slice.done < total ? slice.done : total, total);
 				slice.remaining = NODES_PER_SLICE;
 				await yieldToEventLoop();
+				// Scene updates are suspended (SUSPEND_SCENE_UPDATES): no
+				// slice runs until the suspension ends. Its release runs
+				// `update`, which finishes the pass at once.
+				while (
+					this._suspendSceneUpdates &&
+					this._pendingPass === gen &&
+					!this._renderingEngine.closed
+				)
+					await new Promise<void>((resolve) =>
+						this._resumeWaiters.push(resolve),
+					);
 				// Another entry finished the pass meanwhile.
 				if (this._pendingPass !== gen) {
 					const failed = this.takeFailedPass(gen);
