@@ -174,6 +174,19 @@ export class MaterialLoader implements ILoader {
 	private _environmentMapSquaredRoughnessBend: boolean = false;
 	private _environmentMapIrradianceMirror: boolean = true;
 	private _environmentMapRotationEuler: THREE.Euler = new THREE.Euler();
+	// the separate environment map of the gems (SS-10784); inactive = not set
+	private _gemEnvMapActive: boolean = false;
+	private _gemEnvMap: THREE.CubeTexture | THREE.Texture | null = null;
+	private _gemEnvMapType: ENVIRONMENT_MAP_TYPE = ENVIRONMENT_MAP_TYPE.NULL;
+	private _gemEnvMapIrradianceMirror: boolean = true;
+	private _gemEnvMapRotationEuler: THREE.Euler = new THREE.Euler();
+	// materials that currently show the gem map, for the irradiance mirror
+	private readonly _gemMapMaterials: WeakSet<THREE.Material> = new WeakSet();
+	// the material data of the source of a GPU instance gem clone, see trackMaterial
+	private readonly _cloneSourceData: WeakMap<
+		THREE.Material,
+		IMaterialAbstractData
+	> = new WeakMap();
 	private _height: number = 1020;
 	private _physicalGemDispersion: boolean = false;
 	private _physicalGemFresnel: boolean = false;
@@ -552,9 +565,12 @@ export class MaterialLoader implements ILoader {
 		materialWithDefines.defines = materialWithDefines.defines || {};
 		const defined =
 			"SDV_IRRADIANCE_NO_MIRROR" in materialWithDefines.defines;
-		if (defined === !this._environmentMapIrradianceMirror) return;
+		const mirror = this._gemMapMaterials.has(material)
+			? this._gemEnvMapIrradianceMirror
+			: this._environmentMapIrradianceMirror;
+		if (defined === !mirror) return;
 
-		if (this._environmentMapIrradianceMirror) {
+		if (mirror) {
 			delete materialWithDefines.defines["SDV_IRRADIANCE_NO_MIRROR"];
 		} else {
 			materialWithDefines.defines["SDV_IRRADIANCE_NO_MIRROR"] = "";
@@ -1277,6 +1293,15 @@ uniform vec3 sdvScreenAOColor;
 				)
 					continue;
 
+				// gems on the gem map stay on it
+				if (
+					this.usesGemEnvMap(
+						material,
+						this._materialCache[cacheKey].materialData,
+					)
+				)
+					continue;
+
 				if (
 					(this._materialCache[cacheKey].materialData instanceof
 						MaterialUnlitData ||
@@ -1570,16 +1595,7 @@ uniform vec3 sdvScreenAOColor;
 
 	public assignEnvironmentMapRotation(value: quat) {
 		// we switch the y and z axis to match the three.js coordinate system
-		const rotationMatrix = new THREE.Matrix4()
-			.fromArray(
-				mat4.fromQuat(
-					mat4.create(),
-					quat.fromValues(value[0], value[2], -value[1], value[3]),
-				),
-			)
-			.transpose();
-		this._environmentMapRotationEuler =
-			new THREE.Euler().setFromRotationMatrix(rotationMatrix);
+		this._environmentMapRotationEuler = this.toEnvironmentEuler(value);
 		this._renderingEngine.scene.backgroundRotation =
 			this._environmentMapRotationEuler;
 
@@ -1596,6 +1612,14 @@ uniform vec3 sdvScreenAOColor;
 					.material as
 					| THREE.MeshPhysicalMaterial
 					| THREE.MeshStandardMaterial;
+				// gems on the gem map keep the gem rotation
+				if (
+					this.usesGemEnvMap(
+						material,
+						this._materialCache[cacheKey].materialData,
+					)
+				)
+					continue;
 				// Gems take the rotation also with their own map, so that a stone
 				// sees the environment in the same direction as the metal next to it.
 				if (
@@ -1619,6 +1643,137 @@ uniform vec3 sdvScreenAOColor;
 				material.needsUpdate = true;
 			}
 		}
+	}
+
+	/**
+	 * Turns the rotation of the gem environment map (SS-10784). Only gems that
+	 * show the gem map take it.
+	 */
+	public assignGemEnvironmentMapRotation(value: quat) {
+		this._gemEnvMapRotationEuler = this.toEnvironmentEuler(value);
+		for (const cacheKey in this._materialCache) {
+			const entry = this._materialCache[cacheKey];
+			if (!this.usesGemEnvMap(entry.material, entry.materialData))
+				continue;
+			(entry.material as GemMaterial).envMapRotation =
+				this._gemEnvMapRotationEuler;
+			entry.material.needsUpdate = true;
+		}
+	}
+
+	/**
+	 * Irradiance mirror of the gem environment map, see
+	 * {@link assignEnvironmentMapIrradianceMirror}.
+	 */
+	public assignGemEnvironmentMapIrradianceMirror(value: boolean) {
+		if (this._gemEnvMapIrradianceMirror === value) return;
+		this._gemEnvMapIrradianceMirror = value;
+		for (const cacheKey in this._materialCache) {
+			const material = this._materialCache[cacheKey].material;
+			if (!this._gemMapMaterials.has(material)) continue;
+			this.assignIrradianceMirrorToMaterial(material);
+		}
+	}
+
+	/**
+	 * Gives the gems that have no environment map of their own a separate map
+	 * (SS-10784). With `active` false they return to the map of the viewport.
+	 */
+	public assignGemEnvironmentMap(
+		e: THREE.CubeTexture | THREE.Texture | null,
+		type: ENVIRONMENT_MAP_TYPE,
+		active: boolean,
+	) {
+		if (!active && !this._gemEnvMapActive) return;
+		this._gemEnvMapActive = active;
+		this._gemEnvMap = e;
+		this._gemEnvMapType = type;
+		for (const cacheKey in this._materialCache) {
+			const entry = this._materialCache[cacheKey];
+			if (!(entry.material instanceof GemMaterial)) continue;
+			if (
+				this.hasOwnEnvMap(
+					entry.materialData ??
+						this._cloneSourceData.get(entry.material) ??
+						null,
+				)
+			)
+				continue;
+			if (active) {
+				this.applyGemEnvMapToMaterial(entry.material);
+			} else {
+				this._gemMapMaterials.delete(entry.material);
+				this.applyViewportEnvMapToMaterial(entry.material);
+			}
+			this.assignIrradianceMirrorToMaterial(entry.material);
+		}
+	}
+
+	private hasOwnEnvMap(materialData: IMaterialAbstractData | null): boolean {
+		return (
+			!!materialData &&
+			"envMap" in materialData &&
+			(materialData as MaterialDataMeshTypes).envMap !== undefined
+		);
+	}
+
+	/**
+	 * Whether a material is drawn with the gem environment map: the gem map is
+	 * set, and the material is a gem shader material without an environment
+	 * map in its data (for a GPU instance clone without data: in the data of
+	 * its source).
+	 */
+	private usesGemEnvMap(
+		material: THREE.Material,
+		materialData: IMaterialAbstractData | null,
+	): boolean {
+		return (
+			this._gemEnvMapActive &&
+			material instanceof GemMaterial &&
+			!this.hasOwnEnvMap(
+				materialData ?? this._cloneSourceData.get(material) ?? null,
+			)
+		);
+	}
+
+	private applyGemEnvMapToMaterial(material: GemMaterial): void {
+		this._gemMapMaterials.add(material);
+		material.envMap = this._gemEnvMap;
+		material.defines ??= {};
+		for (const d in material.defines) {
+			if (d.startsWith("ENVMAP_TYPE_")) delete material.defines[d];
+		}
+		material.defines["ENVMAP_TYPE_" + this._gemEnvMapType.toUpperCase()] =
+			"";
+		material.envMapRotation = this._gemEnvMapRotationEuler;
+		material.needsUpdate = true;
+	}
+
+	private applyViewportEnvMapToMaterial(material: GemMaterial): void {
+		material.envMap = this._envMap;
+		material.defines ??= {};
+		for (const d in material.defines) {
+			if (d.startsWith("ENVMAP_TYPE_")) delete material.defines[d];
+		}
+		material.defines["ENVMAP_TYPE_" + this._envMapType.toUpperCase()] = "";
+		material.envMapRotation = this._environmentMapRotationEuler;
+		material.needsUpdate = true;
+	}
+
+	/**
+	 * The rotation of an environment map as the Euler angles of three.js: the
+	 * y and z axis are switched to match its coordinate system.
+	 */
+	private toEnvironmentEuler(value: quat): THREE.Euler {
+		const rotationMatrix = new THREE.Matrix4()
+			.fromArray(
+				mat4.fromQuat(
+					mat4.create(),
+					quat.fromValues(value[0], value[2], -value[1], value[3]),
+				),
+			)
+			.transpose();
+		return new THREE.Euler().setFromRotationMatrix(rotationMatrix);
 	}
 
 	public assignPointSize(p: number) {
@@ -2008,6 +2163,8 @@ uniform vec3 sdvScreenAOColor;
 					material.defines[
 						"ENVMAP_TYPE_" + this._envMapType.toUpperCase()
 					] = "";
+					if (this.usesGemEnvMap(material, materialData))
+						this.applyGemEnvMapToMaterial(material as GemMaterial);
 
 					if (materialSettings && materialSettings.useVertexTangents)
 						material.normalScale.y *= -1;
@@ -3106,9 +3263,10 @@ uniform vec3 sdvScreenAOColor;
 		materialData: IMaterialAbstractData | null,
 		materialSettings: MaterialSettings | undefined,
 		materialClass: string,
+		envMapType: ENVIRONMENT_MAP_TYPE = this._envMapType,
 	): string {
 		// Use a simple string concatenation for better performance than JSON.stringify
-		return `${type}_${materialData?.constructor.name || "default"}_${materialClass}_${this._materialOverrideType || "none"}_${materialSettings?.useVertexColors ? "vc" : ""}_${materialSettings?.useFlatShading ? "fs" : ""}_${materialSettings?.useMorphTargets ? "mt" : ""}_${this._envMapType}`;
+		return `${type}_${materialData?.constructor.name || "default"}_${materialClass}_${this._materialOverrideType || "none"}_${materialSettings?.useVertexColors ? "vc" : ""}_${materialSettings?.useFlatShading ? "fs" : ""}_${materialSettings?.useMorphTargets ? "mt" : ""}_${envMapType}`;
 	}
 
 	/**
@@ -3205,6 +3363,9 @@ uniform vec3 sdvScreenAOColor;
 			materialData,
 			materialSettings,
 			material.type,
+			this._gemMapMaterials.has(material)
+				? this._gemEnvMapType
+				: this._envMapType,
 		);
 		material.userData.cacheKey = cacheKey;
 		material.userData.shaderSignature = shaderSignature;
@@ -3325,12 +3486,36 @@ uniform vec3 sdvScreenAOColor;
 		materialData: IMaterialAbstractData | null = null,
 		materialSettings?: MaterialSettings,
 	): void {
+		// A clone made by GPU instancing comes without material data. Material.copy
+		// copies userData, so its cache key still points at the source's entry,
+		// which is read before the entries are overwritten. Only the gem map
+		// decision uses it: a gem with an own envMap keeps it.
+		let gemSourceData = materialData;
+		if (!gemSourceData && material instanceof GemMaterial) {
+			const sourceKey = material.userData?.cacheKey;
+			const source =
+				typeof sourceKey === "string"
+					? this._materialCache[sourceKey]
+					: undefined;
+			gemSourceData =
+				source?.materialData ??
+				(source
+					? this._cloneSourceData.get(source.material)
+					: undefined) ??
+				null;
+			if (gemSourceData)
+				this._cloneSourceData.set(material, gemSourceData);
+		}
 		this._materialCache[cacheKey] = {
 			material,
 			materialData,
 			materialSettings,
 		};
 		material.userData.cacheKey = cacheKey;
+		// a gem clone on the gem map: the mirror below follows the gem map
+		const onGemMap = this.usesGemEnvMap(material, gemSourceData);
+		if (onGemMap) this._gemMapMaterials.add(material);
+		else this._gemMapMaterials.delete(material);
 		// Material.copy resets the defines of a clone (GPU instancing)
 		this.assignIrradianceMirrorToMaterial(material);
 		// Material.clone does not copy the loader's onBeforeCompile, so a clone
@@ -3360,6 +3545,8 @@ uniform vec3 sdvScreenAOColor;
 		) {
 			material.envMap = this._envMap;
 			material.envMapIntensity = this._envMapIntensity;
+			if (onGemMap)
+				this.applyGemEnvMapToMaterial(material as GemMaterial);
 			material.needsUpdate = true;
 		}
 	}

@@ -232,6 +232,18 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	private _gemLighting: "all" | "firstSurface" | "environment" = "all";
 	private _gemSceneRefraction: boolean = false;
 	private _gemEnvironmentMapIntensity: number = 1;
+	// separate environment map of the gems, undefined = not set (SS-10784)
+	private _gemEnvironmentMap: string | string[] | undefined = undefined;
+	// the gem map whose texture is on the gems; differs from _gemEnvironmentMap only while a load runs
+	private _gemEnvironmentMapApplied: string | string[] | undefined =
+		undefined;
+	// the filtering the applied gem map was loaded with
+	private _gemEnvironmentMapAppliedFiltering: ENVIRONMENT_MAP_FILTERING =
+		ENVIRONMENT_MAP_FILTERING.GGX;
+	private _gemEnvironmentMapRotation: quat = quat.create();
+	// the gem map is a custom .hdr map (not built-in), decided from the gem map
+	private _gemEnvironmentMapCustomHdr: boolean = false;
+	private _gemEnvironmentMapLoadCount: number = 0;
 	private _gemClampColor: boolean = true;
 	private _postRenderingCallback?:
 		| ((
@@ -881,6 +893,12 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 		this._materialLoader.assignEnvironmentMapRotation(
 			this.effectiveEnvironmentMapRotation,
 		);
+		this._materialLoader.assignGemEnvironmentMapIrradianceMirror(
+			!this.threeJsOrientationAppliedToGemMap,
+		);
+		this._materialLoader.assignGemEnvironmentMapRotation(
+			this.effectiveGemEnvironmentMapRotation,
+		);
 		assignEnvironmentMapForThreeJsData(
 			this._environmentMapLoader.environmentMap,
 			this._environmentMapLoader.type,
@@ -960,6 +978,46 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 		this._materialLoader.assignGemEnvironmentMapIntensity(value);
 	}
 
+	/**
+	 * A separate environment map for the gems that have no environment map of
+	 * their own. Takes the same inputs as {@link environmentMap}. Undefined
+	 * means not set: the gems use the map of the viewport.
+	 */
+	public get gemEnvironmentMap(): string | string[] | undefined {
+		return this._gemEnvironmentMap;
+	}
+
+	public set gemEnvironmentMap(value: string | string[] | undefined) {
+		this.noteSetting("materialSettings", this._gemEnvironmentMap, value);
+		if (this._gemEnvironmentMap === value) return;
+		this._gemEnvironmentMap = value;
+		this.loadGemEnvironmentMap(value, (error) => {
+			if (error instanceof ShapeDiverViewerEnvironmentMapError) {
+				this._logger.error(error.message);
+			} else {
+				this._logger.error(
+					`RenderingEngine.gemEnvironmentMap: Error while loading environment map ${value}: ${error}`,
+				);
+			}
+		});
+	}
+
+	public get gemEnvironmentMapRotation(): quat {
+		return this._gemEnvironmentMapRotation;
+	}
+
+	public set gemEnvironmentMapRotation(value: quat) {
+		this.noteSetting(
+			"materialSettings",
+			this._gemEnvironmentMapRotation,
+			value,
+		);
+		this._gemEnvironmentMapRotation = value;
+		this._materialLoader.assignGemEnvironmentMapRotation(
+			this.effectiveGemEnvironmentMapRotation,
+		);
+	}
+
 	public get gemClampColor(): boolean {
 		return this._gemClampColor;
 	}
@@ -1007,6 +1065,114 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 			this._environmentMapLoader.type === ENVIRONMENT_MAP_TYPE.HDR &&
 			!this._environmentMapLoader.isBuiltInEnvironmentMap
 		);
+	}
+
+	/**
+	 * The rotation that is handed to the gems on the gem environment map. It
+	 * equals the gem rotation, except for custom .hdr gem maps with the
+	 * three.js orientation.
+	 */
+	public get effectiveGemEnvironmentMapRotation(): quat {
+		if (this.threeJsOrientationAppliedToGemMap)
+			return quat.multiply(
+				quat.create(),
+				THREEJS_ORIENTATION_CORRECTION,
+				this._gemEnvironmentMapRotation,
+			);
+		return this._gemEnvironmentMapRotation;
+	}
+
+	/**
+	 * Like {@link threeJsOrientationApplied}, for the gem environment map.
+	 */
+	public get threeJsOrientationAppliedToGemMap(): boolean {
+		return (
+			this._environmentMapOrientation ===
+				ENVIRONMENT_MAP_ORIENTATION.THREEJS &&
+			this._gemEnvironmentMapCustomHdr
+		);
+	}
+
+	/**
+	 * Loads the gem environment map and applies it to the gems. A load is
+	 * dropped when a newer one was started, the map was unset or the engine
+	 * closed. When the newest load fails, `onError` is called and
+	 * `gemEnvironmentMap` is set back to the map that is applied.
+	 */
+	private loadGemEnvironmentMap(
+		value: string | string[] | undefined,
+		onError: (error: unknown) => void,
+		reverting = false,
+	): void {
+		const loadId = ++this._gemEnvironmentMapLoadCount;
+		if (value === undefined) {
+			this._gemEnvironmentMapApplied = undefined;
+			this._gemEnvironmentMapCustomHdr = false;
+			this._materialLoader.assignGemEnvironmentMap(
+				null,
+				ENVIRONMENT_MAP_TYPE.NULL,
+				false,
+			);
+			this._sceneTreeManager.recordChannel("environment");
+			this._renderingManager.render();
+			return;
+		}
+
+		const filtering = this._environmentMapFiltering;
+		// the loading task of this load, ended whatever the outcome
+		const eventId = this._environmentMapLoader.createTaskId();
+		(async () => {
+			const result = this._environmentMapLoader.loadEnvMap(
+				value,
+				eventId,
+			);
+			const map = await result.map;
+			if (this._closed || loadId !== this._gemEnvironmentMapLoadCount) {
+				this._environmentMapLoader.endTask(eventId);
+				return;
+			}
+			this._gemEnvironmentMapApplied = value;
+			this._gemEnvironmentMapAppliedFiltering = filtering;
+			this._gemEnvironmentMapCustomHdr =
+				result.type === ENVIRONMENT_MAP_TYPE.HDR &&
+				!this._environmentMapLoader.isBuiltInEnvironmentMapName(
+					result.name,
+				);
+			this._materialLoader.assignGemEnvironmentMapIrradianceMirror(
+				!this.threeJsOrientationAppliedToGemMap,
+			);
+			this._materialLoader.assignGemEnvironmentMapRotation(
+				this.effectiveGemEnvironmentMapRotation,
+			);
+			this._materialLoader.assignGemEnvironmentMap(
+				map,
+				result.type,
+				true,
+			);
+			this._sceneTreeManager.recordChannel("environment");
+			this._environmentMapLoader.endTask(eventId);
+			// the map may arrive after the viewport stopped rendering
+			this._renderingManager.render();
+		})().catch((error) => {
+			// does not cancel twice if the loader has cancelled the task already
+			this._environmentMapLoader.endTask(eventId, true);
+			// only the newest load reports, and its map is not applied: back to the applied one
+			if (this._closed || loadId !== this._gemEnvironmentMapLoadCount)
+				return;
+			onError(error);
+			const applied = this._gemEnvironmentMapApplied;
+			this._gemEnvironmentMap = applied;
+			// the applied map was prefiltered with another filtering than the current one: load it again,
+			// unless it is the map that just failed (a filtering reload of the applied map)
+			if (
+				!reverting &&
+				applied !== undefined &&
+				JSON.stringify(applied) !== JSON.stringify(value) &&
+				this._gemEnvironmentMapAppliedFiltering !==
+					this._environmentMapFiltering
+			)
+				this.loadGemEnvironmentMap(applied, onError, true);
+		});
 	}
 
 	public get geometryLoader(): GeometryLoader {
@@ -1720,6 +1886,15 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 		this._environmentMapFiltering = value;
 		// environment maps of single materials are loaded with the filtering too
 		this._materialLoader.reloadOwnedEnvironmentMaps();
+		// the gem environment map is loaded with the filtering too
+		if (this._gemEnvironmentMap !== undefined) {
+			const gemMap = this._gemEnvironmentMap;
+			this.loadGemEnvironmentMap(gemMap, (error) =>
+				this._logger.error(
+					`RenderingEngine.gemEnvironmentMap: Error while reloading environment map ${gemMap}: ${error}`,
+				),
+			);
+		}
 	}
 
 	public assignSettingsEngine(settingsEngine: SettingsEngine): void {

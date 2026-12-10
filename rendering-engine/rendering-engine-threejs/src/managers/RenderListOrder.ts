@@ -15,10 +15,11 @@ import * as THREE from "three";
  * consecutive items of one object, three.js pushes them together) and
  * keeping the traversal order inside each object. The output then equals
  * what three.js produces without it, as long as the comparator is
- * consistent (a NaN depth or a non-total comparator from setOpaqueSort or
- * setTransparentSort already makes three.js's order depend on the input
- * order). Whatever the ranks say, the output stays correct: a wrong rank
- * only costs comparisons.
+ * consistent (a NaN depth already makes three.js's order depend on the
+ * input order). Lists sorted with a custom comparator from setOpaqueSort or
+ * setTransparentSort are not seeded: it may tie different objects, and
+ * three.js keeps their traversal order. Whatever the ranks say, the output
+ * stays correct: a wrong rank only costs comparisons.
  */
 
 interface RenderItem {
@@ -203,13 +204,21 @@ const wrapList = (list: RenderListLike): void => {
 		customOpaqueSort: CustomSort,
 		customTransparentSort: CustomSort,
 	) {
-		seed(this.opaque, 0);
-		seed(this.transmissive, 1);
-		seed(this.transparent, 2);
+		// a custom comparator may tie different objects; three.js then keeps
+		// the traversal order, so such a list is sorted as it is
+		const opaque = !customOpaqueSort;
+		const transparent = !customTransparentSort;
+		if (opaque) seed(this.opaque, 0);
+		if (transparent) {
+			seed(this.transmissive, 1);
+			seed(this.transparent, 2);
+		}
 		originalSort.call(this, customOpaqueSort, customTransparentSort);
-		remember(this.opaque, 0);
-		remember(this.transmissive, 1);
-		remember(this.transparent, 2);
+		if (opaque) remember(this.opaque, 0);
+		if (transparent) {
+			remember(this.transmissive, 1);
+			remember(this.transparent, 2);
+		}
 	};
 };
 

@@ -879,6 +879,43 @@ export class ViewportApi implements IViewportApi {
 		this.#applyUpdate("gemEnvironmentMapIntensity");
 	}
 
+	public get gemEnvironmentMap(): string | string[] | undefined {
+		return this.#renderingEngine.gemEnvironmentMap;
+	}
+
+	public set gemEnvironmentMap(value: string | string[] | undefined) {
+		const scope = "gemEnvironmentMap";
+		this.#inputValidator.validateAndError(
+			`ViewportApi.${scope}`,
+			value,
+			"cubeMap",
+			false,
+		);
+		this.#renderingEngine.gemEnvironmentMap = value;
+		this.#logger.debug(
+			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
+		);
+		this.#applyUpdate("gemEnvironmentMap");
+	}
+
+	public get gemEnvironmentMapRotation(): quat {
+		return this.#renderingEngine.gemEnvironmentMapRotation;
+	}
+
+	public set gemEnvironmentMapRotation(value: quat) {
+		const scope = "gemEnvironmentMapRotation";
+		this.#inputValidator.validateAndError(
+			`ViewportApi.${scope}`,
+			value,
+			"quat",
+		);
+		this.#renderingEngine.gemEnvironmentMapRotation = value;
+		this.#logger.debug(
+			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
+		);
+		this.#applyUpdate("gemEnvironmentMapRotation");
+	}
+
 	public get gemClampColor(): boolean {
 		return this.#renderingEngine.gemClampColor;
 	}

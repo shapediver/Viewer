@@ -300,12 +300,18 @@ const hideFloatColorBufferExtensions = () => {
 };
 
 /**
+ * `metalRoughness`: roughness of the metal ring (default 0.2). A smooth ring
+ * reflects itself sharply, which keeps screen space reflections from settling.
+ */
+type SceneOptions = {hideFloatColorBuffers?: boolean; metalRoughness?: number};
+
+/**
  * Opens a page with the viewer, the generated studio map and the gem in the
  * metal ring. The page gets helpers on `window`, see below.
  */
 export const openScenePage = async (
 	browser: Browser,
-	options: {hideFloatColorBuffers?: boolean} = {},
+	options: SceneOptions = {},
 ): Promise<Page> => {
 	const context = await browser.newContext({
 		viewport: {width: 640, height: 480},
@@ -322,10 +328,7 @@ export const openScenePage = async (
 };
 
 /** Routes the generated assets, loads the viewer and the scene. */
-const setUpScene = async (
-	page: Page,
-	options: {hideFloatColorBuffers?: boolean},
-) => {
+const setUpScene = async (page: Page, options: SceneOptions) => {
 	if (options.hideFloatColorBuffers)
 		await page.addInitScript(hideFloatColorBufferExtensions);
 
@@ -350,7 +353,7 @@ const setUpScene = async (
 	await page.goto("test-cdn/index.html");
 
 	await page.evaluate(
-		async ({sceneUrl, hdrUrl}) => {
+		async ({sceneUrl, hdrUrl, metalRoughness}) => {
 			const w = <any>window;
 			const SDV = w.SDV;
 			const viewer = await SDV.createViewport({
@@ -427,7 +430,7 @@ const setUpScene = async (
 								: new SDV.MaterialStandardData({
 										color: "#ffc75a",
 										metalness: 1,
-										roughness: 0.2,
+										roughness: metalRoughness,
 									});
 				n.children.forEach((c: any) => visit(c, part));
 			};
@@ -549,7 +552,11 @@ const setUpScene = async (
 				};
 			};
 		},
-		{sceneUrl: SCENE_URL, hdrUrl: STUDIO_HDR_URL},
+		{
+			sceneUrl: SCENE_URL,
+			hdrUrl: STUDIO_HDR_URL,
+			metalRoughness: options.metalRoughness ?? 0.2,
+		},
 	);
 };
 

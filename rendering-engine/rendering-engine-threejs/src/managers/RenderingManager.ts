@@ -2334,7 +2334,15 @@ export class RenderingManager implements IManager {
 						this._renderingEngine.settleReflectionsOverFrames &&
 						renderPostProcessing &&
 						this.reflectionsEffect() !== undefined;
-					if (startsMean && !this._previousFrameStartedMean) {
+					// SS-10845: the mean that stays on screen after the fade
+					// forgets the fade frames too, however many were drawn
+					const fadeEnded =
+						shadowStateChanged &&
+						this.beautyFadeStep() === BEAUTY_FADE_STEPS;
+					if (
+						startsMean &&
+						(!this._previousFrameStartedMean || fadeEnded)
+					) {
 						postProcessingManager.invalidateHistory();
 						this._settleFramesLeft = spread
 							? SETTLE_SPREAD_FRAMES
