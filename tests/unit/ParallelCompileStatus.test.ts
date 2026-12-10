@@ -251,6 +251,7 @@ test.describe("viewport", () => {
 			// no post-processing chain to compile (SS-10519)
 			renderPostProcessing: () => false,
 			waitForNewPrograms: proto.waitForNewPrograms,
+			countProgramsDone: proto.countProgramsDone,
 		};
 		return {
 			manager,
