@@ -34,7 +34,7 @@ export class Tree implements ITree {
 
 	// #endregion Public Getters And Setters (1)
 
-	// #region Public Methods (5)
+	// #region Public Methods (6)
 
 	public addNode(
 		node: ITreeNode,
@@ -146,5 +146,13 @@ export class Tree implements ITree {
 		return false;
 	}
 
-	// #endregion Public Methods (5)
+	/**
+	 * The tree serializes as an empty object, like its nodes (see
+	 * `TreeNode.toJSON`), instead of the whole scene below its root.
+	 */
+	public toJSON(): Record<string, never> {
+		return {};
+	}
+
+	// #endregion Public Methods (6)
 }
