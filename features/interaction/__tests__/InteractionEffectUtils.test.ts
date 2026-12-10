@@ -141,4 +141,46 @@ describe("InteractionEffectUtils with a material merge effect", () => {
 		expect(merged.metalness).toBe(0);
 		expect(merged.roughness).toBe(0.6);
 	});
+
+	it("merges onto the occurrence under the given node only for a shared geometry", () => {
+		const first = new MaterialStandardData({
+			color: "#00ff00",
+			roughness: 0.1,
+		});
+		const second = new MaterialStandardData({
+			color: "#0000ff",
+			roughness: 0.7,
+		});
+		const shared = geometry(first);
+		const nodeA = new TreeNode("shared-a");
+		const nodeB = new TreeNode("shared-b");
+		nodeA.data.push(shared);
+		nodeB.data.push(shared);
+		Tree.instance.root.addChild(nodeA);
+		Tree.instance.root.addChild(nodeB);
+
+		const utils = new InteractionEffectUtils();
+		const token = utils.applyInteractionEffect(nodeA, {
+			type: "materialMerge",
+			definition: {merge: true, color: "#ff0000"},
+			maps: {},
+		});
+
+		expect(shared.effectMaterials).toHaveLength(1);
+		expect(shared.effectMaterials[0].nodeId).toBe(nodeA.id);
+		expect(shared.effectMaterialFor(nodeA.id)?.color).toBe("#ff0000");
+		expect(shared.effectMaterialFor(nodeB.id)).toBeUndefined();
+
+		shared.material = second;
+
+		const remerged = shared.effectMaterialFor(
+			nodeA.id,
+		) as MaterialStandardData;
+		expect(remerged.color).toBe("#ff0000");
+		expect(remerged.roughness).toBe(0.7);
+		expect(shared.effectMaterialFor(nodeB.id)).toBeUndefined();
+
+		utils.removeInteractionEffect(nodeA, token);
+		expect(shared.effectMaterials).toHaveLength(0);
+	});
 });
