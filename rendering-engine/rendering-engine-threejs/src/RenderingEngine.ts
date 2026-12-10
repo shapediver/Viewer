@@ -49,9 +49,11 @@ import {
 	type ISDTFAttributeVisualizationData,
 	type ISDTFItemData,
 	type ISDTFOverview,
+	type IViewportLoadingProgressEvent,
 	type IViewportSettingsSections,
 	type IViewportUpdatedEvent,
 	LOADING_PHASE,
+	LOADING_PROGRESS_DISPLAY,
 	MATERIAL_TYPE,
 	RENDERER_TYPE,
 	type SceneChangeChannel,
@@ -76,6 +78,10 @@ import {CameraManager} from "./managers/CameraManager";
 import {EnvironmentGeometryManager} from "./managers/EnvironmentGeometryManager";
 import {FlagManager} from "./managers/FlagManager";
 import {InstanceGroupManager} from "./managers/InstanceGroupManager";
+import {
+	type LoadingProgressUpdate,
+	type RenderingBranding,
+} from "./managers/LoadingOverlay";
 import {
 	LoadingProgressManager,
 	sessionCountsForViewport,
@@ -112,13 +118,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	private readonly _arManager: ARManager;
 
 	// constructor properties
-	private readonly _branding: {
-		logo: string | null;
-		backgroundColor: string;
-		busyModeSpinner: string;
-		busyModeDisplay: BUSY_MODE_DISPLAY;
-		spinnerPositioning: SPINNER_POSITIONING;
-	};
+	private readonly _branding: RenderingBranding;
 
 	// engines
 	private readonly _cameraEngine: CameraEngine;
@@ -171,6 +171,8 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	private readonly _visibilitySessionIds?: string[];
 	readonly #defaultLogo: string =
 		"https://viewer.shapediver.com/v3/graphics/logo_animated_breath.svg";
+	readonly #defaultLogoStatic: string =
+		"https://viewer.shapediver.com/v3/graphics/logo.png";
 	readonly #defaultSpinner: string =
 		"https://viewer.shapediver.com/v3/graphics/spinner_ripple.svg";
 
@@ -197,6 +199,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 
 	// viewer global vars
 	private _closed: boolean = false;
+	private _loadingOverlayToken?: string;
 	private _enableAR: boolean = true;
 	private _environmentMap: string | string[] = "null";
 	private _environmentMapAnalyticDfg: boolean = false;
@@ -305,9 +308,15 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 		this._id = prop.id || UuidGenerator.instance.create();
 		this._visibilitySessionIds = prop.visibilitySessionIds;
 		this._visibility = prop.visibility || VISIBILITY_MODE.SESSION;
+		const loadingProgressDisplay =
+			branding.loadingProgressDisplay || LOADING_PROGRESS_DISPLAY.NONE;
 		this._branding = {
 			logo:
-				branding.logo === undefined ? this.#defaultLogo : branding.logo,
+				branding.logo === undefined
+					? loadingProgressDisplay === LOADING_PROGRESS_DISPLAY.NONE
+						? this.#defaultLogo
+						: this.#defaultLogoStatic
+					: branding.logo,
 			backgroundColor: branding.backgroundColor || "#393a45FF",
 			busyModeSpinner:
 				branding.busyModeSpinner === undefined
@@ -317,6 +326,10 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 				branding.busyModeDisplay || BUSY_MODE_DISPLAY.SPINNER,
 			spinnerPositioning:
 				branding.spinnerPositioning || SPINNER_POSITIONING.BOTTOM_RIGHT,
+			loadingProgressDisplay,
+			loadingStatusText: branding.loadingStatusText === true,
+			loadingStatusLabels: {...branding.loadingStatusLabels},
+			loadingStatusColor: branding.loadingStatusColor,
 		};
 
 		// creation of viewer essentials
@@ -382,6 +395,20 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 			this._canvas.canvasElement,
 			this._branding,
 		);
+		// SS-10803: the logo overlay shows the loading progress
+		if (
+			this._branding.loadingProgressDisplay !==
+				LOADING_PROGRESS_DISPLAY.NONE ||
+			this._branding.loadingStatusText
+		)
+			this._loadingOverlayToken = this._eventEngine.addListener(
+				EVENTTYPE_VIEWPORT.LOADING_PROGRESS,
+				(e) => {
+					const event = e as IViewportLoadingProgressEvent;
+					if (event.viewportId === this.id)
+						this.updateLoadingProgress(event.loadingProgress);
+				},
+			);
 
 		// creation of the managers (all singleton engines were created already)
 		this._cameraManager.init();
@@ -569,13 +596,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 		this._beautyRenderDelay = value;
 	}
 
-	public get branding(): {
-		logo: string | null;
-		backgroundColor: string;
-		busyModeSpinner: string;
-		busyModeDisplay: BUSY_MODE_DISPLAY;
-		spinnerPositioning: SPINNER_POSITIONING;
-	} {
+	public get branding(): RenderingBranding {
 		return this._branding;
 	}
 
@@ -1950,6 +1971,8 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	public async close(): Promise<void> {
 		this._closed = true;
 		this._loadingProgress.close();
+		if (this._loadingOverlayToken)
+			this._eventEngine.removeListener(this._loadingOverlayToken);
 		this._pulseEffectManager.dispose();
 		this._sceneTracingManager.dispose();
 		this._instanceGroupManager.clear();
@@ -2366,6 +2389,13 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 				);
 			},
 		);
+	}
+
+	/**
+	 * Update the progress and the status line of the logo overlay.
+	 */
+	public updateLoadingProgress(value: LoadingProgressUpdate): void {
+		this._renderingManager.updateLoadingProgress(value);
 	}
 
 	public resize(width: number, height: number): void {

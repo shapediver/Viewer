@@ -61,6 +61,67 @@
     transform: translate(-50%, -50%);
 }
 
+.sdv-logo-progress {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    max-width: calc(100% - 0.5);
+    max-height: calc(100% - 0.5);
+    transform: translate(-50%, -50%);
+}
+
+.sdv-logo-track {
+    display: block;
+    max-width: 100%;
+    max-height: 100%;
+}
+
+.sdv-logo-fill {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+}
+
+.sdv-logo-breath {
+    will-change: transform;
+    animation: sdv-logo-breath 1.51515s linear infinite;
+}
+
+@keyframes sdv-logo-breath {
+    0% {
+        transform: translate(-50%, -50%) scale(0.91);
+        animation-timing-function: cubic-bezier(0.9647, 0.2413, -0.0705, 0.7911);
+    }
+    51% {
+        transform: translate(-50%, -50%) scale(1.02994);
+        animation-timing-function: cubic-bezier(0.9226, 0.2631, -0.0308, 0.7628);
+    }
+    100% {
+        transform: translate(-50%, -50%) scale(0.91);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .sdv-logo-breath {
+        animation: none;
+    }
+}
+
+.sdv-loading-status {
+    position: absolute;
+    top: calc(50% + 70px);
+    left: 50%;
+    transform: translateX(-50%);
+    font-family: "CircularXXWeb-Book", sans-serif;
+    font-size: 14px;
+    color: #ffffffcc;
+    white-space: nowrap;
+    pointer-events: none;
+    user-select: none;
+}
+
 .sdv-spinner-container {
     position: absolute;
     height: 100%;

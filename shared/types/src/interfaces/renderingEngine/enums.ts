@@ -1,4 +1,16 @@
-// #region Enums (8)
+// #region Enums (9)
+
+/**
+ * Modes used to display the loading progress in the logo overlay.
+ */
+export enum LOADING_PROGRESS_DISPLAY {
+	/** The logo overlay is shown as before, without progress. */
+	NONE = "none",
+	/** The logo fills from left to right with the loading progress. */
+	FILL = "fill",
+	/** The logo fades in with the loading progress. */
+	OPACITY = "opacity",
+}
 
 /**
  * Modes used to indicate that a viewport is busy.

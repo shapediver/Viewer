@@ -12,6 +12,7 @@ import {
 } from "@shapediver/viewer.shared.services";
 import {
 	BUSY_MODE_DISPLAY,
+	LOADING_PROGRESS_DISPLAY,
 	SPINNER_POSITIONING,
 	type ViewportCreationDefinition,
 	VISIBILITY_MODE,
@@ -164,6 +165,39 @@ export const createViewport = async (
 		"enum",
 		false,
 		Object.values(SPINNER_POSITIONING),
+	);
+	inputValidator.validateAndError(
+		"createViewport",
+		branding.loadingProgressDisplay,
+		"enum",
+		false,
+		Object.values(LOADING_PROGRESS_DISPLAY),
+	);
+	inputValidator.validateAndError(
+		"createViewport",
+		branding.loadingStatusText,
+		"boolean",
+		false,
+	);
+	inputValidator.validateAndError(
+		"createViewport",
+		branding.loadingStatusLabels,
+		"object",
+		false,
+	);
+	if (branding.loadingStatusLabels)
+		for (const label of Object.values(branding.loadingStatusLabels))
+			inputValidator.validateAndError(
+				"createViewport",
+				label,
+				"string",
+				false,
+			);
+	inputValidator.validateAndError(
+		"createViewport",
+		branding.loadingStatusColor,
+		"string",
+		false,
 	);
 	inputValidator.validateAndError(
 		"createViewport",
