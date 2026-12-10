@@ -1725,6 +1725,7 @@ uniform vec3 sdvScreenAOColor;
 			}
 			this.assignIrradianceMirrorToMaterial(entry.material);
 		}
+		this.programsChanged();
 	}
 
 	private hasOwnEnvMap(materialData: IMaterialAbstractData | null): boolean {
