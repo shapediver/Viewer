@@ -9,15 +9,23 @@ export type IMaterialAbstractDataProperties = Partial<
 >;
 export type IMaterialAbstractDataPropertiesDefinition = Partial<
 	IMaterialAbstractDataPropertiesGeneric<IMapDataPropertiesDefinition>
->;
+> & {
+	/**
+	 * Interaction effects only. It is read by hosts that build an `IMaterialMergeEffect` from the definition (e.g. App Builder), not by the MaterialEngine.
+	 * Only exactly `true` merges: only the properties given here are applied on top of each object's own material.
+	 * The object's material type and everything not given here stay (`type` is ignored); a map given here replaces only the image, texture settings not given come from the object's map.
+	 * false: the effect material replaces the object's material.
+	 * (default: false)
+	 */
+	merge?: boolean;
+};
 
 // #endregion Type aliases (2)
 
 // #region Interfaces (2)
 
 export interface IMaterialAbstractData
-	extends ITreeNodeData,
-		IMaterialAbstractDataPropertiesGeneric<IMapData> {
+	extends ITreeNodeData, IMaterialAbstractDataPropertiesGeneric<IMapData> {
 	// #region Properties (1)
 
 	materialOutput: boolean;

@@ -5,7 +5,8 @@ import {
 	type IMaterialPhongDataProperties,
 	MATERIAL_ALPHA,
 	MATERIAL_SHADING,
-	MATERIAL_SIDE} from "@shapediver/viewer.shared.types";
+	MATERIAL_SIDE,
+} from "@shapediver/viewer.shared.types";
 import {AbstractMaterialData} from "./AbstractMaterialData";
 
 export class MaterialPhongData
@@ -147,6 +148,27 @@ export class MaterialPhongData
 	}
 
 	public copy(source: IMaterialPhongData): void {
+		this.alphaCutoff = source.alphaCutoff;
+		this.alphaMap = source.alphaMap;
+		this.alphaMode = source.alphaMode;
+		this.aoMap = source.aoMap;
+		this.aoMapIntensity = source.aoMapIntensity;
+		this.bumpMap = source.bumpMap;
+		this.bumpScale = source.bumpScale;
+		this.color = source.color;
+		this.depthTest = source.depthTest;
+		this.depthWrite = source.depthWrite;
+		this.emissiveMap = source.emissiveMap;
+		this.emissiveness = source.emissiveness;
+		this.materialOutput = source.materialOutput;
+		this.map = source.map;
+		this.normalMap = source.normalMap;
+		this.normalScale = source.normalScale;
+		this.opacity = source.opacity;
+		this.shading = source.shading;
+		this.side = source.side;
+		this.transparent = source.transparent;
+
 		this.specular = source.specular;
 		this.shininess = source.shininess;
 		this.displacementBias = source.displacementBias;
