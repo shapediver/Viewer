@@ -220,6 +220,12 @@ test.describe("viewport", () => {
 			_activeRendering: false,
 			_beautyFadeLastStep: 3,
 			_compiledFor: null,
+			// the programs of the loading cycle and the compile slices of a
+			// hidden viewport (SS-10805); the fake viewport is shown
+			_cyclePrograms: new Set<unknown>(),
+			_cycleLinked: new Set<unknown>(),
+			_compileSlices: [] as unknown[],
+			_hidden: false,
 			live,
 			livePrograms: () => [...live],
 			sceneDraw: () => "canvas",

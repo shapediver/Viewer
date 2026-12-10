@@ -171,13 +171,26 @@ test("SS-10484 the first update of a viewport compiles the whole scene", async (
 				side: SDV.MATERIAL_SIDE.FRONT,
 			}),
 		);
+		// SS-10805: the viewport is still hidden, so the compile runs in
+		// slices over the next frames, before the viewport shows
+		const visible = new Promise<void>((resolve) =>
+			SDV.addListener(SDV.EVENTTYPE.VIEWPORT.VIEWPORT_VISIBLE, () =>
+				resolve(),
+			),
+		);
 		perf.viewport.show = true;
 		perf.viewport.update();
+		await visible;
 		return watch.log.compiles;
 	});
 	expect(result.length, JSON.stringify(result)).toBeGreaterThan(0);
+	// one full compile, or slices that walk all 12 boxes together
+	const meshes = result.reduce(
+		(sum: number, call: any) => sum + call.meshes,
+		0,
+	);
 	expect(
-		result.some((call: any) => call.full),
+		result.some((call: any) => call.full) || meshes >= 12,
 		JSON.stringify(result),
 	).toBe(true);
 });

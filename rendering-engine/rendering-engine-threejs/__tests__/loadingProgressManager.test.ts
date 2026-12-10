@@ -3,6 +3,8 @@ import {LOADING_PHASE, VISIBILITY_MODE} from "@shapediver/viewer.shared.types";
 import {
 	LoadingProgressManager,
 	sessionCountsForViewport,
+	shaderProgressCounts,
+	shaderProgressReport,
 } from "../src/managers/LoadingProgressManager";
 
 // Some local installs resolve an ESM-only `uuid` that ts-jest cannot load.
@@ -281,5 +283,72 @@ describe("LoadingProgressManager", () => {
 		expect(events).toHaveLength(0);
 		expect(frames.size).toBe(0);
 		expect(manager.value.progress).toBe(0);
+	});
+});
+
+describe("shaderProgressCounts", () => {
+	it("adds the estimated programs of pending slices to the total", () => {
+		const ready = new Set(["a"]);
+		const counts = shaderProgressCounts(["a", "b"], 3, (program) =>
+			ready.has(program),
+		);
+		expect(counts).toEqual({done: 1, total: 5});
+	});
+
+	it("never counts more done programs than the total", () => {
+		expect(shaderProgressCounts(["a", "b"], 0, () => true)).toEqual({
+			done: 2,
+			total: 2,
+		});
+		expect(shaderProgressCounts([], 4, () => true)).toEqual({
+			done: 0,
+			total: 4,
+		});
+	});
+});
+
+describe("shaderProgressReport", () => {
+	it("reports the counts of the first call", () => {
+		expect(shaderProgressReport({done: 1, total: 5}, null)).toEqual({
+			done: 1,
+			total: 5,
+		});
+	});
+
+	it("has nothing to report without programs or a report before", () => {
+		expect(shaderProgressReport({done: 0, total: 0}, null)).toBeNull();
+	});
+
+	it("never lets the done count drop within a cycle", () => {
+		expect(
+			shaderProgressReport({done: 1, total: 6}, {done: 3, total: 5}),
+		).toEqual({done: 3, total: 6});
+	});
+
+	it("keeps the total at or above the done count", () => {
+		expect(
+			shaderProgressReport({done: 4, total: 2}, {done: 1, total: 3}),
+		).toEqual({done: 4, total: 4});
+	});
+
+	it("reports complete when the total falls to 0 after a report", () => {
+		expect(
+			shaderProgressReport({done: 0, total: 0}, {done: 2, total: 5}),
+		).toEqual({done: 5, total: 5});
+		expect(
+			shaderProgressReport({done: 0, total: 0}, {done: 0, total: 0}),
+		).toEqual({done: 1, total: 1});
+	});
+
+	it("skips a report that changes nothing", () => {
+		expect(
+			shaderProgressReport({done: 2, total: 5}, {done: 2, total: 5}),
+		).toBeNull();
+		expect(
+			shaderProgressReport({done: 1, total: 5}, {done: 2, total: 5}),
+		).toBeNull();
+		expect(
+			shaderProgressReport({done: 0, total: 0}, {done: 5, total: 5}),
+		).toBeNull();
 	});
 });

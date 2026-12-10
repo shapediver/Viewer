@@ -34,6 +34,10 @@ import {shadowShapeKey} from "../materials/shadowShape";
 import {renderInScope} from "../objects/SDObject";
 import {RenderingEngine} from "../RenderingEngine";
 import {
+	shaderProgressCounts,
+	shaderProgressReport,
+} from "./LoadingProgressManager";
+import {
 	canWaitForParallelCompile,
 	dropParallelCompileProbe,
 	ParallelCompileWait,
@@ -98,9 +102,33 @@ const ADAPTIVE_SCALE_SLOW = 22;
 const ADAPTIVE_SCALE_FAST = 14;
 const ADAPTIVE_SCALE_STEP = 0.1;
 
+/**
+ * SS-10805: how many estimated program variants one compile slice holds
+ * while the viewport is hidden. A slice is compiled in one frame.
+ */
+const COMPILE_PROGRAMS_PER_FRAME = 4;
+
+/** SS-10805: the MeshPhysicalMaterial options that change its program. */
+const PHYSICAL_FEATURES = [
+	"clearcoat",
+	"sheen",
+	"iridescence",
+	"anisotropy",
+	"transmission",
+	"dispersion",
+];
+
 /** The part of a three.js WebGLProgram that the compile gate reads. */
 interface IProgramStatus {
 	isReady(): boolean;
+	/** Finishes the link of the program (three.js runs `onFirstUse`). */
+	getUniforms?(): unknown;
+}
+
+/** SS-10805: the objects one frame compiles, and their estimated keys. */
+interface ICompileSlice {
+	objects: Set<THREE.Object3D>;
+	keys: Set<string>;
 }
 
 /**
@@ -139,6 +167,26 @@ export class RenderingManager implements IManager {
 	private _compilingPrograms: Set<IProgramStatus> | null = null;
 	/** SS-10786: the wait for {@link _compilingPrograms}, with its time limit. */
 	private _compileWait: ParallelCompileWait | null = null;
+	/**
+	 * SS-10805: objects still to compile while the viewport is hidden, in
+	 * slices of {@link COMPILE_PROGRAMS_PER_FRAME} estimated programs. One
+	 * slice per frame.
+	 */
+	private _compileSlices: ICompileSlice[] = [];
+	private readonly _compileSliceOfKey = new Map<string, ICompileSlice>();
+	private readonly _compileSliceObjects = new Set<THREE.Object3D>();
+	private _compileSliceCamera: THREE.Camera | null = null;
+	/** The programs before the first pending slice; the wait starts after the last. */
+	private _compileSlicesBefore: Set<IProgramStatus> | null = null;
+	/**
+	 * SS-10805: the programs the compiles of this loading cycle created while
+	 * the viewport was hidden. They give the shaders progress.
+	 */
+	private _cyclePrograms = new Set<IProgramStatus>();
+	/** SS-10805: the programs of the cycle whose link was finished here. */
+	private _cycleLinked = new Set<IProgramStatus>();
+	/** SS-10805: the shaders counts last reported in this cycle. */
+	private _shadersReported: {done: number; total: number} | null = null;
 	/** The draw the whole scene was last compiled for. */
 	private _compiledFor: SceneDraw | null = null;
 	/** The depth materials of {@link compileShadowDepth}, one per side. */
@@ -741,6 +789,14 @@ export class RenderingManager implements IManager {
 		camera: THREE.Camera,
 		targets: THREE.Object3D[] | null,
 	): void {
+		// SS-10805: while hidden, the animation loop compiles one slice per
+		// frame, so the page can repaint between slices. A scene update in
+		// the loop gets its first slice in the same frame.
+		if (this._hidden && targets !== null && targets.length > 0) {
+			this.addCompileSlices(targets);
+			this._compileSliceCamera = camera;
+			return;
+		}
 		const before = new Set(this.livePrograms());
 		const draw = this.sceneDraw();
 		if (targets === null) {
@@ -773,6 +829,196 @@ export class RenderingManager implements IManager {
 	}
 
 	/**
+	 * SS-10805: sorts the objects into the pending slices. Objects with the
+	 * same estimated program key share a slice, a slice holds at most
+	 * {@link COMPILE_PROGRAMS_PER_FRAME} keys. The key only sizes the slices:
+	 * every object is compiled whatever it says.
+	 */
+	private addCompileSlices(targets: THREE.Object3D[]): void {
+		const keyOfMaterial = new Map<THREE.Material, string>();
+		for (const object of targets) {
+			if (this._compileSliceObjects.has(object)) continue;
+			const key = this.programSliceKey(object, keyOfMaterial);
+			let slice = this._compileSliceOfKey.get(key);
+			if (!slice) {
+				slice = this._compileSlices[this._compileSlices.length - 1];
+				if (!slice || slice.keys.size >= COMPILE_PROGRAMS_PER_FRAME) {
+					slice = {objects: new Set(), keys: new Set()};
+					this._compileSlices.push(slice);
+				}
+				slice.keys.add(key);
+				this._compileSliceOfKey.set(key, slice);
+			}
+			slice.objects.add(object);
+			this._compileSliceObjects.add(object);
+		}
+	}
+
+	/**
+	 * SS-10805: an estimate of the program an object needs, from what the
+	 * program key of three.js is made of: the material type and program
+	 * cache key, its textures, a few flags, and the object kind and geometry.
+	 */
+	private programSliceKey(
+		object: THREE.Object3D,
+		keyOfMaterial: Map<THREE.Material, string>,
+	): string {
+		const mesh = object as THREE.Mesh;
+		const materials = (
+			Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+		) as (THREE.Material | undefined)[];
+		const parts = materials.map((material) => {
+			if (!material) return "";
+			let key = keyOfMaterial.get(material);
+			if (key !== undefined) return key;
+			const item = material as THREE.Material &
+				Partial<{
+					flatShading: boolean;
+					vertexColors: boolean;
+					defines: Record<string, unknown>;
+				}>;
+			const textures: string[] = [];
+			for (const property of Object.keys(item))
+				if (
+					(item as unknown as Record<string, {isTexture?: boolean}>)[
+						property
+					]?.isTexture
+				)
+					textures.push(property);
+			// the features of MeshPhysicalMaterial that are on
+			const features = PHYSICAL_FEATURES.filter(
+				(name) =>
+					((item as unknown as Record<string, number>)[name] ?? 0) >
+					0,
+			);
+			key = [
+				features.join(","),
+				item.type,
+				item.customProgramCacheKey(),
+				textures.sort().join(","),
+				item.transparent ? "t" : "",
+				item.side === THREE.DoubleSide ? "d" : "",
+				item.flatShading ? "f" : "",
+				item.vertexColors ? "v" : "",
+				item.alphaTest > 0 ? "a" : "",
+				item.defines ? Object.keys(item.defines).sort().join(",") : "",
+			].join("/");
+			keyOfMaterial.set(material, key);
+			return key;
+		});
+		return [parts.join(","), ...this.variantParts(mesh)].join("|");
+	}
+
+	/**
+	 * SS-10805: compiles the next pending slice: the objects that are still
+	 * in the scene. After the last slice, the contact shadow and the
+	 * post-processing follow, and the animation loop starts to wait for the
+	 * programs of all slices.
+	 */
+	private compileNextSlice(scene: THREE.Scene): void {
+		const slice = this._compileSlices.shift();
+		if (!slice) return;
+		for (const key of slice.keys) this._compileSliceOfKey.delete(key);
+		const targets: THREE.Object3D[] = [];
+		for (const object of slice.objects) {
+			this._compileSliceObjects.delete(object);
+			let parent: THREE.Object3D | null = object;
+			while (parent && parent !== scene) parent = parent.parent;
+			// a later update may have put it into a batch meanwhile
+			if (parent === scene && !object.userData.batchedMesh)
+				targets.push(object);
+		}
+		const before = new Set(this.livePrograms());
+		this._compileSlicesBefore ??= before;
+		if (targets.length > 0) {
+			const camera = this._compileSliceCamera ?? this._hiddenCamera;
+			const draw = this.sceneDraw();
+			const group = this.listGroup(targets);
+			this.compileForDraw(group, camera, scene, draw);
+			this.compileShadowDepth(group, camera, scene);
+		}
+		const last = this._compileSlices.length === 0;
+		const first = this._compileSlicesBefore;
+		if (last) {
+			this._compileSlicesBefore = null;
+			this._compileSliceCamera = null;
+			if (this.livePrograms().some((program) => !first.has(program))) {
+				this._renderingEngine.environmentGeometryManager.contactShadow?.compile();
+				if (this.renderPostProcessing())
+					this._postProcessingCompileRequested = true;
+			}
+		}
+		this.collectCyclePrograms(last ? first : before);
+		// SS-10805: also covers the programs of the contact shadow. The last
+		// slice covers those of every slice: the parallel compile can turn
+		// unreliable (SS-10786) after earlier slices relied on it.
+		this.finishLinks(last ? first : before);
+		if (last) this.waitForNewPrograms(first);
+	}
+
+	/**
+	 * SS-10805: without the parallel compile, finishes the link of the
+	 * programs created since `before` in this frame. Else three.js links them
+	 * lazily, in the first draw (`onFirstUse`), which is the visible one.
+	 */
+	private finishLinks(before: Set<IProgramStatus>): void {
+		if (canWaitForParallelCompile(this._renderingEngine.renderer)) return;
+		for (const program of this.livePrograms())
+			if (!before.has(program)) {
+				program.getUniforms?.();
+				this._cycleLinked.add(program);
+			}
+	}
+
+	/**
+	 * SS-10805: adds the programs created since `before` to the programs of
+	 * the loading cycle, if the viewport is hidden.
+	 */
+	private collectCyclePrograms(before: Set<IProgramStatus>): void {
+		if (!this._hidden) return;
+		for (const program of this.livePrograms())
+			if (!before.has(program)) this._cyclePrograms.add(program);
+	}
+
+	/** SS-10805: starts the shaders counts of a new loading cycle. */
+	private resetCyclePrograms(): void {
+		this._cyclePrograms.clear();
+		this._cycleLinked.clear();
+		this._shadersReported = null;
+	}
+
+	/**
+	 * SS-10805: reports the programs of the cycle that are ready (linked,
+	 * without the parallel compile) and the programs expected in total.
+	 * Called once per frame, while the viewport is hidden.
+	 */
+	private reportShaderProgress(): void {
+		const manager = this._renderingEngine.loadingProgressManager;
+		if (!this._hidden || !manager.active) return;
+		let pendingKeys = 0;
+		for (const slice of this._compileSlices) pendingKeys += slice.keys.size;
+		const last = this._shadersReported;
+		const live = new Set(this.livePrograms());
+		// Linked here (no parallel compile), released by a wait that ended,
+		// or finished by the driver. The SS-10786 probe is not read: only a
+		// real wait ages it.
+		const report = shaderProgressReport(
+			shaderProgressCounts(
+				this._cyclePrograms,
+				pendingKeys,
+				(program) =>
+					!live.has(program) ||
+					this._cycleLinked.has(program) ||
+					program.isReady(),
+			),
+			last,
+		);
+		if (!report) return;
+		this._shadersReported = report;
+		manager.set(LOADING_PHASE.SHADERS, report.done, report.total);
+	}
+
+	/**
 	 * Lets the animation loop wait for the programs created since `before`
 	 * was taken, with the time limit of SS-10786. Those of an earlier
 	 * compile that are still compiling stay in the set, and the wait keeps
@@ -781,33 +1027,18 @@ export class RenderingManager implements IManager {
 	 */
 	private waitForNewPrograms(before: Set<IProgramStatus>): void {
 		const renderer = this._renderingEngine.renderer;
-		// SS-10786: also false when the driver does not report finished programs
-		if (!canWaitForParallelCompile(renderer)) {
-			// SS-10802: no program count can come, the phase has no work
+		// SS-10805: the compile created no program and none is pending: the
+		// phase has no work (a skip has no effect once the phase has a total)
+		if (this._cyclePrograms.size === 0 && this._compileSlices.length === 0)
 			this._renderingEngine.loadingProgressManager.skip(
 				LOADING_PHASE.SHADERS,
 			);
-			return;
-		}
+		// SS-10786: also false when the driver does not report finished programs
+		if (!canWaitForParallelCompile(renderer)) return;
 		const pending = this._compilingPrograms ?? new Set<IProgramStatus>();
-		const sizeBefore = pending.size;
 		for (const program of this.livePrograms())
 			if (!before.has(program)) pending.add(program);
-		// SS-10802: the compile found no new program, the phase has no work
-		// (a skip has no effect once the phase has a total)
-		if (pending.size === 0 || pending.size <= sizeBefore)
-			this._renderingEngine.loadingProgressManager.skip(
-				LOADING_PHASE.SHADERS,
-			);
 		if (pending.size === 0) return;
-		// SS-10802: one item per program, until SS-10805 replaces these counts
-		// with `loadingProgressManager.set()`
-		if (pending.size > sizeBefore)
-			this._renderingEngine.loadingProgressManager.addWork(
-				LOADING_PHASE.SHADERS,
-				pending.size - sizeBefore,
-				0,
-			);
 		if (!this._compilingPrograms)
 			this._compileWait = new ParallelCompileWait(renderer);
 		this._compilingPrograms = pending;
@@ -894,6 +1125,9 @@ export class RenderingManager implements IManager {
 		for (const target of draws.renderTargets)
 			renderer.initRenderTarget(target);
 
+		// SS-10805: the programs link before the viewport shows
+		this.collectCyclePrograms(before);
+		if (this._hidden) this.finishLinks(before);
 		this.waitForNewPrograms(before);
 	}
 
@@ -1055,6 +1289,18 @@ export class RenderingManager implements IManager {
 		mesh: THREE.Mesh,
 		material: THREE.Material | THREE.Material[],
 	): string {
+		return [
+			// the depth materials are one per side, the normal materials one
+			// per side and flat shading
+			(Array.isArray(material) ? material : [material])
+				.map((item) => item.uuid)
+				.join(","),
+			...this.variantParts(mesh),
+		].join("|");
+	}
+
+	/** The kind of object and the geometry attributes of {@link drawVariantKey}. */
+	private variantParts(mesh: THREE.Mesh): (string | number)[] {
 		const object = mesh as THREE.Mesh &
 			Partial<{
 				isBatchedMesh: boolean;
@@ -1068,11 +1314,6 @@ export class RenderingManager implements IManager {
 			}>;
 		const geometry = mesh.geometry as THREE.BufferGeometry | undefined;
 		return [
-			// the depth materials are one per side, the normal materials one
-			// per side and flat shading
-			(Array.isArray(material) ? material : [material])
-				.map((item) => item.uuid)
-				.join(","),
 			object.isBatchedMesh ? "b" : "",
 			object.isInstancedMesh ? "i" : "",
 			object.isSkinnedMesh ? "s" : "",
@@ -1085,7 +1326,7 @@ export class RenderingManager implements IManager {
 			geometry
 				? Object.keys(geometry.morphAttributes).sort().join(",")
 				: "",
-		].join("|");
+		];
 	}
 
 	/**
@@ -1253,6 +1494,17 @@ export class RenderingManager implements IManager {
 			if (candidate.isMesh || candidate.isLine || candidate.isPoints)
 				this._hiddenEnvironmentNotCompiled.add(object);
 		});
+	}
+
+	/**
+	 * SS-10805: an environment helper got a new drawable while the viewport is
+	 * hidden (the grid is rebuilt for the scene extents). The one that was
+	 * queued for a slice may have left the scene by then, so the new one is
+	 * compiled in the next frame, still before the viewport shows. A shown
+	 * viewport reuses the program of the old one.
+	 */
+	public replaceHiddenEnvironment(root: THREE.Object3D): void {
+		if (this._hidden) this.addHiddenEnvironment(root);
 	}
 
 	/**
@@ -1456,6 +1708,12 @@ export class RenderingManager implements IManager {
 
 	/** Releases the GPU resources of the frame accumulation. */
 	public dispose(): void {
+		this._compileSlices = [];
+		this._compileSliceOfKey.clear();
+		this._compileSliceObjects.clear();
+		this._compileSlicesBefore = null;
+		this._compileSliceCamera = null;
+		this.resetCyclePrograms();
 		for (const depth of this._shadowDepthMaterials.values())
 			depth.dispose();
 		this._shadowDepthMaterials.clear();
@@ -1882,11 +2140,29 @@ export class RenderingManager implements IManager {
 					this._renderingEngine.postProcessingManager.changeEffectPass();
 			}
 		}
-		if (this._postProcessingCompileRequested) this.compilePostProcessing();
+		// SS-10805: one slice of objects per frame. The post-processing is
+		// compiled in the frame after the last slice, before the first visible
+		// frame.
+		// A viewport that is shown compiles all pending slices at once (a
+		// scene update just before the show can queue some): it draws as
+		// before, after one compile step.
+		const slicesPending = this._compileSlices.length > 0;
+		if (slicesPending) {
+			this.compileNextSlice(this._renderingEngine.scene);
+			while (!this._hidden && this._compileSlices.length > 0)
+				this.compileNextSlice(this._renderingEngine.scene);
+		}
+		const slicesBusy = slicesPending && this._hidden;
+		if (!slicesBusy && this._postProcessingCompileRequested)
+			this.compilePostProcessing();
 
 		// A draw would wait for programs that are still compiling. Keep the
-		// frame that is on screen (or the logo) until they are ready.
-		const compiling = !this.shadersCompiled();
+		// frame that is on screen (or the logo) until they are ready. The
+		// wait of SS-10786 starts to count after the last slice, so the frame
+		// of the last slice does not check it.
+		const compiling = slicesBusy || !this.shadersCompiled();
+		// SS-10805: at most once per frame, and only when the counts changed
+		this.reportShaderProgress();
 
 		// toggle the blurring
 		this.toggleBusyMode(states.busyMode);
@@ -1903,6 +2179,7 @@ export class RenderingManager implements IManager {
 			if (this._hidden === false) {
 				// SS-10802: hiding again starts a new loading cycle
 				this._renderingEngine.loadingProgressManager.start();
+				this.resetCyclePrograms();
 				this._eventEngine.emitEvent(
 					EVENTTYPE.VIEWPORT.VIEWPORT_HIDDEN,
 					{viewportId: this._renderingEngine.id},
@@ -1925,6 +2202,8 @@ export class RenderingManager implements IManager {
 					this._hasBeenVisible = true;
 					// SS-10802: progress 1 arrives before VIEWPORT_VISIBLE
 					this._renderingEngine.loadingProgressManager.finish();
+					// the counts are done: drop the program references
+					this.resetCyclePrograms();
 					this._eventEngine.emitEvent(
 						EVENTTYPE.VIEWPORT.VIEWPORT_VISIBLE,
 						{viewportId: this._renderingEngine.id},
@@ -3026,13 +3305,9 @@ export class RenderingManager implements IManager {
 	 * context compiles new programs, with a wait of their own.
 	 */
 	private forgetPendingCompile(): void {
-		// SS-10802: the programs that are left count as done
-		if (this._compilingPrograms?.size)
-			this._renderingEngine.loadingProgressManager.addWork(
-				LOADING_PHASE.SHADERS,
-				0,
-				this._compilingPrograms.size,
-			);
+		// SS-10805: the programs that are left count as done
+		for (const program of this._compilingPrograms ?? [])
+			this._cycleLinked.add(program);
 		this._compilingPrograms = null;
 		this._compileWait = null;
 		dropParallelCompileProbe(this._renderingEngine.renderer);
@@ -3059,22 +3334,10 @@ export class RenderingManager implements IManager {
 				break;
 			}
 			programs.delete(program);
-			// SS-10802: one item per program, until SS-10805 replaces these
-			// counts with `loadingProgressManager.set()`
-			this._renderingEngine.loadingProgressManager.addWork(
-				LOADING_PHASE.SHADERS,
-				0,
-				1,
-			);
 		}
 
-		// SS-10802: the programs that are left (the wait ended) count as done
-		if (programs.size > 0)
-			this._renderingEngine.loadingProgressManager.addWork(
-				LOADING_PHASE.SHADERS,
-				0,
-				programs.size,
-			);
+		// SS-10805: the programs that are left (the wait ended) count as done
+		for (const program of programs) this._cycleLinked.add(program);
 		this._compilingPrograms = null;
 		this._compileWait = null;
 		// Frames were skipped. Draw the next one; render() would also restart
