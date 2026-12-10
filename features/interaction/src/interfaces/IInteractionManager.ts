@@ -114,6 +114,8 @@ export interface IInteractionManager {
 	 * The pointer event is already translated into a ray.
 	 * An array of intersections is provided that is the result of an intersection with the ray and the scene with the applied filters.
 	 * (Note that filters of other InteractionManagers may also apply, therefore you need to sanitize the intersections in that case)
+	 * While a pressed pointer is dragged past the drag threshold (camera orbit or pan, a node drag; not during box selection) and the user can move the camera (camera enabled, with rotation, pan or zoom on), the scene is not intersected and `intersection` is empty. With a fixed camera, hover follows the pointer during a press as before.
+	 * When that gesture ends with a pointerup on the canvas that no other tool claims, one more onMove with the intersections at the release point follows its onEnd; its event is that pointerup.
 	 *
 	 * @param event
 	 * @param ray

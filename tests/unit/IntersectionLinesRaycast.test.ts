@@ -1,0 +1,379 @@
+import {expect, test} from "@playwright/test";
+import {IntersectionEngine} from "@shapediver/viewer.rendering-engine.intersection-engine";
+import {
+	GeometryData,
+	Tree,
+	TreeNode,
+} from "@shapediver/viewer.shared.node-tree";
+import {EventEngine, EVENTTYPE} from "@shapediver/viewer.shared.services";
+import * as THREE from "three";
+import {InteractionData} from "../../features/interaction/src/implementation/InteractionData";
+import {IntersectionManager} from "../../features/interaction/src/implementation/IntersectionManager";
+
+/**
+ * Picking a node with many line geometry data (SS-10844): the lines are
+ * counted by how often their `raycast` runs, not by time. Every scenario
+ * stands at its own x, and a ray along z at that x only meets that scenario.
+ */
+
+const VIEWPORT = "viewport";
+const LINES = 100;
+const VISIBLE_LINES = 10;
+
+const raycasts = new Map<THREE.Object3D, number>();
+const addedNodes: TreeNode[] = [];
+
+type Scenario = {
+	node: TreeNode;
+	data: GeometryData[];
+	objects: THREE.Object3D[];
+};
+
+/** A node whose geometry data each convert to one object below the node. */
+function addNode(
+	name: string,
+	objects: THREE.Object3D[],
+	interactive = false,
+	/** objects in the converted group that belong to none of the data */
+	unowned: THREE.Object3D[] = [],
+): Scenario {
+	const node = new TreeNode(name, Tree.instance.root);
+	addedNodes.push(node);
+	const group = new THREE.Group();
+	for (const object of unowned) group.add(object);
+	const data: GeometryData[] = [];
+	for (const object of objects) {
+		// the engines only read the converted object, so the primitive is a stub
+		const primitive = {boundingBox: {clone: () => ({})}};
+		const geometryData = new GeometryData(primitive as never);
+		const holder = new THREE.Group() as THREE.Group & {
+			SDid?: string;
+			SDversion?: string;
+		};
+		holder.SDid = geometryData.id;
+		holder.SDversion = geometryData.version;
+		holder.add(object);
+		group.add(holder);
+		geometryData.convertedObject[VIEWPORT] = holder;
+		node.addData(geometryData);
+		data.push(geometryData);
+	}
+	if (interactive) node.addData(new InteractionData({}));
+	node.convertedObject[VIEWPORT] = group;
+	group.updateMatrixWorld(true);
+	return {node, data, objects};
+}
+
+/** Counts the calls of `raycast` of the object. */
+function counted<T extends THREE.Object3D>(object: T): T {
+	const raycast = object.raycast.bind(object);
+	object.raycast = (raycaster, intersects) => {
+		raycasts.set(object, (raycasts.get(object) ?? 0) + 1);
+		raycast(raycaster, intersects);
+	};
+	return object;
+}
+
+const lineGeometry = (x: number, z: number) =>
+	new THREE.BufferGeometry().setFromPoints([
+		new THREE.Vector3(x - 0.5, 0, z),
+		new THREE.Vector3(x + 0.5, 0, z),
+	]);
+
+/** A line through the ray at (x, 0) at the given depth. */
+function line(x: number, z: number, opacity: number): THREE.Line {
+	return counted(
+		new THREE.Line(
+			lineGeometry(x, z),
+			new THREE.LineBasicMaterial({transparent: true, opacity}),
+		),
+	);
+}
+
+/** Cases of the skip rule: one node at its own x for each. */
+const THRESHOLD = 0.01;
+const edgeCases: {
+	name: string;
+	x: number;
+	make: (x: number) => THREE.Object3D;
+	raycast: boolean;
+}[] = [
+	{
+		name: "opacity at the threshold is skipped",
+		x: 60,
+		make: (x) => line(x, 0, THRESHOLD),
+		raycast: false,
+	},
+	{
+		name: "opacity above the threshold is raycast",
+		x: 70,
+		make: (x) => line(x, 0, 0.02),
+		raycast: true,
+	},
+	{
+		name: "a material array with every entry at or below is skipped",
+		x: 80,
+		make: (x) => {
+			const object = line(x, 0, 0);
+			object.material = [
+				new THREE.LineBasicMaterial({transparent: true, opacity: 0}),
+				new THREE.LineBasicMaterial({
+					transparent: true,
+					opacity: THRESHOLD,
+				}),
+			];
+			return object;
+		},
+		raycast: false,
+	},
+	{
+		name: "a material array with one entry above is raycast",
+		x: 90,
+		make: (x) => {
+			const object = line(x, 0, 0);
+			object.material = [
+				new THREE.LineBasicMaterial({transparent: true, opacity: 0}),
+				new THREE.LineBasicMaterial({transparent: true, opacity: 1}),
+			];
+			return object;
+		},
+		raycast: true,
+	},
+	{
+		name: "invisible points are skipped",
+		x: 100,
+		make: (x) =>
+			counted(
+				new THREE.Points(
+					new THREE.BufferGeometry().setFromPoints([
+						new THREE.Vector3(x, 0, 0),
+					]),
+					new THREE.PointsMaterial({transparent: true, opacity: 0}),
+				),
+			),
+		raycast: false,
+	},
+	{
+		name: "invisible line segments are skipped",
+		x: 110,
+		make: (x) =>
+			counted(
+				new THREE.LineSegments(
+					lineGeometry(x, 0),
+					new THREE.LineBasicMaterial({
+						transparent: true,
+						opacity: 0,
+					}),
+				),
+			),
+		raycast: false,
+	},
+];
+const edgeScenarios = new Map<string, Scenario>();
+
+function plane(x: number, z: number, opacity: number): THREE.Mesh {
+	const object = new THREE.Mesh(
+		new THREE.PlaneGeometry(2, 2),
+		new THREE.MeshBasicMaterial({
+			transparent: true,
+			opacity,
+			side: THREE.DoubleSide,
+		}),
+	);
+	object.position.set(x, 0, z);
+	return object;
+}
+
+function rayAt(x: number) {
+	return {
+		origin: [x, 0, -100] as [number, number, number],
+		direction: [0, 0, 1] as [number, number, number],
+	};
+}
+
+function lineRaycasts(objects: THREE.Object3D[]): number {
+	return objects.reduce((sum, o) => sum + (raycasts.get(o) ?? 0), 0);
+}
+
+// The engines read the tree when they are first asked, so it is built once.
+let invisibleLines: Scenario;
+let visibleLines: Scenario;
+let unmatched: Scenario;
+let unownedLine: THREE.Line;
+
+test.beforeAll(() => {
+	invisibleLines = addNode(
+		"invisible lines",
+		Array.from({length: LINES}, (_, i) => line(0, i, 0)),
+	);
+	visibleLines = addNode(
+		"visible lines",
+		Array.from({length: VISIBLE_LINES}, (_, i) => line(10, i, 1)),
+	);
+	addNode("opaque mesh", [plane(20, 0, 1)]);
+	addNode("lines behind the mesh", [line(20, 10, 1)], true);
+	addNode("invisible mesh", [plane(30, 0, 0)], true);
+	addNode("plain invisible mesh", [plane(40, 0, 0)]);
+	unownedLine = line(50, 20, 1);
+	unmatched = addNode(
+		"unmatched",
+		Array.from({length: 3}, (_, i) => line(50, i, 1)),
+		false,
+		[unownedLine],
+	);
+	for (const c of edgeCases)
+		edgeScenarios.set(c.name, addNode(c.name, [c.make(c.x)]));
+	refreshEngines();
+});
+
+test.afterAll(() => {
+	for (const node of addedNodes) Tree.instance.root.removeChild(node);
+	addedNodes.length = 0;
+	refreshEngines();
+});
+
+/** What the viewport does after the scene changed: the engines read the tree again. */
+function refreshEngines() {
+	Tree.instance.root.updateVersion();
+	EventEngine.instance.emitEvent(EVENTTYPE.VIEWPORT.VIEWPORT_UPDATED, {
+		id: "refresh",
+		viewportId: VIEWPORT,
+	} as never);
+}
+
+test.describe("raycasts of lines and points (SS-10844)", () => {
+	test("invisible lines are not raycast by closestSceneGeometryDistance", () => {
+		raycasts.clear();
+		const distance =
+			IntersectionManager.instance.closestSceneGeometryDistance(
+				rayAt(0),
+				VIEWPORT,
+			);
+		const count = lineRaycasts(invisibleLines.objects);
+		console.log(`invisible lines raycast: ${count}`);
+		expect(count).toBe(0);
+		expect(distance).toBe(Infinity);
+		// positive control: without the option the lines are candidates and raycast
+		raycasts.clear();
+		const all = IntersectionEngine.instance.intersect(rayAt(0), VIEWPORT);
+		expect(lineRaycasts(invisibleLines.objects)).toBe(LINES);
+		expect(all.length).toBe(LINES);
+	});
+
+	test("visible lines are still raycast and occlude with the option", () => {
+		raycasts.clear();
+		const hits = IntersectionEngine.instance.intersect(
+			rayAt(10),
+			VIEWPORT,
+			undefined,
+			{skipInvisibleLinesAndPointsBelow: THRESHOLD},
+		);
+		expect(hits.length).toBe(VISIBLE_LINES);
+		expect(lineRaycasts(visibleLines.objects)).toBe(VISIBLE_LINES);
+		expect(
+			IntersectionManager.instance.closestSceneGeometryDistance(
+				rayAt(10),
+				VIEWPORT,
+			),
+		).toBeCloseTo(100);
+	});
+
+	for (const c of edgeCases)
+		test(`skip rule: ${c.name}`, () => {
+			raycasts.clear();
+			IntersectionEngine.instance.intersect(
+				rayAt(c.x),
+				VIEWPORT,
+				undefined,
+				{
+					skipInvisibleLinesAndPointsBelow: THRESHOLD,
+				},
+			);
+			const count = lineRaycasts(edgeScenarios.get(c.name)!.objects);
+			expect(count).toBe(c.raycast ? 1 : 0);
+		});
+
+	test("every visible line is raycast once and hit once", () => {
+		raycasts.clear();
+		const hits = IntersectionEngine.instance.intersect(rayAt(10), VIEWPORT);
+		const count = lineRaycasts(visibleLines.objects);
+		console.log(`visible lines raycast: ${count}, hits: ${hits.length}`);
+		expect(count).toBe(VISIBLE_LINES);
+		expect(hits.length).toBe(VISIBLE_LINES);
+		hits.forEach((hit, i) => {
+			expect(hit.type).toBe("RayTracingIntersection");
+			if (hit.type !== "RayTracingIntersection") return;
+			expect(hit.node === visibleLines.node).toBe(true);
+			expect(hit.geometryData).toBe(visibleLines.data[i]);
+			expect(hit.distance).toBeCloseTo(100 + i);
+		});
+	});
+
+	test("the option leaves out invisible lines and keeps invisible meshes", () => {
+		raycasts.clear();
+		const lines = IntersectionEngine.instance.intersect(
+			rayAt(0),
+			VIEWPORT,
+			undefined,
+			{skipInvisibleLinesAndPointsBelow: 0.01},
+		);
+		expect(lines.length).toBe(0);
+		expect(lineRaycasts(invisibleLines.objects)).toBe(0);
+		const meshes = IntersectionEngine.instance.intersect(
+			rayAt(40),
+			VIEWPORT,
+			undefined,
+			{skipInvisibleLinesAndPointsBelow: 0.01},
+		);
+		// the ray runs along the diagonal of the plane: one hit per triangle
+		expect(meshes.length).toBeGreaterThan(0);
+		// without the option the invisible lines are raycast and hit
+		const all = IntersectionEngine.instance.intersect(rayAt(0), VIEWPORT);
+		expect(all.length).toBe(LINES);
+	});
+
+	test("a hit that belongs to none of the geometry data is returned once", () => {
+		raycasts.clear();
+		const hits = IntersectionEngine.instance.intersect(rayAt(50), VIEWPORT);
+		expect(lineRaycasts([...unmatched.objects, unownedLine])).toBe(4);
+		expect(hits.length).toBe(4);
+		hits.forEach((hit) => {
+			expect(hit.type).toBe("RayTracingIntersection");
+			if (hit.type !== "RayTracingIntersection") return;
+			expect(hit.node === unmatched.node).toBe(true);
+		});
+		// sorted by distance: the three owned lines (100..102), then the
+		// line that belongs to no geometry data (120)
+		const labelled = hits.map((h) =>
+			h.type === "RayTracingIntersection" ? h.geometryData : null,
+		);
+		unmatched.data.forEach((d, i) => expect(labelled[i] === d).toBe(true));
+		expect(labelled[3]).toBeUndefined();
+		expect(hits[3].distance).toBeCloseTo(120);
+	});
+
+	test("an opaque mesh in front still occludes", () => {
+		const distance =
+			IntersectionManager.instance.closestSceneGeometryDistance(
+				rayAt(20),
+				VIEWPORT,
+			);
+		expect(distance).toBeCloseTo(100);
+	});
+
+	test("an invisible mesh of an interactive node still counts", () => {
+		const distance =
+			IntersectionManager.instance.closestSceneGeometryDistance(
+				rayAt(30),
+				VIEWPORT,
+			);
+		expect(distance).toBeCloseTo(100);
+		// a plain invisible mesh does not
+		expect(
+			IntersectionManager.instance.closestSceneGeometryDistance(
+				rayAt(40),
+				VIEWPORT,
+			),
+		).toBe(Infinity);
+	});
+});
