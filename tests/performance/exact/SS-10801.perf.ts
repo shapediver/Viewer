@@ -86,7 +86,9 @@ function countsOf(
 			const pkg = packageOf(source);
 			counts.calls += first.count;
 			if (/SceneTreeManager\.[jt]s$/.test(source)) {
-				if (fn.functionName === "updateNode")
+				// One `visitNode` per node of a pass (SS-10804 moved the
+				// recursion out of `updateNode`, which only drains it).
+				if (fn.functionName === "visitNode")
 					counts.updateNode += first.count;
 				if (fn.functionName === "updateData")
 					counts.updateData += first.count;
