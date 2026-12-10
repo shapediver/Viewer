@@ -2913,8 +2913,7 @@ export class RenderingManager implements IManager {
 			} else if (
 				options.trackBeauty &&
 				accumulationConverged &&
-				(this._softShadowRenderingDurationActive >=
-					this._renderingEngine.beautyRenderBlendingDuration ||
+				(this.beautyFadeStep() === BEAUTY_FADE_STEPS ||
 					!this.stillFramesChange())
 			) {
 				// stop first: a listener that calls render() starts again
@@ -3521,7 +3520,12 @@ export class RenderingManager implements IManager {
 	 */
 	private beautyFadeStep(): number {
 		const duration = this._renderingEngine.beautyRenderBlendingDuration;
-		if (!(duration > 0)) return BEAUTY_FADE_STEPS;
+		// SS-10849: without a shadow map the fade changes nothing visible
+		if (
+			!(duration > 0) ||
+			!this._renderingEngine.renderer.shadowMap.enabled
+		)
+			return BEAUTY_FADE_STEPS;
 		return Math.min(
 			BEAUTY_FADE_STEPS,
 			Math.floor(
