@@ -11,8 +11,9 @@ import * as THREE from "three";
  *   of a wait also reads the probe, until it is ready. If it is still not
  *   ready after {@link PARALLEL_COMPILE_PROBE_AGE}, the status counts as
  *   unreliable;
- * - every wait ends after {@link PARALLEL_COMPILE_WAIT_LIMIT}, and the status
- *   then counts as unreliable too.
+ * - every wait ends after {@link PARALLEL_COMPILE_WAIT_LIMIT}. That ends only
+ *   that wait: three.js links what is left on first use, and later waits
+ *   still wait in the background (SS-10836).
  * With an unreliable status nothing waits any more: three.js links each
  * program on its first use, as without the extension. The status is kept per
  * renderer.
@@ -111,7 +112,13 @@ export function startParallelCompileProbe(
 ): void {
 	const current = state(renderer);
 	if (warn) current.warn = warn;
-	if (completionStatus(renderer) === null || current.probe) return;
+	// an unreliable status never reads the probe again: don't link one
+	if (
+		completionStatus(renderer) === null ||
+		current.probe ||
+		!current.reliable
+	)
+		return;
 	try {
 		const gl = renderer.getContext();
 		const program = gl.createProgram();
@@ -204,16 +211,11 @@ export class ParallelCompileWait {
 
 	/**
 	 * Whether the wait has to end now: the status is unreliable, or the wait
-	 * ran longer than {@link PARALLEL_COMPILE_WAIT_LIMIT}. In the latter case
-	 * the status counts as unreliable from now on.
+	 * ran longer than {@link PARALLEL_COMPILE_WAIT_LIMIT}. The limit ends only
+	 * this wait (SS-10836): later waits still wait in the background.
 	 */
 	public expired(): boolean {
 		if (!canWaitForParallelCompile(this._renderer)) return true;
-		if (this._clock.tick() < PARALLEL_COMPILE_WAIT_LIMIT) return false;
-		markUnreliable(
-			this._renderer,
-			`programs were not ready after ${PARALLEL_COMPILE_WAIT_LIMIT} ms`,
-		);
-		return true;
+		return this._clock.tick() >= PARALLEL_COMPILE_WAIT_LIMIT;
 	}
 }

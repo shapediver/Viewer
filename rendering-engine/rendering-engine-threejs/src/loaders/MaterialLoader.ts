@@ -341,6 +341,7 @@ export class MaterialLoader implements ILoader {
 	public set textureEncoding(value: THREE.ColorSpace) {
 		this._textureEncoding = value;
 		this.assignTextureEncoding();
+		this.programsChanged();
 	}
 
 	public get threeJsTextureCache(): {
@@ -594,6 +595,7 @@ export class MaterialLoader implements ILoader {
 			return;
 		this._screenAOEnabled = enabled;
 		this._screenAOUniformSpecular = uniformSpecular;
+		this.programsChanged();
 		if (!enabled)
 			this._screenAOUniforms.sdvScreenAOMap.value = this._screenAONone;
 		for (const cacheKey in this._materialCache) {
@@ -645,6 +647,7 @@ export class MaterialLoader implements ILoader {
 		this._screenSSRSpecular = useSpecular;
 		this._screenSSRNoRefine = noRefine;
 		this._screenSSRScreenTracer = useScreenTracer;
+		this.programsChanged();
 		if (!enabled) this._screenSSRUniforms.sdvSSRValid.value = 0;
 		for (const cacheKey in this._materialCache) {
 			this.assignScreenSSRToMaterial(
@@ -1257,6 +1260,7 @@ uniform vec3 sdvScreenAOColor;
 	) {
 		this._envMap = e;
 		this._envMapType = type;
+		this.programsChanged();
 		for (const cacheKey in this._materialCache) {
 			if (
 				this._materialCache[cacheKey].material instanceof
@@ -1333,6 +1337,7 @@ uniform vec3 sdvScreenAOColor;
 	}
 
 	public assignEnvironmentMapForUnlitMaterials(toggle: boolean) {
+		this.programsChanged();
 		for (const cacheKey in this._materialCache) {
 			if (
 				this._materialCache[cacheKey].material instanceof
@@ -1388,6 +1393,7 @@ uniform vec3 sdvScreenAOColor;
 
 	public assignEnvironmentMapAnalyticDfg(value: boolean) {
 		this._environmentMapAnalyticDfg = value;
+		this.programsChanged();
 		for (const cacheKey in this._materialCache) {
 			this.assignEnvironmentMapPbrModeToMaterial(
 				this._materialCache[cacheKey].material,
@@ -1403,6 +1409,7 @@ uniform vec3 sdvScreenAOColor;
 	public assignEnvironmentMapIrradianceMirror(value: boolean) {
 		if (this._environmentMapIrradianceMirror === value) return;
 		this._environmentMapIrradianceMirror = value;
+		this.programsChanged();
 		for (const cacheKey in this._materialCache) {
 			this.assignEnvironmentMapPbrModeToMaterial(
 				this._materialCache[cacheKey].material,
@@ -1413,6 +1420,7 @@ uniform vec3 sdvScreenAOColor;
 
 	public assignEnvironmentMapSquaredRoughnessBend(value: boolean) {
 		this._environmentMapSquaredRoughnessBend = value;
+		this.programsChanged();
 		for (const cacheKey in this._materialCache) {
 			this.assignEnvironmentMapPbrModeToMaterial(
 				this._materialCache[cacheKey].material,
@@ -1423,6 +1431,7 @@ uniform vec3 sdvScreenAOColor;
 
 	public assignEnvironmentMapPbrMode(value: ENVIRONMENT_MAP_PBR_MODE) {
 		this._environmentMapPbrMode = value;
+		this.programsChanged();
 		for (const cacheKey in this._materialCache) {
 			this.assignEnvironmentMapPbrModeToMaterial(
 				this._materialCache[cacheKey].material,
@@ -1433,6 +1442,7 @@ uniform vec3 sdvScreenAOColor;
 
 	public assignPhysicalGemDispersion(value: boolean) {
 		this._physicalGemDispersion = value;
+		this.programsChanged();
 		for (const cacheKey in this._materialCache) {
 			this.assignPhysicalGemDispersionToMaterial(
 				this._materialCache[cacheKey].material,
@@ -1477,6 +1487,7 @@ uniform vec3 sdvScreenAOColor;
 
 	public assignPhysicalGemFresnel(value: boolean) {
 		this._physicalGemFresnel = value;
+		this.programsChanged();
 		for (const cacheKey in this._materialCache) {
 			this.assignGemLightSettingsToMaterial(
 				this._materialCache[cacheKey].material,
@@ -1486,6 +1497,7 @@ uniform vec3 sdvScreenAOColor;
 
 	public assignGemExitRefraction(value: GemExitRefraction) {
 		this._gemExitRefraction = value;
+		this.programsChanged();
 		for (const cacheKey in this._materialCache) {
 			this.assignGemLightSettingsToMaterial(
 				this._materialCache[cacheKey].material,
@@ -1495,6 +1507,7 @@ uniform vec3 sdvScreenAOColor;
 
 	public assignGemEnvironmentMapLookup(value: GemEnvironmentMapLookup) {
 		this._gemEnvironmentMapLookup = value;
+		this.programsChanged();
 		for (const cacheKey in this._materialCache) {
 			this.assignGemLightSettingsToMaterial(
 				this._materialCache[cacheKey].material,
@@ -1504,6 +1517,7 @@ uniform vec3 sdvScreenAOColor;
 
 	public assignGemDispersionMode(value: GemDispersionMode) {
 		this._gemDispersionMode = value;
+		this.programsChanged();
 		for (const cacheKey in this._materialCache) {
 			this.assignGemLightSettingsToMaterial(
 				this._materialCache[cacheKey].material,
@@ -1513,6 +1527,7 @@ uniform vec3 sdvScreenAOColor;
 
 	public assignGemExitPointSearch(value: GemExitPointSearch) {
 		this._gemExitPointSearch = value;
+		this.programsChanged();
 		for (const cacheKey in this._materialCache) {
 			this.assignGemLightSettingsToMaterial(
 				this._materialCache[cacheKey].material,
@@ -1522,6 +1537,7 @@ uniform vec3 sdvScreenAOColor;
 
 	public assignGemInternalLight(value: GemInternalLight) {
 		this._gemInternalLight = value;
+		this.programsChanged();
 		for (const cacheKey in this._materialCache) {
 			this.assignGemLightSettingsToMaterial(
 				this._materialCache[cacheKey].material,
@@ -1531,6 +1547,7 @@ uniform vec3 sdvScreenAOColor;
 
 	public assignGemSceneRefraction(value: boolean) {
 		this._gemSceneRefraction = value;
+		this.programsChanged();
 		for (const cacheKey in this._materialCache) {
 			this.assignGemLightSettingsToMaterial(
 				this._materialCache[cacheKey].material,
@@ -1540,6 +1557,7 @@ uniform vec3 sdvScreenAOColor;
 
 	public assignGemLighting(value: GemLighting) {
 		this._gemLighting = value;
+		this.programsChanged();
 		for (const cacheKey in this._materialCache) {
 			this.assignGemLightSettingsToMaterial(
 				this._materialCache[cacheKey].material,
@@ -3569,6 +3587,17 @@ uniform vec3 sdvScreenAOColor;
 	public updateMaterials(): void {
 		for (const cacheKey in this._materialCache)
 			this._materialCache[cacheKey].material.needsUpdate = true;
+		this.programsChanged();
+	}
+
+	/**
+	 * A setting changed the program keys of the cached materials: the
+	 * animation loop compiles the programs before the next frame, instead of
+	 * the frame linking them one after the other. Not for material creation,
+	 * which the scene update compiles for the objects it touched.
+	 */
+	private programsChanged(): void {
+		this._renderingEngine.renderingManager?.requestFullCompile();
 	}
 
 	public updateSoftShadow(lightSizeUV: number, blending: number) {
