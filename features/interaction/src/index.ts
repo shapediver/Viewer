@@ -102,6 +102,8 @@ import {type IDragConstraint} from "./interfaces/utils/IDragConstraint";
 import {
 	type IInteractionEffect,
 	type IInteractionEffectUtils,
+	type IMaterialMergeEffect,
+	isMaterialMergeEffect,
 } from "./interfaces/utils/IInteractionEffectUtils";
 
 export {
@@ -127,6 +129,7 @@ export {
 	INTERACTION_STATE,
 	InteractionData,
 	InteractionEngine,
+	isMaterialMergeEffect,
 	isOnBlacklist,
 	LineConstraint,
 	LineRestrictionApi,
@@ -168,6 +171,7 @@ export type {
 	IIntersectionFilter,
 	ILightApi,
 	ILightSceneApi,
+	IMaterialMergeEffect,
 	IMultiSelectEvent,
 	InteractionEventResponseMapping,
 	IOrthographicCameraApi,

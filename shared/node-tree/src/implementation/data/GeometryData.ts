@@ -6,7 +6,6 @@ import {
 	type IMaterialAbstractData,
 	type IPrimitiveData,
 	type IPulseEffectDefinition,
-	type ITreeNode,
 	PRIMITIVE_MODE,
 } from "@shapediver/viewer.shared.types";
 import {mat4, quat, vec3} from "gl-matrix";
@@ -231,12 +230,7 @@ export class GeometryData
 	private _attributeMaterial: IMaterialAbstractData | null = null;
 	private _boundingBox: IBox = new Box();
 	private _castShadow: boolean = true;
-	private _effectMaterials: {
-		material: IMaterialAbstractData;
-		token: string;
-		nodeId?: string;
-		node?: ITreeNode;
-	}[] = [];
+	private _effectMaterials: IGeometryData["effectMaterials"] = [];
 	private _effectPulses: {effect: IPulseEffectDefinition; token: string}[] =
 		[];
 	private _instanceColors: Color[] = [];
@@ -309,12 +303,7 @@ export class GeometryData
 		this._castShadow = value;
 	}
 
-	public get effectMaterials(): {
-		material: IMaterialAbstractData;
-		token: string;
-		nodeId?: string;
-		node?: ITreeNode;
-	}[] {
+	public get effectMaterials(): IGeometryData["effectMaterials"] {
 		return this._effectMaterials;
 	}
 
@@ -379,6 +368,9 @@ export class GeometryData
 
 	public set material(value: IMaterialAbstractData | null) {
 		this._material = value;
+		for (const entry of this._effectMaterials) {
+			if (entry.remerge) entry.material = entry.remerge(value);
+		}
 	}
 
 	public get materialVariants(): {

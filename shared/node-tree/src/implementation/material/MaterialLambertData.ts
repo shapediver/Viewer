@@ -123,6 +123,27 @@ export class MaterialLambertData
 	}
 
 	public copy(source: IMaterialLambertData): void {
+		this.alphaCutoff = source.alphaCutoff;
+		this.alphaMap = source.alphaMap;
+		this.alphaMode = source.alphaMode;
+		this.aoMap = source.aoMap;
+		this.aoMapIntensity = source.aoMapIntensity;
+		this.bumpMap = source.bumpMap;
+		this.bumpScale = source.bumpScale;
+		this.color = source.color;
+		this.depthTest = source.depthTest;
+		this.depthWrite = source.depthWrite;
+		this.emissiveMap = source.emissiveMap;
+		this.emissiveness = source.emissiveness;
+		this.materialOutput = source.materialOutput;
+		this.map = source.map;
+		this.normalMap = source.normalMap;
+		this.normalScale = source.normalScale;
+		this.opacity = source.opacity;
+		this.shading = source.shading;
+		this.side = source.side;
+		this.transparent = source.transparent;
+
 		this.displacementBias = source.displacementBias;
 		this.displacementMap = source.displacementMap;
 		this.displacementScale = source.displacementScale;
