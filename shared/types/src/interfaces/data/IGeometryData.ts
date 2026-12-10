@@ -107,6 +107,11 @@ export interface IGeometryData extends ITreeNodeData {
 	 */
 	instanceOffsetMatrix?: number[];
 	instanceColors: Color[];
+	/**
+	 * Effect materials, the last one is drawn.
+	 * An entry with `remerge` is a merge of the geometry's own material:
+	 * when `material` of the geometry is set, `remerge` computes the entry's material again.
+	 */
 	effectMaterials: {
 		material: IMaterialAbstractData;
 		token: string;
@@ -114,6 +119,9 @@ export interface IGeometryData extends ITreeNodeData {
 		nodeId?: string;
 		/** The node of `nodeId`, so a general update can find the occurrence again. */
 		node?: ITreeNode;
+		remerge?: (
+			original: IMaterialAbstractData | null,
+		) => IMaterialAbstractData;
 	}[];
 	effectPulses: {effect: IPulseEffectDefinition; token: string}[];
 	material: IMaterialAbstractData | null;

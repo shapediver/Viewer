@@ -5,13 +5,16 @@ import {
 	Tree,
 } from "@shapediver/viewer.shared.node-tree";
 import {UuidGenerator} from "@shapediver/viewer.shared.services";
+import {type IMaterialAbstractData} from "@shapediver/viewer.shared.types";
 
 import {
 	type IInteractionEffect,
 	type IInteractionEffectUtils,
 	isMaterialData,
+	isMaterialMergeEffect,
 	isPulseEffect,
 } from "../../interfaces/utils/IInteractionEffectUtils";
+import {mergeMaterialData} from "./mergeMaterialData";
 
 export class InteractionEffectUtils implements IInteractionEffectUtils {
 	readonly #uuidGenerator: UuidGenerator = UuidGenerator.instance;
@@ -45,7 +48,7 @@ export class InteractionEffectUtils implements IInteractionEffectUtils {
 		const token = this.#uuidGenerator.create();
 		if (!effect) return token;
 
-		if (isMaterialData(effect)) {
+		if (isMaterialData(effect) || isMaterialMergeEffect(effect)) {
 			// The effect belongs to the occurrence of a geometry under its
 			// node: a mesh that several nodes share is highlighted under the
 			// given node only.
@@ -53,6 +56,15 @@ export class InteractionEffectUtils implements IInteractionEffectUtils {
 				node: ITreeNode;
 				geometry: GeometryData;
 			}[] = [];
+			const mergeEffect = isMaterialMergeEffect(effect)
+				? effect
+				: undefined;
+			const replaceMaterial = isMaterialData(effect) ? effect : undefined;
+			// an object without a material is drawn with the default material of the viewport
+			const baseMaterial = (
+				material: IMaterialAbstractData | null,
+			): IMaterialAbstractData | null =>
+				material ?? this.#viewport?.defaultMaterial ?? null;
 			const applyEffect = (node: ITreeNode) => {
 				const seen = new Set<GeometryData>();
 				for (let i = 0; i < node.data.length; i++) {
@@ -62,10 +74,22 @@ export class InteractionEffectUtils implements IInteractionEffectUtils {
 						seen.add(geometryData);
 						affectedGeometries.push({node, geometry: geometryData});
 						geometryData.effectMaterials.push({
-							material: effect,
+							material: mergeEffect
+								? mergeMaterialData(
+										baseMaterial(geometryData.material),
+										mergeEffect,
+									)
+								: replaceMaterial!,
 							token,
 							nodeId: node.id,
 							node,
+							remerge: mergeEffect
+								? (original) =>
+										mergeMaterialData(
+											baseMaterial(original),
+											mergeEffect,
+										)
+								: undefined,
 						});
 						this.#viewport?.updateGeometryData(geometryData, node);
 					}
