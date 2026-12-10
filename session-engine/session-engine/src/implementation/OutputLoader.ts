@@ -118,9 +118,10 @@ export class OutputLoader {
 		if (!loadContent) return [];
 
 		const info = snapshot.outputInfo;
+		const sessionId = this._outputManager.sessionId;
 		return Promise.all(
-			snapshot.sdtfContents.map(({index, content}) =>
-				loadContent(
+			snapshot.sdtfContents.map(({index, content}) => {
+				const contentPromise = loadContent(
 					content,
 					{
 						id: info.id,
@@ -130,9 +131,24 @@ export class OutputLoader {
 					},
 					this._outputManager.jwtToken,
 					info.id + "_" + snapshot.version + "_" + index,
-					this._outputManager.sessionId,
-				).then((node) => ({index, node})),
-			),
+					sessionId,
+				);
+				// SS-10802: one download item per content item, as in the first load
+				LoadingProgressReporter.instance.addTotal(
+					LOADING_PHASE.DOWNLOAD,
+					1,
+					sessionId,
+				);
+				const contentDone = () =>
+					LoadingProgressReporter.instance.addDone(
+						LOADING_PHASE.DOWNLOAD,
+						1,
+						sessionId,
+					);
+				// both handlers: the rejection stays with the returned promise
+				contentPromise.then(contentDone, contentDone);
+				return contentPromise.then((node) => ({index, node}));
+			}),
 		);
 	}
 

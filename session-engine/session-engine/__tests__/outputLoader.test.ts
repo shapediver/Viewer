@@ -162,7 +162,23 @@ describe("OutputLoader sdTF", () => {
 		const a = scene.children[0];
 
 		const snapshot = loader.getSnapshot(node)!;
-		const wrappers = await loader.loadSdtfContents(snapshot);
+		// SS-10802: the late load counts its download like the first load
+		const reporter = LoadingProgressReporter.instance;
+		const downloads: [number, number][] = [];
+		const token = reporter.addListener((phase, totalDelta, doneDelta) => {
+			if (phase === LOADING_PHASE.DOWNLOAD)
+				downloads.push([totalDelta ?? 0, doneDelta ?? 0]);
+		});
+		let wrappers: {index: number; node: ITreeNode}[];
+		try {
+			wrappers = await loader.loadSdtfContents(snapshot);
+			await Promise.resolve();
+		} finally {
+			reporter.removeListener(token);
+		}
+		const sum = (i: 0 | 1) => downloads.reduce((s, d) => s + d[i], 0);
+		expect(sum(0)).toBe(1);
+		expect(sum(1)).toBe(1);
 		expect(wrappers.map((w) => w.index)).toEqual([1]);
 		loader.attachSdtfWrappers(node, wrappers);
 		expect(loaded).toEqual(["glb", "sdtf"]);
