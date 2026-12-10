@@ -929,6 +929,8 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 		this.noteSetting("environment", this.environmentMapResolution, value);
 		this._environmentMapResolution = value;
 		this._environmentMapLoader.load(this.environmentMap);
+		// a built-in gem map is loaded with the resolution too
+		this.reloadGemEnvironmentMap();
 	}
 
 	public get environmentMapRotation(): quat {
@@ -1887,14 +1889,21 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 		// environment maps of single materials are loaded with the filtering too
 		this._materialLoader.reloadOwnedEnvironmentMaps();
 		// the gem environment map is loaded with the filtering too
-		if (this._gemEnvironmentMap !== undefined) {
-			const gemMap = this._gemEnvironmentMap;
-			this.loadGemEnvironmentMap(gemMap, (error) =>
-				this._logger.error(
-					`RenderingEngine.gemEnvironmentMap: Error while reloading environment map ${gemMap}: ${error}`,
-				),
-			);
-		}
+		this.reloadGemEnvironmentMap();
+	}
+
+	/**
+	 * Loads the gem environment map again, if one is set, for example after the
+	 * filtering or the resolution changed. A newer load drops one that is still running.
+	 */
+	private reloadGemEnvironmentMap() {
+		if (this._gemEnvironmentMap === undefined) return;
+		const gemMap = this._gemEnvironmentMap;
+		this.loadGemEnvironmentMap(gemMap, (error) =>
+			this._logger.error(
+				`RenderingEngine.gemEnvironmentMap: Error while reloading environment map ${gemMap}: ${error}`,
+			),
+		);
 	}
 
 	public assignSettingsEngine(settingsEngine: SettingsEngine): void {
