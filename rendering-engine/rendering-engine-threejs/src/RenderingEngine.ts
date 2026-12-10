@@ -250,6 +250,8 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	// the filtering the applied gem map was loaded with
 	private _gemEnvironmentMapAppliedFiltering: ENVIRONMENT_MAP_FILTERING =
 		ENVIRONMENT_MAP_FILTERING.GGX;
+	/** The `environmentMapResolution` that the applied gem map was loaded with. */
+	private _gemEnvironmentMapAppliedResolution: string = "1024";
 	private _gemEnvironmentMapRotation: quat = quat.create();
 	// the gem map is a custom .hdr map (not built-in), decided from the gem map
 	private _gemEnvironmentMapCustomHdr: boolean = false;
@@ -971,6 +973,8 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 		this.noteSetting("environment", this.environmentMapResolution, value);
 		this._environmentMapResolution = value;
 		this._environmentMapLoader.load(this.environmentMap);
+		// a built-in gem map is loaded with the resolution too
+		this.reloadGemEnvironmentMap();
 	}
 
 	public get environmentMapRotation(): quat {
@@ -1161,6 +1165,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 		}
 
 		const filtering = this._environmentMapFiltering;
+		const resolution = this._environmentMapResolution;
 		// the loading task of this load, ended whatever the outcome
 		const eventId = this._environmentMapLoader.createTaskId();
 		(async () => {
@@ -1175,6 +1180,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 			}
 			this._gemEnvironmentMapApplied = value;
 			this._gemEnvironmentMapAppliedFiltering = filtering;
+			this._gemEnvironmentMapAppliedResolution = resolution;
 			this._gemEnvironmentMapCustomHdr =
 				result.type === ENVIRONMENT_MAP_TYPE.HDR &&
 				!this._environmentMapLoader.isBuiltInEnvironmentMapName(
@@ -1204,14 +1210,16 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 			onError(error);
 			const applied = this._gemEnvironmentMapApplied;
 			this._gemEnvironmentMap = applied;
-			// the applied map was prefiltered with another filtering than the current one: load it again,
-			// unless it is the map that just failed (a filtering reload of the applied map)
+			// the applied map was loaded with another filtering or resolution than the current one:
+			// load it again, unless it is the map that just failed (a reload of the applied map)
 			if (
 				!reverting &&
 				applied !== undefined &&
 				JSON.stringify(applied) !== JSON.stringify(value) &&
-				this._gemEnvironmentMapAppliedFiltering !==
-					this._environmentMapFiltering
+				(this._gemEnvironmentMapAppliedFiltering !==
+					this._environmentMapFiltering ||
+					this._gemEnvironmentMapAppliedResolution !==
+						this._environmentMapResolution)
 			)
 				this.loadGemEnvironmentMap(applied, onError, true);
 		});
@@ -1939,14 +1947,21 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 		// environment maps of single materials are loaded with the filtering too
 		this._materialLoader.reloadOwnedEnvironmentMaps();
 		// the gem environment map is loaded with the filtering too
-		if (this._gemEnvironmentMap !== undefined) {
-			const gemMap = this._gemEnvironmentMap;
-			this.loadGemEnvironmentMap(gemMap, (error) =>
-				this._logger.error(
-					`RenderingEngine.gemEnvironmentMap: Error while reloading environment map ${gemMap}: ${error}`,
-				),
-			);
-		}
+		this.reloadGemEnvironmentMap();
+	}
+
+	/**
+	 * Loads the gem environment map again, if one is set, for example after the
+	 * filtering or the resolution changed. A newer load drops one that is still running.
+	 */
+	private reloadGemEnvironmentMap() {
+		if (this._gemEnvironmentMap === undefined) return;
+		const gemMap = this._gemEnvironmentMap;
+		this.loadGemEnvironmentMap(gemMap, (error) =>
+			this._logger.error(
+				`RenderingEngine.gemEnvironmentMap: Error while reloading environment map ${gemMap}: ${error}`,
+			),
+		);
 	}
 
 	public assignSettingsEngine(settingsEngine: SettingsEngine): void {

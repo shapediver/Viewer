@@ -111,6 +111,15 @@ export abstract class AbstractTreeNodeData implements ITreeNodeData {
 	}
 
 	/**
+	 * A data item serializes as an empty object. Its fields are plain
+	 * properties, so without this `JSON.stringify` would also copy the
+	 * geometry arrays and the parent callbacks' closures it can reach.
+	 */
+	public toJSON(): Record<string, never> {
+		return {};
+	}
+
+	/**
 	 * Update the version
 	 */
 	public updateVersion(): void {

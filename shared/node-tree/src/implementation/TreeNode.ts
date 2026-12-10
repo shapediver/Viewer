@@ -714,6 +714,16 @@ export class TreeNode implements ITreeNode {
 		return true;
 	}
 
+	/**
+	 * A node serializes as an empty object. Its fields are plain properties,
+	 * so without this `JSON.stringify` (and tools built on it, such as the
+	 * Redux DevTools of a state store holding a node) would walk the whole
+	 * scene through `_parent`, `_children` and the geometry data.
+	 */
+	public toJSON(): Record<string, never> {
+		return {};
+	}
+
 	public traverse(callback: (node: ITreeNode) => void): void {
 		callback(<ITreeNode>(<unknown>this));
 

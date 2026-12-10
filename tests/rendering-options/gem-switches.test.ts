@@ -148,11 +148,16 @@ const installGemMapHelper = () => {
 		rotation: Array.from(w.viewer.environmentMapRotation),
 		orientation: w.viewer.environmentMapOrientation,
 		filtering: w.viewer.environmentMapFiltering,
+		resolution: w.viewer.environmentMapResolution,
 	});
 	w.restoreGemState = async (state: any) => {
 		const viewer = w.viewer;
 		viewer.gemEnvironmentMap = undefined;
 		viewer.gemEnvironmentMapRotation = [0, 0, 0, 1];
+		if (viewer.environmentMapResolution !== state.resolution)
+			await w.reloadingEnvironment(() => {
+				viewer.environmentMapResolution = state.resolution;
+			});
 		viewer.environmentMapRotation = state.rotation;
 		viewer.environmentMapOrientation = state.orientation;
 		if (viewer.environmentMapFiltering !== state.filtering)
@@ -930,6 +935,85 @@ test.describe("gem switches", () => {
 		expect(result.changed.count).toBeGreaterThan(5000);
 		expect(result.changed.changed).toBeGreaterThan(2000);
 		expect(result.back.max).toBe(0);
+		expect(errors).toEqual([]);
+	});
+
+	test("environmentMapResolution reloads a built-in .jpg gem map, switching back restores the stones", async ({
+		scenePage,
+	}) => {
+		const errors = collectErrors(scenePage);
+		await scenePage.evaluate(installGemMapHelper);
+		const result = await scenePage.evaluate(async () => {
+			const w = <any>window;
+			const viewer = w.viewer;
+			const state = w.gemState();
+			const tracker = w.trackEnvironmentTasks();
+			try {
+				// the viewport map (a custom .hdr) and the gem map both load again
+				const setResolution = async (value: string) => {
+					const mark = tracker.events.length;
+					viewer.environmentMapResolution = value;
+					await tracker.until(() => {
+						const after = tracker.events.slice(mark);
+						const started = after
+							.filter((e) => e.kind === "start")
+							.map((e) => e.id);
+						const done = new Set(
+							after
+								.filter((e) => e.kind !== "start")
+								.map((e) => e.id),
+						);
+						return (
+							started.length >= 2 &&
+							started.every((id) => done.has(id))
+						);
+					}, `both maps loaded with resolution ${value}`);
+					return tracker.events.slice(mark).map((e) => e.kind);
+				};
+				await w.show("metal");
+				await w.capture("metal plain");
+				w.mask("metal", "metal plain");
+				await w.show("gem");
+				await w.capture("plain");
+				w.mask("gem", "plain");
+				// a .jpg cube map: only these are loaded with the resolution
+				await w.setGemEnvironmentMap(
+					"piazza_san_marco",
+					"plain",
+					"start",
+					"gem",
+				);
+				const other = state.resolution === "512" ? "1024" : "512";
+				const events = await setResolution(other);
+				await w.settle("other", "gem");
+				await w.show("metal");
+				await w.settle("metal other", "metal");
+				await w.show("gem");
+				await setResolution(state.resolution);
+				await w.settle("back", "gem");
+				return {
+					other,
+					events,
+					changed: w.compare("start", "other", "gem"),
+					back: w.compare("start", "back", "gem"),
+					// the .hdr viewport map keeps its look
+					metal: w.compare("metal plain", "metal other", "metal"),
+				};
+			} finally {
+				tracker.stop();
+				await w.restoreGemState(state);
+			}
+		});
+		test.info().annotations.push({
+			type: "measured",
+			description: JSON.stringify(result),
+		});
+
+		expect(result.events).not.toContain("cancel");
+		// the prefiltered map differs a little between resolutions (194 px measured)
+		expect(result.changed.changed).toBeGreaterThan(50);
+		expect(result.back.max).toBe(0);
+		expect(result.metal.max).toBe(0);
 		expect(errors).toEqual([]);
 	});
 

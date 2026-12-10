@@ -1,6 +1,6 @@
 {
 	"name": "@shapediver/viewer.shared.services",
-	"version": "3.24.0-dev.287",
+	"version": "3.24.0-dev.290",
 	"description": "",
 	"keywords": [],
 	"author": "Michael Oppitz <michael@shapediver.com>",
@@ -51,7 +51,7 @@
 		"@shapediver/viewer.shared.build-data": "workspace:*",
 		"@shapediver/viewer.shared.types": "workspace:*",
 		"@types/ua-parser-js": "0.7.39",
-		"dompurify": "3.4.17",
+		"dompurify": "3.5.1",
 		"gl-matrix": "3.4.4",
 		"ua-parser-js": "1.0.39",
 		"uuid": "14.0.0"

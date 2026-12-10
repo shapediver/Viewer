@@ -1052,6 +1052,178 @@ test("SS-10804 showing the viewport inside a slice finishes the pass in one fram
 	expect(run.snapshot, context).toEqual(sync.snapshot);
 });
 
+test("SS-10804 suspended scene updates hold the pass until they are released", async ({
+	browser,
+}) => {
+	const page = await browser.newPage();
+	let run: {
+		nodes: number;
+		doneAtSuspend: number;
+		convertedAtSuspend: number;
+		hidden: Record<string, unknown>;
+		shown: Record<string, unknown>;
+		released: Record<string, unknown>;
+		progress: [number, number][];
+		renderConverted: number[];
+		snapshot: Snapshot;
+	};
+	try {
+		const body = sceneGlb(OCCURRENCES);
+		await page.route(`${ASSET_HOST}/**`, (route) =>
+			route.fulfill({
+				status: 200,
+				contentType: "model/gltf-binary",
+				body,
+			}),
+		);
+		await prepare(page);
+		await createViewport(page);
+		await page.evaluate(async (href) => {
+			const w = window as any;
+			w.__root = await w.SDV.DataEngine.instance.loadContent({
+				format: "glb",
+				href,
+			});
+		}, `${ASSET_HOST}/model.glb`);
+		run = await page.evaluate(async () => {
+			const w = window as any;
+			const SDV = w.SDV;
+			const viewport = w.__viewport;
+			const viewportId: string = viewport.id;
+			if (!w.__engine)
+				throw new Error("the rendering engine was not captured");
+			const engine = w.__engine;
+			let updatedEvents = 0;
+			SDV.addListener(
+				SDV.EVENTTYPE.VIEWPORT.VIEWPORT_UPDATED,
+				(e: any) => {
+					if (e.viewportId === viewportId) updatedEvents++;
+				},
+			);
+			const nextFrame = () =>
+				new Promise<void>((resolve) =>
+					requestAnimationFrame(() => resolve()),
+				);
+			const converted = () => {
+				let count = 0;
+				SDV.sceneTree.root.traverse((node: any) => {
+					if (node.convertedObject[viewportId]) count++;
+				});
+				return count;
+			};
+			const renderConverted: number[] = [];
+			const renderer = viewport.threeJsCoreObjects.renderer;
+			const original = renderer.render;
+			renderer.render = function (this: unknown, ...args: any[]) {
+				renderConverted.push(converted());
+				return original.apply(this, args);
+			};
+			await nextFrame();
+
+			SDV.sceneTree.addNode(w.__root);
+			SDV.sceneTree.root.updateVersion();
+			let nodes = 0;
+			SDV.sceneTree.root.traverse(() => nodes++);
+
+			const progress: [number, number][] = [];
+			let token: string | undefined;
+			let doneAtSuspend = -1;
+			let convertedAtSuspend = -1;
+			const onProgress = (done: number, total: number) => {
+				progress.push([done, total]);
+				if (token !== undefined) return;
+				token = viewport.addFlag(SDV.FLAG_TYPE.SUSPEND_SCENE_UPDATES);
+				// what the next frame does first
+				engine.evaluateFlagState();
+				doneAtSuspend = done;
+				convertedAtSuspend = converted();
+			};
+			let settled = false;
+			let rejected: string | undefined;
+			const call = w.__access.updateInSlices("SS-10804", onProgress).then(
+				() => (settled = true),
+				(e: Error) => {
+					settled = true;
+					rejected = e.message;
+				},
+			);
+			const state = () => ({
+				reports: progress.length,
+				converted: converted(),
+				pending: engine.sceneTreeManager.slicedPassPending,
+				settled,
+				updatedEvents,
+				renders: renderConverted.length,
+				suspended: engine.suspendSceneUpdates,
+			});
+			for (let i = 0; i < 10; i++) await nextFrame();
+			const hidden = state();
+			// not `viewport.show`: that one runs an update itself
+			engine.show = true;
+			for (let i = 0; i < 10; i++) await nextFrame();
+			const shown = state();
+			viewport.removeFlag(token);
+			for (let i = 0; i < 900 && !settled; i++) await nextFrame();
+			await call;
+			await nextFrame();
+			await nextFrame();
+			const released = {...state(), rejected};
+			renderer.render = original;
+			return {
+				nodes,
+				doneAtSuspend,
+				convertedAtSuspend,
+				hidden,
+				shown,
+				released,
+				progress,
+				renderConverted,
+				snapshot: w.__snapshot(viewport),
+			};
+		});
+	} finally {
+		await page.close();
+	}
+	const sync = await oneGo(browser);
+	const context = JSON.stringify({...run, snapshot: undefined});
+	if (process.env.SS10804_LOG) console.log(context);
+	// suspended inside the first slice: the pass is not finished yet
+	expect(run.doneAtSuspend, context).toBeGreaterThan(0);
+	expect(run.doneAtSuspend, context).toBeLessThan(run.nodes);
+	expect(run.convertedAtSuspend, context).toBeLessThan(run.nodes);
+	// hidden and suspended: no slice runs, no event, nothing drawn
+	// (the pass and the call wait)
+	for (const [name, state] of Object.entries({
+		hidden: run.hidden,
+		shown: run.shown,
+	})) {
+		expect(state.suspended, `${name}: ${context}`).toBe(true);
+		expect(state.reports, `${name}: ${context}`).toBe(1);
+		expect(state.converted, `${name}: ${context}`).toBe(
+			run.convertedAtSuspend,
+		);
+		expect(state.pending, `${name}: ${context}`).toBe(true);
+		expect(state.settled, `${name}: ${context}`).toBe(false);
+		expect(state.updatedEvents, `${name}: ${context}`).toBe(0);
+		// shown while suspended: the frames neither finish the pass nor
+		// draw the half-converted scene
+		expect(state.renders, `${name}: ${context}`).toBe(0);
+	}
+	// the release finishes the pass at once, with one event
+	expect(run.released.rejected, context).toBeUndefined();
+	expect(run.released.suspended, context).toBe(false);
+	expect(run.released.settled, context).toBe(true);
+	expect(run.released.pending, context).toBe(false);
+	expect(run.released.converted, context).toBe(run.nodes);
+	expect(run.released.updatedEvents, context).toBe(1);
+	expect(run.progress.at(-1), context).toEqual([run.nodes, run.nodes]);
+	// every frame drawn draws the finished scene
+	expect(run.renderConverted.length, context).toBeGreaterThan(0);
+	for (const count of run.renderConverted)
+		expect(count, context).toBe(run.nodes);
+	expect(run.snapshot, context).toEqual(sync.snapshot);
+});
+
 test("SS-10804 closing the viewport inside a slice ends the call quietly", async ({
 	browser,
 }) => {
