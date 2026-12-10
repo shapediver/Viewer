@@ -45,6 +45,7 @@ import {
 	type IAnimationData,
 	type IGeometryData,
 	type IIntersectionFilter,
+	type ILoadingProgress,
 	type ISceneState,
 	type ISDTFAttributeVisualizationData,
 	type ISDTFItemData,
@@ -1586,6 +1587,10 @@ export class ViewportApi implements IViewportApi {
 			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
 		);
 		this.#applyUpdate("shadows");
+	}
+
+	public get loadingProgress(): ILoadingProgress {
+		return this.#renderingEngine.loadingProgress;
 	}
 
 	public get sceneState(): ISceneState {

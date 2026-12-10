@@ -47,7 +47,11 @@ import {mat4, vec3} from "gl-matrix";
 import {SD_DATA_TYPE, SDObject} from "../objects/SDObject";
 import {RenderingEngine} from "../RenderingEngine";
 import {ThreejsData} from "../types/ThreejsData";
-import {assignBoundingBox, removeData} from "./sceneTree/SceenTreeManagerUtils";
+import {
+	assignBoundingBox,
+	removeData,
+	removeSourceMaterial,
+} from "./sceneTree/SceenTreeManagerUtils";
 import {registerSceneOwner} from "./sceneTree/SceneCacheGuard";
 import {
 	SCENE_CHANGE_CHANNEL_INDEX,
@@ -475,10 +479,13 @@ export class SceneTreeManager implements IManager {
 							dataChild.userData.SDversion = treeNodeData.version;
 							convertedObject.add(dataChild);
 							// A clone copied the material of another node's
-							// occurrence: show the one of this node.
+							// occurrence: show the one of this node (its
+							// effect or, in the attribute visualization, its
+							// attribute material).
 							if (
 								cloned &&
-								geometryData.effectMaterials.length > 0
+								(geometryData.effectMaterials.length > 0 ||
+									rendererType === RENDERER_TYPE.ATTRIBUTES)
 							)
 								this._renderingEngine.geometryLoader.updateGeometryMaterial(
 									geometryData,
@@ -1048,17 +1055,26 @@ export class SceneTreeManager implements IManager {
 	 * transformation, visibility, children), a geometry data item has no
 	 * converted child at its version, an `sdtf` matrix changed or is
 	 * missing, or its GPU instancing would change. All nodes get
-	 * `updateNode` when the renderer type is not `ATTRIBUTES`, the renderer
-	 * type or GPU instancing changed and `update` has not run since, or a
-	 * pass runs (`_batchDepth > 0`). When the refresh can run, a given node
-	 * that an earlier node's subtree covers is skipped. The material
-	 * batches are reconciled once at the end (at the outermost
-	 * call when nested).
+	 * `updateNode` when the renderer type is not `ATTRIBUTES` or a pass runs
+	 * (`_batchDepth > 0`). When the renderer type or GPU instancing changed
+	 * and `updateSceneTree` has not run since, nothing is updated here: that
+	 * pass applies the callback to every node (SS-10801). When the refresh
+	 * can run, a given node that an earlier node's subtree covers is
+	 * skipped. The material batches are reconciled once at the end (at the
+	 * outermost call when nested).
 	 */
 	public updateAttributeVisualization(nodes: ITreeNode[]): void {
 		if (nodes.length === 0) return;
 		const viewportId = this._viewportId;
 		const manager = this._renderingEngine.instanceGroupManager;
+		// The pending pass updates every node once, with the new type.
+		if (
+			(this._renderingEngine.type !== this._lastRendererType ||
+				manager.enabled !== this._lastInstancingEnabled) &&
+			this._mainConvertedObject &&
+			this._batchDepth === 0
+		)
+			return;
 		const canRefresh =
 			this._renderingEngine.type === RENDERER_TYPE.ATTRIBUTES &&
 			!this._newRendererType &&
@@ -1232,6 +1248,8 @@ export class SceneTreeManager implements IManager {
 		// check if scene tree updates are currently suspended
 		if (this._suspendSceneUpdates) return;
 
+		const rootVersionUnchanged =
+			this._tree.root.version === this._lastRootVersion;
 		this._lastRootVersion = this._tree.root.version;
 		this._newRendererType =
 			this._renderingEngine.type !== this._lastRendererType ||
@@ -1246,6 +1264,18 @@ export class SceneTreeManager implements IManager {
 			this._newRendererType = false;
 			return;
 		}
+
+		// Only the renderer type changed and the tree did not: the meshes keep
+		// their geometry, boxes and matrices, so only their materials change.
+		if (
+			this._newRendererType &&
+			!instancingChanged &&
+			rootVersionUnchanged &&
+			this._mainConvertedObject &&
+			this._batchDepth === 0 &&
+			this.swapRendererTypeMaterials(rootTreeNode)
+		)
+			return;
 
 		if (
 			instancingChanged &&
@@ -1315,7 +1345,8 @@ export class SceneTreeManager implements IManager {
 		// Branches whose version, transformation and visibility are unchanged
 		// are left out. A renderer type or instancing switch (entering or
 		// leaving the attribute visualization among them) updates every
-		// node. A pass in the attribute visualization converts again only
+		// node, unless `swapRendererTypeMaterials` could swap the materials
+		// only. A pass in the attribute visualization converts again only
 		// the data with a new version, as in the standard renderer.
 		this._skipUnchanged = !this._newRendererType;
 		if (!this._skipUnchanged) this._fullPass = true;
@@ -1411,28 +1442,13 @@ export class SceneTreeManager implements IManager {
 		 *
 		 */
 
-		// we initialize all texture and then clear the cache. Only the
-		// entries added or used differently since the last update.
-		const threeJsTextureCache =
-			this._renderingEngine.materialLoader.threeJsTextureCache;
-		for (const key of this._renderingEngine.materialLoader.takeDirtyTextureKeys()) {
-			if (!threeJsTextureCache[key]) continue;
-			if (threeJsTextureCache[key].usage === 0) {
-				threeJsTextureCache[key].texture.dispose();
-				delete threeJsTextureCache[key];
-			} else if (threeJsTextureCache[key].initialized === false) {
-				this._renderingEngine.renderer.initTexture(
-					threeJsTextureCache[key].texture,
-				);
-				threeJsTextureCache[key].initialized = true;
-			}
-		}
+		this.initDirtyTextures();
 
 		// we compile the shaders, the rendering waits until they are ready.
 		// Only the objects this update created or re-materialized are
 		// compiled. A renderer type or instancing switch (entering or leaving
 		// the attribute visualization among them) changes the programs of
-		// every object.
+		// every object, also when only the materials were swapped.
 		this._renderingEngine.renderingManager.compileShaders(
 			this._renderingEngine.scene,
 			this._hiddenCamera,
@@ -1449,6 +1465,225 @@ export class SceneTreeManager implements IManager {
 		this._performanceEvaluator.endSection(
 			"sceneTreeUpdate." + this._lastRootVersion,
 		);
+	}
+
+	/**
+	 * Initializes the textures added or used differently since the last
+	 * update and frees the ones nothing uses any more.
+	 */
+	private initDirtyTextures(): void {
+		const threeJsTextureCache =
+			this._renderingEngine.materialLoader.threeJsTextureCache;
+		for (const key of this._renderingEngine.materialLoader.takeDirtyTextureKeys()) {
+			if (!threeJsTextureCache[key]) continue;
+			if (threeJsTextureCache[key].usage === 0) {
+				threeJsTextureCache[key].texture.dispose();
+				delete threeJsTextureCache[key];
+			} else if (threeJsTextureCache[key].initialized === false) {
+				this._renderingEngine.renderer.initTexture(
+					threeJsTextureCache[key].texture,
+				);
+				threeJsTextureCache[key].initialized = true;
+			}
+		}
+	}
+
+	/**
+	 * A renderer type switch (nothing else changed since the last pass) in
+	 * place of the full pass (SS-10801): every converted mesh keeps its
+	 * geometry, boxes and matrices and only gets the material of the new
+	 * type, then the batches are rebuilt. Returns false, with nothing left
+	 * that the full pass would not set again, when a node needs the full
+	 * pass: a node is not converted, is excluded from this viewport, has a
+	 * change not applied yet or a pose not drawn yet, a mesh is GPU-instanced
+	 * (or would be), or the `sdtf` matrix would move it. Not
+	 * touched: lights, cameras, three.js objects and anchors (their handling
+	 * does not depend on the renderer type), the bounding boxes, and
+	 * `shadowMapCount`.
+	 */
+	private swapRendererTypeMaterials(rootTreeNode: ITreeNode): boolean {
+		const toAttributes =
+			this._renderingEngine.type === RENDERER_TYPE.ATTRIBUTES;
+		const viewportId = this._viewportId;
+		// `injectAttributeData` reads the overview
+		if (toAttributes) this.collectSDTFOverview(rootTreeNode);
+
+		const visited: ITreeNode[] = [];
+		const occurrences: {
+			node: ITreeNode;
+			geometry: GeometryData;
+			child: THREE.Object3D;
+			material: GeometryData["attributeMaterial"];
+		}[] = [];
+		// leaving the attribute visualization: the nodes whose `sdtf` entry goes
+		const withSdtf: ITreeNode[] = [];
+		const stack: ITreeNode[] = [rootTreeNode];
+		while (stack.length > 0) {
+			const node = stack.pop()!;
+			// the full pass reads the overview of excluded subtrees too
+			if (node.excludeViewports.includes(viewportId)) return false;
+			const convertedObject = node.convertedObject[viewportId] as
+				| SDObject
+				| undefined;
+			if (!convertedObject) return false;
+			// a change not applied yet: the full pass applies it
+			const applied = convertedObject.SDappliedSerial;
+			if (
+				applied === 0 ||
+				convertedObject.SDstructureVersion !== node.structureVersion ||
+				(node !== rootTreeNode &&
+					convertedObject.SDversion !== node.version) ||
+				convertedObject.visible !== this.isNodeVisible(node) ||
+				changedKindsSince(node, applied) & ~MOVE_BITS
+			)
+				return false;
+			// the drawn pose must be current, also after a matrix changed in
+			// place that no setter recorded (the full pass finds those)
+			if (!convertedObject.hasTransformation(node.nodeMatrix))
+				return false;
+			visited.push(node);
+			for (let i = node.children.length - 1; i >= 0; i--)
+				stack.push(node.children[i]);
+
+			// `updateData` removes the `sdtf` entries of a node with data
+			if (!toAttributes && node.data.length > 0) {
+				const existing = node.getTransformation("sdtf");
+				if (existing) {
+					if (!isIdentityMatrix(existing.matrix)) return false;
+					withSdtf.push(node);
+				}
+			}
+			for (const dataItem of node.data) {
+				if (!(dataItem instanceof GeometryData)) continue;
+				const child = convertedObject.children.find(
+					(c) =>
+						c.userData.SDtype === SD_DATA_TYPE.GEOMETRY &&
+						c.userData.SDid === dataItem.id &&
+						c.userData.SDversion === dataItem.version,
+				);
+				// instanced meshes keep the full pass
+				if (
+					!child ||
+					child.userData.isInstanced ||
+					child instanceof THREE.InstancedMesh
+				)
+					return false;
+				if (toAttributes) {
+					const before = node.getTransformation("sdtf")?.matrix;
+					const values = before ? Array.from(before) : undefined;
+					injectAttributeData(
+						this._renderingEngine,
+						this._currentSDTFOverview,
+						node,
+						dataItem,
+					);
+					// the mesh must stay where it is drawn
+					const after = node.getTransformation("sdtf")?.matrix;
+					if (
+						!after ||
+						!(
+							isIdentityMatrix(after) ||
+							(values &&
+								values.length === after.length &&
+								values.every((v, i) => v === after[i]))
+						)
+					)
+						return false;
+				} else dataItem.attributeMaterial = null;
+				// the pose that is drawn, no world matrices are computed
+				if (
+					this.shouldUseGpuInstancing(
+						dataItem,
+						node,
+						child.matrixWorld.determinant() < 0,
+					)
+				)
+					return false;
+				occurrences.push({
+					node,
+					geometry: dataItem,
+					child,
+					material: dataItem.attributeMaterial,
+				});
+			}
+		}
+
+		this._performanceEvaluator.startSection(
+			"sceneTreeUpdate." + this._lastRootVersion,
+		);
+		this._passRan = true;
+		// every program and material changed: a listener reads the whole tree
+		this._fullPass = true;
+		if (!toAttributes) {
+			this._currentSDTFOverview = {};
+			this._sdtfOverviewItems.clear();
+			this._sdtfOverviewKept = false;
+		}
+		// In both directions: the source materials that no mesh shows after
+		// the swap leave the material cache, as `removeData` did when the
+		// meshes were rebuilt. A switch back loads them again.
+		const materialLoader = this._renderingEngine.materialLoader;
+		// A pulsing mesh shows a clone: map to the cached material behind it.
+		const shown = (child: THREE.Object3D): THREE.Material => {
+			const source = materialLoader.sourceMaterialOf(
+				(child as THREE.Mesh).material,
+			);
+			return materialLoader.recordFor(source)?.material ?? source;
+		};
+		const leaving = new Set<THREE.Material>();
+		for (const {child} of occurrences) leaving.add(shown(child));
+		// The batches write no matrices here and take the marked nodes'
+		// matrices as current.
+		this._renderingEngine.materialBatchManager.refreshMaterials(() => {
+			for (const node of withSdtf) {
+				let sdtf = node.getTransformation("sdtf");
+				while (sdtf) {
+					node.removeTransformation(sdtf);
+					sdtf = node.getTransformation("sdtf");
+				}
+			}
+			for (const {node, geometry, child, material} of occurrences) {
+				// a geometry shared by nodes holds the last node's material
+				geometry.attributeMaterial = material;
+				this._renderingEngine.geometryLoader.updateGeometryMaterial(
+					geometry,
+					node,
+					// as in `GeometryLoader.load`, which the full switch went through
+					{forceOpaqueDepth: true},
+				);
+				this._renderingEngine.renderingManager.requestCompile(child);
+			}
+			for (const node of visited) {
+				this._changedNodes.add(node);
+				this._renderingEngine.materialBatchManager.markNode(node);
+			}
+		});
+		if (!this._deferBatch)
+			this._renderingEngine.materialBatchManager.rebuild();
+		if (leaving.size > 0) {
+			for (const {child} of occurrences) leaving.delete(shown(child));
+			// a material an earlier removal freed already keeps its textures
+			for (const material of leaving)
+				if (materialLoader.isInMaterialCache(material))
+					removeSourceMaterial(this._renderingEngine, material);
+			this._renderingEngine.geometryLoader.sweepPendingGemNormalMaps();
+		}
+
+		this._renderingEngine.renderingManager.evaluateTextureUnitCount(
+			this._renderingEngine.lightLoader.shadowMapCount +
+				this._renderingEngine.materialLoader.maxMapCount,
+		);
+		this.initDirtyTextures();
+		this._renderingEngine.renderingManager.compileShaders(
+			this._renderingEngine.scene,
+			this._hiddenCamera,
+			true,
+		);
+		this._newRendererType = false;
+		this._performanceEvaluator.endSection(
+			"sceneTreeUpdate." + this._lastRootVersion,
+		);
+		return true;
 	}
 
 	/**
@@ -2194,6 +2429,12 @@ const FLAG_NAMES: readonly FlagName[] = [
 
 /** An empty box, never written. */
 const EMPTY_BOX: IBox = new Box();
+
+function isIdentityMatrix(matrix: ArrayLike<number>): boolean {
+	for (let i = 0; i < 16; i++)
+		if (matrix[i] !== (i % 5 === 0 ? 1 : 0)) return false;
+	return true;
+}
 
 function boxEquals(a: IBox, b: IBox): boolean {
 	return (

@@ -15,6 +15,7 @@ import * as THREE from "three";
 import {
 	ENVIRONMENT_MAP_FILTERING,
 	type ITaskEvent,
+	LOADING_PHASE,
 	TASK_TYPE,
 } from "@shapediver/viewer.shared.types";
 import {RenderingEngine} from "..";
@@ -401,6 +402,12 @@ export class EnvironmentMapLoader implements ILoader {
 		if (this._disposed) return false;
 		const eventId = this._uuidGenerator.create();
 		const loadId = ++this._loadCount;
+		// SS-10802: the load counts to the loading progress of the viewport
+		this._renderingEngine.loadingProgressManager.addWork(
+			LOADING_PHASE.ENVIRONMENT,
+			1,
+			0,
+		);
 		try {
 			const res = this.loadEnvMap(name, eventId);
 			await this.assignEnvironmentMap(
@@ -410,6 +417,11 @@ export class EnvironmentMapLoader implements ILoader {
 				loadId,
 			);
 		} catch (e) {
+			this._renderingEngine.loadingProgressManager.addWork(
+				LOADING_PHASE.ENVIRONMENT,
+				0,
+				1,
+			);
 			// the viewport closed while the map was loading: nothing to report
 			if (this._disposed) return false;
 			if (e instanceof ShapeDiverViewerEnvironmentMapError) {
@@ -423,6 +435,11 @@ export class EnvironmentMapLoader implements ILoader {
 				);
 			}
 		}
+		this._renderingEngine.loadingProgressManager.addWork(
+			LOADING_PHASE.ENVIRONMENT,
+			0,
+			1,
+		);
 		return true;
 	}
 

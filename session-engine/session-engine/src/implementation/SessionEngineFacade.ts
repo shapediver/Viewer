@@ -165,6 +165,11 @@ export class SessionEngineFacade implements ISessionEngine {
 		this._sessionEngineCore.refreshJwtToken = value;
 	}
 
+	/** The id of the session at the backend (not the id of the session engine). */
+	public get sessionId(): string | undefined {
+		return this._sessionEngineCore.sessionId;
+	}
+
 	public get settingsEngine(): SettingsEngine {
 		return this._settingsManager.settingsEngine;
 	}

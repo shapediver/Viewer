@@ -166,7 +166,8 @@ export function installApi() {
 		const viewport = await SDV.createViewport({
 			canvas: document.getElementById("canvas"),
 			id: "perf",
-			visibility: SDV.VISIBILITY_MODE.MANUAL,
+			visibility: settings.visibility ?? SDV.VISIBILITY_MODE.MANUAL,
+			visibilitySessionIds: settings.visibilitySessionIds,
 			branding: {backgroundColor: "#101010"},
 		});
 		viewport.shadows = settings.shadows ?? false;

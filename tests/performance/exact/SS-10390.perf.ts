@@ -440,8 +440,13 @@ test("SS-10390 a pulsed member does not supply the batch shader", async ({
 		const pulsed = geometry.convertedObject[perf.viewport.id];
 		const other = boxes[1].data[0].convertedObject[perf.viewport.id];
 		const batch = other?.userData?.batchedMesh;
+		// Since SS-10798 a pulsed member is drawn by an overlay mesh under
+		// the batch root and its own mesh stays hidden.
+		const overlay = batch?.parent?.children.find(
+			(c: any) => c._source === pulsed,
+		);
 		return {
-			pulsedVisible: pulsed?.visible === true,
+			pulsedDrawn: pulsed?.visible === true || overlay?.visible === true,
 			pulsedBatched: Boolean(pulsed?.userData?.batchedMesh),
 			otherBatched: Boolean(batch),
 			blending:
@@ -449,7 +454,7 @@ test("SS-10390 a pulsed member does not supply the batch shader", async ({
 				null,
 		};
 	});
-	expect(result.pulsedVisible, JSON.stringify(result)).toBe(true);
+	expect(result.pulsedDrawn, JSON.stringify(result)).toBe(true);
 	expect(result.pulsedBatched, JSON.stringify(result)).toBe(false);
 	expect(result.otherBatched, JSON.stringify(result)).toBe(true);
 	expect(result.blending, JSON.stringify(result)).toBeGreaterThan(0);

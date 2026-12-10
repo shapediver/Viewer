@@ -32,6 +32,10 @@ export class SessionGlobalAccessObject
 		return this.#sessionEngine.canUploadGLTF;
 	}
 
+	public get excludeViewports(): string[] {
+		return this.#sessionEngine.excludeViewports;
+	}
+
 	public get id(): string {
 		return this.#sessionEngine.id;
 	}
@@ -54,6 +58,10 @@ export class SessionGlobalAccessObject
 
 	public get modelViewUrl(): string {
 		return this.#sessionEngine.modelViewUrl;
+	}
+
+	public get sessionId(): string | undefined {
+		return this.#sessionEngine.sessionId;
 	}
 
 	public get sessionCreationDefinition(): SessionCreationDefinition {

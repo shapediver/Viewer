@@ -182,6 +182,10 @@ import {
 } from "./interfaces/events/EventTypes";
 import type {ICameraEvent} from "./interfaces/events/ICameraEvent";
 import type {IEvent} from "./interfaces/events/IEvent";
+import {
+	type ILoadingProgress,
+	LOADING_PHASE,
+} from "./interfaces/events/ILoadingProgress";
 import type {IOutputEvent} from "./interfaces/events/IOutputEvent";
 import type {IParameterEvent} from "./interfaces/events/IParameterEvent";
 import type {IRenderingEvent} from "./interfaces/events/IRenderingEvent";
@@ -202,6 +206,7 @@ import type {
 	ISceneChanges,
 	ISceneState,
 	IViewportEvent,
+	IViewportLoadingProgressEvent,
 	IViewportSceneStateEvent,
 	IViewportUpdatedEvent,
 	SceneChangeChannel,
@@ -381,6 +386,7 @@ export {
 	IRectangleTransformParameterPropsJsonSchema,
 	ISelectionParameterJsonSchema,
 	ISelectionParameterPropsJsonSchema,
+	LOADING_PHASE,
 	MATERIAL_ALPHA,
 	MATERIAL_SHADING,
 	MATERIAL_SIDE,
@@ -457,6 +463,7 @@ export type {
 	IIntersectionDefinition,
 	IIntersectionFilter,
 	ILineRestrictionDefinition,
+	ILoadingProgress,
 	IMapData,
 	IMapDataProperties,
 	IMapDataPropertiesDefinition,
@@ -543,6 +550,7 @@ export type {
 	ITreeNodeData,
 	ITriangle,
 	IViewportEvent,
+	IViewportLoadingProgressEvent,
 	IViewportSceneStateEvent,
 	IViewportSettingsSections,
 	IViewportUpdatedEvent,

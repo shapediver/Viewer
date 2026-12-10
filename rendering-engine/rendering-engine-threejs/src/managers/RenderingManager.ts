@@ -21,6 +21,7 @@ import {
 	type ICameraEvent,
 	type IViewportSceneStateEvent,
 	type IViewportUpdatedEvent,
+	LOADING_PHASE,
 	RENDERER_TYPE,
 	SPINNER_POSITIONING,
 	TONE_MAPPING,
@@ -43,6 +44,7 @@ import {ToneMappingEffect} from "./postprocessing/effects/tone-mapping/ToneMappi
 import {SSAARenderPass} from "./postprocessing/SSAARenderPass";
 import {SSREffect} from "./postprocessing/ssr/SSREffect";
 import {StillFrameAccumulator} from "./postprocessing/StillFrameAccumulator";
+import {installSeededRenderListSort} from "./RenderListOrder";
 import {updateMorphWeights} from "./sceneTree/SceenTreeManagerUtils";
 import {SHADOW_MAP_CHANNEL_INDICES} from "./sceneTree/sceneState";
 import {SceneTreeManager} from "./SceneTreeManager";
@@ -458,6 +460,8 @@ export class RenderingManager implements IManager {
 		// transparent objects blended in tree order and the GPU shaded hidden
 		// surfaces. Batches and instanced meshes are one draw each here.
 		renderer.sortObjects = true;
+		// SS-10835: sort each list starting from its previous order
+		installSeededRenderListSort(renderer);
 		renderer.setSize(canvas.width, canvas.height);
 		renderer.setClearColor(new THREE.Color("#ffffff"), 1);
 		this._maxTextureUnits = renderer
@@ -500,6 +504,8 @@ export class RenderingManager implements IManager {
 	 */
 	private readonly onContextRestored = (): void => {
 		if (this._renderingEngine.closed) return;
+		// SS-10835: three.js made a new renderLists object
+		installSeededRenderListSort(this._renderingEngine.renderer);
 		const restore = ++this._contextRestoreCount;
 		this._logger.info(
 			"RenderingManager: The WebGL context was restored. Restoring the scene.",
@@ -769,11 +775,32 @@ export class RenderingManager implements IManager {
 	private waitForNewPrograms(before: Set<IProgramStatus>): void {
 		const renderer = this._renderingEngine.renderer;
 		// SS-10786: also false when the driver does not report finished programs
-		if (!canWaitForParallelCompile(renderer)) return;
+		if (!canWaitForParallelCompile(renderer)) {
+			// SS-10802: no program count can come, the phase has no work
+			this._renderingEngine.loadingProgressManager.skip(
+				LOADING_PHASE.SHADERS,
+			);
+			return;
+		}
 		const pending = this._compilingPrograms ?? new Set<IProgramStatus>();
+		const sizeBefore = pending.size;
 		for (const program of this.livePrograms())
 			if (!before.has(program)) pending.add(program);
+		// SS-10802: the compile found no new program, the phase has no work
+		// (a skip has no effect once the phase has a total)
+		if (pending.size === 0 || pending.size <= sizeBefore)
+			this._renderingEngine.loadingProgressManager.skip(
+				LOADING_PHASE.SHADERS,
+			);
 		if (pending.size === 0) return;
+		// SS-10802: one item per program, until SS-10805 replaces these counts
+		// with `loadingProgressManager.set()`
+		if (pending.size > sizeBefore)
+			this._renderingEngine.loadingProgressManager.addWork(
+				LOADING_PHASE.SHADERS,
+				pending.size - sizeBefore,
+				0,
+			);
 		if (!this._compilingPrograms)
 			this._compileWait = new ParallelCompileWait(renderer);
 		this._compilingPrograms = pending;
@@ -1691,6 +1718,11 @@ export class RenderingManager implements IManager {
 			} as IViewportUpdatedEvent);
 		}
 
+		// Overlays copy the material of their source mesh (SS-10798),
+		// after the scene update and before this frame is drawn.
+		if (this._renderingEngine.materialBatchManager.hasOverlays)
+			this._renderingEngine.materialBatchManager.syncOverlayMaterials();
+
 		if (this._renderingEngine.preRenderingCallback)
 			this._renderingEngine.preRenderingCallback(
 				this._renderingEngine.renderer,
@@ -1840,6 +1872,8 @@ export class RenderingManager implements IManager {
 			this.toggleLogo(true);
 
 			if (this._hidden === false) {
+				// SS-10802: hiding again starts a new loading cycle
+				this._renderingEngine.loadingProgressManager.start();
 				this._eventEngine.emitEvent(
 					EVENTTYPE.VIEWPORT.VIEWPORT_HIDDEN,
 					{viewportId: this._renderingEngine.id},
@@ -1858,11 +1892,14 @@ export class RenderingManager implements IManager {
 				// SS-10687: the first visible frame must be drawn
 				this._beautyFadeLastStep = -1;
 
-				if (this._hidden === true)
+				if (this._hidden === true) {
+					// SS-10802: progress 1 arrives before VIEWPORT_VISIBLE
+					this._renderingEngine.loadingProgressManager.finish();
 					this._eventEngine.emitEvent(
 						EVENTTYPE.VIEWPORT.VIEWPORT_VISIBLE,
 						{viewportId: this._renderingEngine.id},
 					);
+				}
 
 				this._hidden = false;
 			} else {
@@ -1950,6 +1987,8 @@ export class RenderingManager implements IManager {
 		)
 			return;
 		if (!this._renderingEngine.cameraEngine.camera) return;
+		if (this._renderingEngine.materialBatchManager.hasOverlays)
+			this._renderingEngine.materialBatchManager.syncOverlayMaterials();
 
 		// Before the first presented frame, the interactive shaders are the
 		// ones that frame will use. After that, keep whatever is on screen,
@@ -2957,6 +2996,13 @@ export class RenderingManager implements IManager {
 	 * context compiles new programs, with a wait of their own.
 	 */
 	private forgetPendingCompile(): void {
+		// SS-10802: the programs that are left count as done
+		if (this._compilingPrograms?.size)
+			this._renderingEngine.loadingProgressManager.addWork(
+				LOADING_PHASE.SHADERS,
+				0,
+				this._compilingPrograms.size,
+			);
 		this._compilingPrograms = null;
 		this._compileWait = null;
 		dropParallelCompileProbe(this._renderingEngine.renderer);
@@ -2983,8 +3029,22 @@ export class RenderingManager implements IManager {
 				break;
 			}
 			programs.delete(program);
+			// SS-10802: one item per program, until SS-10805 replaces these
+			// counts with `loadingProgressManager.set()`
+			this._renderingEngine.loadingProgressManager.addWork(
+				LOADING_PHASE.SHADERS,
+				0,
+				1,
+			);
 		}
 
+		// SS-10802: the programs that are left (the wait ended) count as done
+		if (programs.size > 0)
+			this._renderingEngine.loadingProgressManager.addWork(
+				LOADING_PHASE.SHADERS,
+				0,
+				programs.size,
+			);
 		this._compilingPrograms = null;
 		this._compileWait = null;
 		// Frames were skipped. Draw the next one; render() would also restart

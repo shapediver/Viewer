@@ -23,6 +23,7 @@ import {
 	type IAnimationData,
 	type IGeometryData,
 	type IIntersectionFilter,
+	type ILoadingProgress,
 	type ISceneState,
 	type ISDTFAttributeVisualizationData,
 	type ISDTFItemData,
@@ -530,6 +531,21 @@ export interface IViewportApi {
 	 */
 	readonly sceneState: ISceneState;
 	/**
+	 * The loading progress of the viewport: `progress` is between 0 and 1 and
+	 * never goes down within one load. `phase`, `done` and `total` tell which
+	 * step runs (see `LOADING_PHASE`). A load starts when the viewport is
+	 * created or hidden again and ends when it is shown (progress 1).
+	 * It counts the sessions the viewport shows. Only the load until the
+	 * viewport is shown counts; the value can be 1 early or stay low and jump
+	 * to 1, see `ILoadingProgress`.
+	 * `EVENTTYPE_VIEWPORT.LOADING_PROGRESS` is sent when the value changes, at
+	 * most once per animation frame, plus the final event before
+	 * `VIEWPORT_VISIBLE`.
+	 * The object is a snapshot that is replaced on each change; read the
+	 * property again or listen to `LOADING_PROGRESS`.
+	 */
+	readonly loadingProgress: ILoadingProgress;
+	/**
 	 * How the shadow of a light is filtered. (default: "smooth")
 	 * "smooth": the shadow edge is smoothed (3×3 filter, 16 shadow-map reads per pixel).
 	 * "hard": one shadow-map read per pixel, like plain three.js. The shadow edge is aliased, and
@@ -993,8 +1009,9 @@ export interface IViewportApi {
 	 * Only materials and colors are updated. A given node gets a full {@link IViewportApi.updateNode} instead when a
 	 * node in its subtree has changes not applied yet (data, transformation, visibility, children) or geometry not
 	 * converted yet, when the callback returns a different matrix or none was applied before, or when GPU instancing
-	 * of an item would change. All given nodes do when `type` is not `RENDERER_TYPE.ATTRIBUTES`, when the renderer
-	 * type or GPU instancing changed and `update` has not run since, or when it is called during a viewport update.
+	 * of an item would change. All given nodes do when `type` is not `RENDERER_TYPE.ATTRIBUTES` or when it is called
+	 * during a viewport update. Nothing is updated when the renderer type or GPU instancing changed and `update` has
+	 * not run since: that update applies the callback to every node.
 	 * Matrices are not read here: a transformation matrix changed in place, without the node's methods, is drawn after
 	 * the next {@link IViewportApi.updateNode}, {@link IViewportApi.updateNodes} or {@link IViewportApi.update}.
 	 * The material batches are reconciled once; nested calls reconcile at the outermost call.

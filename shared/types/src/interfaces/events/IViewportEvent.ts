@@ -1,5 +1,6 @@
 import {type ITreeNode} from "../tree-node/ITreeNode";
 import {type IEvent} from "./IEvent";
+import {type ILoadingProgress} from "./ILoadingProgress";
 
 /**
  * Definition of the viewport event.
@@ -134,6 +135,15 @@ export interface ISceneChanges {
 export interface IViewportSceneStateEvent extends IViewportEvent {
 	/** The scene state after the switch. */
 	sceneState: ISceneState;
+}
+
+/**
+ * Definition of the event that is sent while a viewport loads
+ * (`EVENTTYPE_VIEWPORT.LOADING_PROGRESS`).
+ */
+export interface IViewportLoadingProgressEvent extends IViewportEvent {
+	/** The loading progress of the viewport. */
+	loadingProgress: ILoadingProgress;
 }
 
 /**

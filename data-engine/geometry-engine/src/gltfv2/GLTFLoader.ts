@@ -22,6 +22,7 @@ import {
 	EVENTTYPE,
 	HttpClient,
 	type HttpResponse,
+	LoadingProgressReporter,
 	Logger,
 	PerformanceEvaluator,
 	ShapeDiverViewerDataProcessingError,
@@ -32,6 +33,7 @@ import {
 	type IAnimationTrack,
 	type IGLTF_v2,
 	type ITaskEvent,
+	LOADING_PHASE,
 	TASK_TYPE,
 } from "@shapediver/viewer.shared.types";
 import {mat4, vec3, vec4} from "gl-matrix";
@@ -93,7 +95,6 @@ export class GLTFLoader {
 	private readonly _httpClient: HttpClient = HttpClient.instance;
 	private readonly _logger: Logger = Logger.instance;
 	private readonly _performanceEvaluator = PerformanceEvaluator.instance;
-	private readonly _progressUpdateLimit = 500;
 	/** Node conversion yields to the browser after each slice. */
 	private readonly _timeSlicer = new TimeSlicer();
 	private readonly _uuidGenerator: UuidGenerator = UuidGenerator.instance;
@@ -113,9 +114,13 @@ export class GLTFLoader {
 	private _nodes: {
 		[key: number]: ITreeNode;
 	} = {};
+	private _geometryDone = 0;
+	private _geometryTotal = 0;
 	private _numberOfConvertedNodes = 0;
 	private _numberOfNodes = 0;
-	private _progressTimer = 0;
+	private _sceneDone = 0;
+	private _progressSessionId?: string;
+	private _sceneTotal = 0;
 	private _textureLoader!: TextureLoader;
 	private _urlHash?: number;
 
@@ -124,6 +129,57 @@ export class GLTFLoader {
 	// #region Public Methods (2)
 
 	public async load(
+		content: IGLTF_v2,
+		gltfBinary?: ArrayBuffer,
+		gltfHeader?: {
+			magic: string;
+			version: number;
+			length: number;
+			contentLength: number;
+			contentFormat: number;
+		},
+		baseUri?: string,
+		taskEventId?: string,
+		urlHash?: number,
+		sessionId?: string,
+		gpuInstancingEnabled?: boolean,
+	): Promise<ITreeNode> {
+		// SS-10802: loading progress, the counts of the phases are completed on every path
+		this._geometryTotal = 0;
+		this._geometryDone = 0;
+		this._progressSessionId = sessionId;
+		this._sceneDone = 0;
+		this._sceneTotal = content.nodes ? content.nodes.length : 0;
+		LoadingProgressReporter.instance.addTotal(
+			LOADING_PHASE.SCENE,
+			this._sceneTotal,
+			sessionId,
+		);
+		try {
+			return await this.loadInternal(
+				content,
+				gltfBinary,
+				gltfHeader,
+				baseUri,
+				taskEventId,
+				urlHash,
+				sessionId,
+				gpuInstancingEnabled,
+			);
+		} finally {
+			this.addGeometryDone(this._geometryTotal - this._geometryDone);
+			LoadingProgressReporter.instance.addDone(
+				LOADING_PHASE.SCENE,
+				this._sceneTotal > this._sceneDone
+					? this._sceneTotal - this._sceneDone
+					: 0,
+				sessionId,
+			);
+			this._sceneDone = this._sceneTotal;
+		}
+	}
+
+	private async loadInternal(
 		content: IGLTF_v2,
 		gltfBinary?: ArrayBuffer,
 		gltfHeader?: {
@@ -151,7 +207,6 @@ export class GLTFLoader {
 
 		this._numberOfConvertedNodes = 0;
 		this._numberOfNodes = content.nodes ? content.nodes.length : 0;
-		this._progressTimer = performance.now();
 
 		this._baseUri = baseUri;
 		let bodyRange: {byteOffset: number; byteLength: number} | undefined;
@@ -218,7 +273,11 @@ export class GLTFLoader {
 			this._content,
 			this._bufferViewLoader,
 		);
+		// SS-10802: accessors are reported in bulk after they are loaded
+		const accessorCount = this._content.accessors?.length ?? 0;
+		this.addGeometryTotal(accessorCount);
 		await this._accessorLoader.load(this._timeSlicer);
+		this.addGeometryDone(accessorCount);
 
 		this._textureLoader = new TextureLoader(
 			this._content,
@@ -226,7 +285,9 @@ export class GLTFLoader {
 			this._baseUri,
 			sessionId,
 		);
-		await this._textureLoader.load();
+		// SS-10802: textures are reported when each of them settles
+		this.addGeometryTotal(this._content.textures?.length ?? 0);
+		await this._textureLoader.load(() => this.addGeometryDone(1));
 
 		this._materialLoader = new MaterialLoader(
 			this._content,
@@ -798,11 +859,27 @@ export class GLTFLoader {
 		}
 
 		this._numberOfConvertedNodes++;
+		// SS-10802: no Math.max/Math.min per node, the GPU budgets count those calls
+		const step = Math.ceil(this._numberOfNodes / 20);
+		const progressStep = step > 1 ? step : 1;
 		if (
-			performance.now() - this._progressTimer >
-			this._progressUpdateLimit
+			this._numberOfConvertedNodes % progressStep === 0 ||
+			this._numberOfConvertedNodes === this._numberOfNodes
 		) {
-			this._progressTimer = performance.now();
+			// SS-10802: the scene items are reported in the same batches as the task event, never more than the number of glTF nodes; the rest is completed in `load()`
+			const sceneDone =
+				this._numberOfConvertedNodes < this._sceneTotal
+					? this._numberOfConvertedNodes
+					: this._sceneTotal;
+			if (sceneDone > this._sceneDone) {
+				LoadingProgressReporter.instance.addDone(
+					LOADING_PHASE.SCENE,
+					sceneDone - this._sceneDone,
+					this._progressSessionId,
+				);
+				this._sceneDone = sceneDone;
+			}
+
 			const eventProgress: ITaskEvent = {
 				type: TASK_TYPE.GLTF_CONTENT_LOADING,
 				id: this._eventId,
@@ -852,17 +929,43 @@ export class GLTFLoader {
 				const view = this._bufferViewLoader.getBufferView(
 					draco.bufferView!,
 				);
-				requests.push(
-					getDracoDecoder()
-						.decode(view, draco.attributes)
-						.then((result) => {
-							decoded.set(meshId + "_" + index, result);
-						}),
-				);
+				const request = getDracoDecoder()
+					.decode(view, draco.attributes)
+					.then((result) => {
+						decoded.set(meshId + "_" + index, result);
+					});
+				requests.push(request);
+				// SS-10802: one geometry item per Draco request, done when it settles
+				this.addGeometryTotal(1);
+				const requestDone = () => this.addGeometryDone(1);
+				request.then(requestDone, requestDone);
 			});
 		}
 		await Promise.all(requests);
 		return decoded;
+	}
+
+	private addGeometryDone(count: number): void {
+		// never more done than announced
+		const open = this._geometryTotal - this._geometryDone;
+		const n = count < open ? count : open;
+		if (!(n > 0)) return;
+		this._geometryDone += n;
+		LoadingProgressReporter.instance.addDone(
+			LOADING_PHASE.GEOMETRY,
+			n,
+			this._progressSessionId,
+		);
+	}
+
+	private addGeometryTotal(count: number): void {
+		if (!(count > 0)) return;
+		this._geometryTotal += count;
+		LoadingProgressReporter.instance.addTotal(
+			LOADING_PHASE.GEOMETRY,
+			count,
+			this._progressSessionId,
+		);
 	}
 
 	private async loadScene(): Promise<ITreeNode> {
