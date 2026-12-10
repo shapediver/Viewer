@@ -1494,8 +1494,9 @@ export class SceneTreeManager implements IManager {
 	 * geometry, boxes and matrices and only gets the material of the new
 	 * type, then the batches are rebuilt. Returns false, with nothing left
 	 * that the full pass would not set again, when a node needs the full
-	 * pass: a node is not converted, has a change not applied yet, a mesh is
-	 * GPU-instanced (or would be), or the `sdtf` matrix would move it. Not
+	 * pass: a node is not converted, is excluded from this viewport, has a
+	 * change not applied yet or a pose not drawn yet, a mesh is GPU-instanced
+	 * (or would be), or the `sdtf` matrix would move it. Not
 	 * touched: lights, cameras, three.js objects and anchors (their handling
 	 * does not depend on the renderer type), the bounding boxes, and
 	 * `shadowMapCount`.
@@ -1519,6 +1520,8 @@ export class SceneTreeManager implements IManager {
 		const stack: ITreeNode[] = [rootTreeNode];
 		while (stack.length > 0) {
 			const node = stack.pop()!;
+			// the full pass reads the overview of excluded subtrees too
+			if (node.excludeViewports.includes(viewportId)) return false;
 			const convertedObject = node.convertedObject[viewportId] as
 				| SDObject
 				| undefined;
@@ -1534,15 +1537,9 @@ export class SceneTreeManager implements IManager {
 				changedKindsSince(node, applied) & ~MOVE_BITS
 			)
 				return false;
-			// a recorded move has to be drawn already (as in
-			// `refreshAttributeMaterials`)
-			if (
-				changedKindsSince(
-					node,
-					Math.max(applied, convertedObject.SDmovesReportedSerial),
-				) & MOVE_BITS &&
-				!convertedObject.hasTransformation(node.nodeMatrix)
-			)
+			// the drawn pose must be current, also after a matrix changed in
+			// place that no setter recorded (the full pass finds those)
+			if (!convertedObject.hasTransformation(node.nodeMatrix))
 				return false;
 			visited.push(node);
 			for (let i = node.children.length - 1; i >= 0; i--)
