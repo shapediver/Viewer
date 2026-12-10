@@ -230,7 +230,7 @@ export class GeometryData
 	#attributeMaterial: IMaterialAbstractData | null = null;
 	#boundingBox: IBox = new Box();
 	#castShadow: boolean = true;
-	#effectMaterials: {material: IMaterialAbstractData; token: string}[] = [];
+	#effectMaterials: IGeometryData["effectMaterials"] = [];
 	#effectPulses: {effect: IPulseEffectDefinition; token: string}[] = [];
 	#instanceColors: Color[] = [];
 	#instanceHash?: string;
@@ -294,10 +294,7 @@ export class GeometryData
 		this.#castShadow = value;
 	}
 
-	public get effectMaterials(): {
-		material: IMaterialAbstractData;
-		token: string;
-	}[] {
+	public get effectMaterials(): IGeometryData["effectMaterials"] {
 		return this.#effectMaterials;
 	}
 
@@ -346,6 +343,9 @@ export class GeometryData
 
 	public set material(value: IMaterialAbstractData | null) {
 		this.#material = value;
+		for (const entry of this.#effectMaterials) {
+			if (entry.remerge) entry.material = entry.remerge(value);
+		}
 	}
 
 	public get materialVariants(): {
