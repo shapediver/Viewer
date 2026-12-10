@@ -12,10 +12,9 @@ import {test} from "./harness";
  * 2,563 items), well below a sort from scratch (about 20,900). The draw
  * order stays the same.
  *
- * The comparators are three.js 0.184's `painterSortStable` and
- * `reversePainterSortStable`, installed through `setOpaqueSort` and
- * `setTransparentSort` with a counter. Counts only, software-safe: shadows
- * are off.
+ * The counter wraps the comparator three.js passes to `Array.prototype.sort`
+ * for arrays of render items (a custom comparator from `setOpaqueSort` would
+ * turn the seeding off). Counts only, software-safe: shadows are off.
  */
 
 /**
@@ -60,7 +59,6 @@ async function openCounting(page: Page, ssao = false): Promise<void> {
 		let calls = 0;
 		// three.js 0.184 painterSortStable
 		const opaque = (a: any, b: any) => {
-			calls++;
 			if (a.groupOrder !== b.groupOrder)
 				return a.groupOrder - b.groupOrder;
 			if (a.renderOrder !== b.renderOrder)
@@ -74,7 +72,6 @@ async function openCounting(page: Page, ssao = false): Promise<void> {
 		};
 		// three.js 0.184 reversePainterSortStable
 		const transparent = (a: any, b: any) => {
-			calls++;
 			if (a.groupOrder !== b.groupOrder)
 				return a.groupOrder - b.groupOrder;
 			if (a.renderOrder !== b.renderOrder)
@@ -82,8 +79,28 @@ async function openCounting(page: Page, ssao = false): Promise<void> {
 			if (a.z !== b.z) return b.z - a.z;
 			return a.id - b.id;
 		};
-		renderer.setOpaqueSort(opaque);
-		renderer.setTransparentSort(transparent);
+		// counts the comparator calls of three.js's own list sorts: the
+		// arrays it sorts hold render items, the test's copies are not counted
+		const nativeSort = Array.prototype.sort;
+		let counting = true;
+		Array.prototype.sort = function (this: any[], compare?: any) {
+			const first = this[0];
+			if (
+				counting &&
+				compare &&
+				first &&
+				typeof first === "object" &&
+				"groupOrder" in first &&
+				"object" in first &&
+				compare !== opaque &&
+				compare !== transparent
+			)
+				return nativeSort.call(this, (a: any, b: any) => {
+					calls++;
+					return compare(a, b);
+				});
+			return nativeSort.call(this, compare);
+		};
 		const list = () => renderer.renderLists.get(scene, 0);
 		(window as any).__sorts = {
 			opaque,
@@ -180,8 +197,8 @@ async function openCounting(page: Page, ssao = false): Promise<void> {
 				};
 			},
 			restore() {
-				renderer.setOpaqueSort(null);
-				renderer.setTransparentSort(null);
+				counting = false;
+				Array.prototype.sort = nativeSort;
 			},
 		};
 	});
