@@ -176,6 +176,9 @@ function installTools() {
 						typeHint: "string",
 						count: nodes.length,
 						values: Array.from({length: 4}, (_, i) => `zone${i}`),
+						countForValue: Array.from({length: 4}, (_, i) =>
+							Math.floor((nodes.length + 3 - i) / 4),
+						),
 					},
 				],
 				load: [
@@ -1189,4 +1192,107 @@ test("SS-10801 depth flags of a material come back as after the load", async ({
 		expect(extra.batched, context).toBe(false);
 		expect(extra.depth, context).toBe("true/true");
 	}
+});
+
+test("SS-10801 a matrix changed in place takes the full pass on the switch", async ({
+	page,
+}) => {
+	test.setTimeout(300_000);
+	const {origin, cdp} = await open(page, "boxes");
+	// node 0 gets a transformation of its own, drawn by a normal update
+	await page.evaluate(async () => {
+		const s = (window as any).__s;
+		s.nodes[0].addTransformation({
+			id: "ss10801",
+			matrix: new Float32Array([
+				1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 1,
+			]),
+		});
+		s.control();
+		await s.settle(3);
+	});
+	const drawnX = () =>
+		page.evaluate(
+			() =>
+				(window as any).__s.nodes[0].convertedObject[
+					(window as any).__probe.viewport.id
+				].matrix.elements[12],
+		);
+	expect(await drawnX()).toBe(1);
+	// then its matrix is changed in place: no setter of the node sees it
+	await page.evaluate(() => {
+		const node = (window as any).__s.nodes[0];
+		node.transformations.find((t: any) => t.id === "ss10801").matrix[12] =
+			3;
+	});
+	// The type setter alone: no later update may be needed to draw the pose
+	// (the full pass on the switch drew it).
+	const on = await measure(page, cdp, origin, () => {
+		const SDV = (window as any).SDV;
+		(window as any).__probe.viewport.type = SDV.RENDERER_TYPE.ATTRIBUTES;
+	});
+	const xAfterSwitch = await drawnX();
+	await page.evaluate(async () => {
+		const s = (window as any).__s;
+		await s.on(true);
+		await s.settle(3);
+	});
+	const drawn = await settleAndDraw(page);
+	const context = JSON.stringify({on, xAfterSwitch, drawn}); // the material swap does not draw the new pose: the full pass does
+	expect(on.updateNode, context).toBeGreaterThan(0);
+	expect(xAfterSwitch, context).toBe(3);
+	expect(await drawnX(), context).toBe(3);
+	expect(new Set(drawn.colours).size, context).toBe(4);
+});
+
+test("SS-10801 an excluded subtree with an overview takes the full pass on the switch", async ({
+	page,
+}) => {
+	test.setTimeout(300_000);
+	const {origin, cdp} = await open(page, "boxes");
+	// A subtree with an overview of 8 zones, converted, then excluded from
+	// the viewport: the full pass reads its overview, so the 4 zones of the
+	// boxes get the colours of a scale of 8.
+	await page.evaluate(async () => {
+		const SDV = (window as any).SDV;
+		const s = (window as any).__s;
+		const probe = (window as any).__probe;
+		const extra = new SDV.TreeNode("excluded");
+		extra.addData(
+			new SDV.SDTFOverviewData({
+				zone: [
+					{
+						typeHint: "string",
+						count: 8,
+						values: Array.from({length: 8}, (_, i) => `zone${i}`),
+						countForValue: Array.from({length: 8}, () => 1),
+					},
+				],
+			}),
+		);
+		SDV.sceneTree.root.addChild(extra);
+		SDV.sceneTree.root.updateVersion();
+		probe.viewport.update();
+		await s.settle(3);
+		extra.excludeViewports = [probe.viewport.id];
+		SDV.sceneTree.root.updateVersion();
+		probe.viewport.update();
+		await s.settle(3);
+	});
+	const on = await measure(
+		page,
+		cdp,
+		origin,
+		(a) => (window as any).__s.on(a),
+		true,
+	);
+	await page.evaluate(() => (window as any).__s.settle(3));
+	const fast = await settleAndDraw(page);
+	await page.evaluate(() => (window as any).__s.full(false));
+	await page.evaluate(() => (window as any).__s.full(true));
+	const full = await settleAndDraw(page);
+	const context = JSON.stringify({on, fast, full});
+	expect(on.updateNode, context).toBeGreaterThan(0);
+	expect(new Set(full.colours).size, context).toBe(4);
+	expect(fast, context).toEqual(full);
 });
