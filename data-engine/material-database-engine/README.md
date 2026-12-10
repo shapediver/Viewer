@@ -35,7 +35,7 @@ The output's data is one object. Each key is a material name, each value is a ma
 - Colors are hex strings (`"#rrggbb"`). `side` is `"front"`, `"back"` or `"double"`.
 - Maps (`map`, `normalMap`, `impurityMap`, ...) are an image URL or a map definition object.
 - Each value has to be an object. A value that is not an object (for example JSON text) gives a default standard material, and a `type` that is not in the list above gives a standard material made from the entry's standard properties; in both cases the viewer logs a warning. Empty values are skipped.
-- How a gem looks also depends on viewport settings that apply to all gems, for example `physicalGemDispersion` (which changes the meaning of `dispersion`), `gemEnvironmentMapIntensity` and `gemTracing`. The settings of the `jewelry` preset are made for gems.
+- How a gem looks also depends on viewport settings that apply to all gems, for example `physicalGemDispersion` (which changes the meaning of `dispersion`), `gemEnvironmentMapIntensity`, `gemEnvironmentMap` (an environment map for all gems; a gem material's own `envMap` takes precedence) and `gemTracing`. The settings of the `jewelry` preset are made for gems.
 
 ### Which geometry gets a material
 

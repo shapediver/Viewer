@@ -113,6 +113,8 @@ export type ISettingsV7_2 = Omit<
 		gemLighting: "all" | "firstSurface" | "environment";
 		gemSceneRefraction: boolean;
 		gemEnvironmentMapIntensity: number;
+		gemEnvironmentMap: string | string[] | null;
+		gemEnvironmentMapRotation: {x: number; y: number; z: number; w: number};
 		gemClampColor: boolean;
 		gemTracing: "sphere" | "facets";
 		gemNormalMapResolution: 256 | 512 | 1024;
@@ -149,6 +151,8 @@ export const NEW_LOOK_V7_2 = {
 		// SS-10512: true is an option; the default keeps today's look
 		gemSceneRefraction: false,
 		gemEnvironmentMapIntensity: 1.2,
+		gemEnvironmentMap: null,
+		gemEnvironmentMapRotation: {x: 0, y: 0, z: 0, w: 1},
 		gemClampColor: false,
 		gemTracing: "facets",
 		gemNormalMapResolution: 512,

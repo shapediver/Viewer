@@ -52,6 +52,10 @@ export const OLD_LOOK_V7_2 = {
 	gemSceneRefraction: false,
 	/** `material.gemEnvironmentMapIntensity` */
 	gemEnvironmentMapIntensity: 1,
+	/** `material.gemEnvironmentMap` */
+	gemEnvironmentMap: null as string | string[] | null,
+	/** `material.gemEnvironmentMapRotation` */
+	gemEnvironmentMapRotation: {x: 0, y: 0, z: 0, w: 1},
 	/** `material.gemClampColor` */
 	gemClampColor: true,
 	/** `material.gemTracing` */
@@ -212,6 +216,13 @@ export const convertFromPrevious = (
 			gemEnvironmentMapIntensity:
 				oldMaterial.gemEnvironmentMapIntensity ??
 				OLD_LOOK_V7_2.gemEnvironmentMapIntensity,
+			gemEnvironmentMap:
+				oldMaterial.gemEnvironmentMap ??
+				OLD_LOOK_V7_2.gemEnvironmentMap,
+			gemEnvironmentMapRotation:
+				oldMaterial.gemEnvironmentMapRotation ?? {
+					...OLD_LOOK_V7_2.gemEnvironmentMapRotation,
+				},
 			gemClampColor:
 				oldMaterial.gemClampColor ?? OLD_LOOK_V7_2.gemClampColor,
 			gemTracing: oldMaterial.gemTracing ?? OLD_LOOK_V7_2.gemTracing,
@@ -251,7 +262,7 @@ export const convertToPrevious = (
 	//   environment.mapFiltering, environment.mapSquaredRoughnessBend
 	// - material.physicalGemDispersion, material.physicalGemFresnel,
 	//   material.gemExitRefraction, material.gemEnvironmentMapLookup, material.gemExitPointSearch, material.gemDispersionMode, material.gemInternalLight, material.gemLighting, material.gemSceneRefraction,
-	//   material.gemEnvironmentMapIntensity, material.gemClampColor,
+	//   material.gemEnvironmentMapIntensity, material.gemEnvironmentMap, material.gemEnvironmentMapRotation, material.gemClampColor,
 	//   material.gemTracing, material.gemNormalMapResolution
 	// - rendering.accumulationFrames, rendering.accumulationFramesMobile, rendering.accumulationMode
 	// - rendering.maximumRenderingSize, rendering.maximumRenderingSizeMobile
@@ -305,6 +316,8 @@ export const convertToPrevious = (
 	delete material.gemLighting;
 	delete material.gemSceneRefraction;
 	delete material.gemEnvironmentMapIntensity;
+	delete material.gemEnvironmentMap;
+	delete material.gemEnvironmentMapRotation;
 	delete material.gemClampColor;
 	delete material.gemTracing;
 	delete material.gemNormalMapResolution;

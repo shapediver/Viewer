@@ -399,6 +399,24 @@ export interface IViewportApi {
 	 */
 	gemEnvironmentMapIntensity: number;
 	/**
+	 * Environment map for gem materials: a map from `ENVIRONMENT_MAP` or `ENVIRONMENT_MAP_CUBE`, an .hdr URL,
+	 * or the six-image cube map folder or URL array, the same inputs as `environmentMap`.
+	 * Every gem material uses it unless the material has its own `envMap`.
+	 * Metal, other materials and the background keep `environmentMap`.
+	 * With any `materialOverrideType` set (also `MATERIAL_TYPE.GEM`), gems are not drawn with the gem shader, so it has no effect there.
+	 * If the map fails to load, an error is logged, the previous gem map stays and `gemEnvironmentMap` returns it again.
+	 * (default: undefined, gems use `environmentMap` as before)
+	 */
+	gemEnvironmentMap: string | string[] | undefined;
+	/**
+	 * Rotation quaternion of `gemEnvironmentMap`, y-up like `environmentMapRotation`
+	 * and independent of it. `environmentMapOrientation` applies to a custom .hdr gem map
+	 * the same way as to the viewport map. No effect without `gemEnvironmentMap`.
+	 * Gems with their own `envMap` keep following `environmentMapRotation`.
+	 * (default: [0,0,0,1])
+	 */
+	gemEnvironmentMapRotation: quat;
+	/**
 	 * Whether gems clamp their traced colors at 1 when no post-processing effect renders the scene into an HDR buffer. (default: true, the legacy look)
 	 * With the clamp, stones never reach white after tone mapping in viewports without effects. Set it to false to let the highlights of the stones reach white there as well. With `hdr` and at least one effect the colors are never clamped.
 	 */

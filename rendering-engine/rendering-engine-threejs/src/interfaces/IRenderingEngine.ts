@@ -46,6 +46,9 @@ export interface IRenderingEngineThreeJS extends IRenderingEngine {
 	readonly effectiveEnvironmentMapRotation: quat;
 	gemNormalMapResolution: number;
 	gemEnvironmentMapIntensity: number;
+	gemEnvironmentMap: string | string[] | undefined;
+	gemEnvironmentMapRotation: quat;
+	readonly effectiveGemEnvironmentMapRotation: quat;
 	gemClampColor: boolean;
 	gemTracing: "sphere" | "facets";
 	gridColor: Color;

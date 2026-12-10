@@ -77,6 +77,8 @@ describe("settings V7.2", () => {
 			gemLighting: "all",
 			gemSceneRefraction: false,
 			gemEnvironmentMapIntensity: 1,
+			gemEnvironmentMap: null,
+			gemEnvironmentMapRotation: {x: 0, y: 0, z: 0, w: 1},
 			gemClampColor: true,
 			gemTracing: "sphere",
 			gemNormalMapResolution: 1024,
@@ -206,6 +208,14 @@ describe("settings V7.2", () => {
 		expect(() => validate(settings, "7.2")).toThrow();
 	});
 
+	it("validate - gemEnvironmentMap accepts null, a string and a string array", () => {
+		for (const value of [null, "studio", ["a", "b", "c", "d", "e", "f"]]) {
+			const settings = createSettingsV7_2();
+			settings.material.gemEnvironmentMap = value;
+			expect(() => validate(settings, "7.2")).not.toThrow();
+		}
+	});
+
 	it("validate - invalid HBAO mode fails", () => {
 		const settings = createSettingsV7_2();
 		(settings.postprocessing.effects[0].properties as any).mode = "invalid";
@@ -261,6 +271,8 @@ describe("settings V7.2", () => {
 			(s) => delete (s.material as any).gemLighting,
 			(s) => delete (s.material as any).gemSceneRefraction,
 			(s) => delete (s.material as any).gemEnvironmentMapIntensity,
+			(s) => delete (s.material as any).gemEnvironmentMap,
+			(s) => delete (s.material as any).gemEnvironmentMapRotation,
 			(s) => delete (s.material as any).gemClampColor,
 			(s) => delete (s.material as any).gemTracing,
 			(s) => delete (s.material as any).gemNormalMapResolution,
@@ -329,6 +341,10 @@ describe("settings V7.2", () => {
 			(s) => ((s.material as any).gemSceneRefraction = 1),
 			(s) => ((s.material as any).gemEnvironmentMapIntensity = "1"),
 			(s) => ((s.material as any).gemEnvironmentMapIntensity = -1),
+			(s) => ((s.material as any).gemEnvironmentMap = 1),
+			(s) => ((s.material as any).gemEnvironmentMap = [1]),
+			(s) => delete (s.material as any).gemEnvironmentMapRotation.w,
+			(s) => ((s.material as any).gemEnvironmentMapRotation.x = "0"),
 			(s) => ((s.material as any).gemClampColor = "false"),
 			(s) => ((s.material as any).gemTracing = "foo"),
 			(s) => ((s.material as any).gemNormalMapResolution = 300),
@@ -410,6 +426,13 @@ describe("settings V7.2", () => {
 		expect(converted.material.gemLighting).toBe("all");
 		expect(converted.material.gemSceneRefraction).toBe(false);
 		expect(converted.material.gemEnvironmentMapIntensity).toBe(1);
+		expect(converted.material.gemEnvironmentMap).toBeNull();
+		expect(converted.material.gemEnvironmentMapRotation).toStrictEqual({
+			x: 0,
+			y: 0,
+			z: 0,
+			w: 1,
+		});
 		expect(converted.material.gemClampColor).toBe(true);
 		expect(converted.material.gemTracing).toBe("sphere");
 		expect(converted.material.gemNormalMapResolution).toBe(1024);
@@ -476,6 +499,13 @@ describe("settings V7.2", () => {
 		settingsV7_1.material.gemLighting = "environment";
 		settingsV7_1.material.gemSceneRefraction = true;
 		settingsV7_1.material.gemEnvironmentMapIntensity = 1.5;
+		settingsV7_1.material.gemEnvironmentMap = "studio";
+		settingsV7_1.material.gemEnvironmentMapRotation = {
+			x: 0,
+			y: 1,
+			z: 0,
+			w: 0,
+		};
 		settingsV7_1.material.gemClampColor = false;
 		settingsV7_1.material.gemTracing = "facets";
 		settingsV7_1.material.gemNormalMapResolution = 512;
@@ -527,6 +557,13 @@ describe("settings V7.2", () => {
 		expect(converted.material.gemLighting).toBe("environment");
 		expect(converted.material.gemSceneRefraction).toBe(true);
 		expect(converted.material.gemEnvironmentMapIntensity).toBe(1.5);
+		expect(converted.material.gemEnvironmentMap).toBe("studio");
+		expect(converted.material.gemEnvironmentMapRotation).toStrictEqual({
+			x: 0,
+			y: 1,
+			z: 0,
+			w: 0,
+		});
 		expect(converted.material.gemClampColor).toBe(false);
 		expect(converted.material.gemTracing).toBe("facets");
 		expect(converted.material.gemNormalMapResolution).toBe(512);
@@ -625,6 +662,10 @@ describe("settings V7.2", () => {
 		expect(converted.material).not.toHaveProperty("gemSceneRefraction");
 		expect(converted.material).not.toHaveProperty(
 			"gemEnvironmentMapIntensity",
+		);
+		expect(converted.material).not.toHaveProperty("gemEnvironmentMap");
+		expect(converted.material).not.toHaveProperty(
+			"gemEnvironmentMapRotation",
 		);
 		expect(converted.material).not.toHaveProperty("gemClampColor");
 		expect(converted.material).not.toHaveProperty("gemTracing");
