@@ -33,7 +33,7 @@
 	"cameraMove.materialUpdatesOutsideRender": 208,
 	"cameraMove.materialsCreated": 0,
 	"final.geometries": 5,
-	"final.programs": 15,
+	"final.programs": 11,
 	"final.textures": 25,
 	"idle.renderCalls": 0,
 	"load.programsCompiledInRender": 0,
