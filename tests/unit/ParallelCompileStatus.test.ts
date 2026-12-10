@@ -170,7 +170,7 @@ test.describe("status", () => {
 		expect(warnings).toEqual([]);
 	});
 
-	test("a wait expires after the limit, later waits at once, with one warning", () => {
+	test("a wait expires after the limit, without a warning", () => {
 		const {renderer, warnings} = probedRenderer(true);
 		const wait = new ParallelCompileWait(renderer);
 		let checks = 0;
@@ -184,9 +184,27 @@ test.describe("status", () => {
 		expect(checks * FRAME).toBeGreaterThan(
 			PARALLEL_COMPILE_WAIT_LIMIT - 2 * FRAME,
 		);
-		expect(new ParallelCompileWait(renderer).expired()).toBe(true);
-		expect(canWaitForParallelCompile(renderer)).toBe(false);
-		expect(warnings).toHaveLength(1);
+		// the expired wait stays expired
+		expect(wait.expired()).toBe(true);
+		expect(warnings).toEqual([]);
+	});
+
+	test("an expired wait does not turn background waiting off", () => {
+		const {renderer, warnings} = probedRenderer(true);
+		const wait = new ParallelCompileWait(renderer);
+		runFrames(PARALLEL_COMPILE_WAIT_LIMIT, () => wait.expired());
+		expect(wait.expired()).toBe(true);
+		expect(canWaitForParallelCompile(renderer)).toBe(true);
+		// a new wait starts fresh and runs for the whole limit again
+		const next = new ParallelCompileWait(renderer);
+		expect(next.expired()).toBe(false);
+		runFrames(PARALLEL_COMPILE_WAIT_LIMIT - 2 * FRAME, () =>
+			expect(next.expired()).toBe(false),
+		);
+		runFrames(2 * FRAME, () => next.expired());
+		expect(next.expired()).toBe(true);
+		expect(canWaitForParallelCompile(renderer)).toBe(true);
+		expect(warnings).toEqual([]);
 	});
 
 	test("a jump of the clock counts as one short gap for a wait", () => {
@@ -214,8 +232,10 @@ test.describe("viewport", () => {
 				// the shader counts of the loading progress (SS-10802)
 				loadingProgressManager: {addWork: () => {}, skip: () => {}},
 			},
-			_compilingPrograms: null as Set<unknown> | null,
-			_compileWait: null as ParallelCompileWait | null,
+			_compileBatches: [] as {
+				programs: Set<unknown>;
+				wait: ParallelCompileWait;
+			}[],
 			_compileSkippedFrame: false,
 			_activeRendering: false,
 			_beautyFadeLastStep: 3,
@@ -226,6 +246,8 @@ test.describe("viewport", () => {
 			// a compile creates one program that never reports ready
 			compileForDraw: () => live.push({isReady: () => false}),
 			compileShadowDepth: () => {},
+			// the lights stay as they are: the fake has none
+			withLightsOff: (draw: () => void) => draw(),
 			// no post-processing chain to compile (SS-10519)
 			renderPostProcessing: () => false,
 			waitForNewPrograms: proto.waitForNewPrograms,
@@ -245,67 +267,104 @@ test.describe("viewport", () => {
 		};
 	}
 
-	test("the viewport stops waiting after the limit, and later updates do not wait", () => {
+	test("the viewport stops waiting after the limit, and later updates wait again", () => {
 		const {renderer, warnings} = probedRenderer(true);
 		const {manager, startCompile, shadersCompiled} = fakeManager(renderer);
 
 		startCompile();
-		expect(manager._compilingPrograms?.size).toBe(1);
+		expect(manager._compileBatches).toHaveLength(1);
 		runFrames(PARALLEL_COMPILE_WAIT_LIMIT - FRAME, () =>
 			expect(shadersCompiled()).toBe(false),
 		);
 		now += FRAME;
 		expect(shadersCompiled()).toBe(true);
-		expect(manager._compilingPrograms).toBeNull();
+		expect(manager._compileBatches).toHaveLength(0);
 		// the skipped frames are drawn now
 		expect(manager._activeRendering).toBe(true);
 		expect(manager._beautyFadeLastStep).toBe(-1);
-		expect(warnings).toHaveLength(1);
+		expect(warnings).toEqual([]);
 
-		// the next update compiles, but does not wait
+		// the next update compiles and waits in the background again (SS-10836)
 		startCompile();
-		expect(manager._compilingPrograms).toBeNull();
+		expect(manager._compileBatches).toHaveLength(1);
+		expect(shadersCompiled()).toBe(false);
+		runFrames(PARALLEL_COMPILE_WAIT_LIMIT - 2 * FRAME, () =>
+			expect(shadersCompiled()).toBe(false),
+		);
+		runFrames(2 * FRAME, () => shadersCompiled());
 		expect(shadersCompiled()).toBe(true);
+		expect(warnings).toEqual([]);
 	});
 
-	test("programs left from before the status turned unreliable are not waited for", () => {
+	test("a wait that runs out elsewhere does not end the wait of the viewport", () => {
 		const {renderer} = probedRenderer(true);
 		const {manager, startCompile, shadersCompiled} = fakeManager(renderer);
-		startCompile();
-		// another wait (the prefilter) runs out meanwhile
+		// another wait (the prefilter) starts first and runs out while the
+		// wait of the viewport is still young
 		const other = new ParallelCompileWait(renderer);
-		runFrames(PARALLEL_COMPILE_WAIT_LIMIT, () => other.expired());
-		expect(shadersCompiled()).toBe(true);
-		expect(manager._compilingPrograms).toBeNull();
+		runFrames(PARALLEL_COMPILE_WAIT_LIMIT / 2, () => other.expired());
+		startCompile();
+		let guard = 0;
+		while (!other.expired() && guard++ < 1000) {
+			now += FRAME;
+			expect(shadersCompiled()).toBe(false);
+		}
+		expect(other.expired()).toBe(true);
+		// the wait of the viewport has run for about half the limit only
+		expect(shadersCompiled()).toBe(false);
+		expect(manager._compileBatches).toHaveLength(1);
+		expect(canWaitForParallelCompile(renderer)).toBe(true);
 	});
 
 	test("a probe that stays not ready ends a running wait long before the limit", () => {
 		const {renderer, warnings} = probedRenderer(false);
-		const {startCompile, shadersCompiled} = fakeManager(renderer);
+		const {manager, startCompile, shadersCompiled} = fakeManager(renderer);
 		startCompile();
 		let waited = 0;
 		runFrames(PARALLEL_COMPILE_WAIT_LIMIT, () => {
 			if (!shadersCompiled()) waited += FRAME;
 		});
 		expect(waited).toBeLessThanOrEqual(PARALLEL_COMPILE_PROBE_AGE);
+		expect(manager._compileBatches).toHaveLength(0);
 		expect(warnings).toHaveLength(1);
 	});
 
-	test("an update during a wait keeps the time the wait has run", () => {
+	test("a compile during a wait gets its own limit (SS-10836)", () => {
 		const {renderer} = probedRenderer(true);
 		const {manager, startCompile, shadersCompiled} = fakeManager(renderer);
 		startCompile();
-		const wait = manager._compileWait;
-		expect(wait).not.toBeNull();
-		runFrames(PARALLEL_COMPILE_WAIT_LIMIT / 2, () => shadersCompiled());
+		// join the running wait half a second before its limit
+		runFrames(PARALLEL_COMPILE_WAIT_LIMIT - 500, () => shadersCompiled());
+		const before = manager.live.length;
 		startCompile();
-		expect(manager._compileWait).toBe(wait);
-		expect(manager._compilingPrograms?.size).toBe(2);
+		// the program of the second compile reports ready at once, so only
+		// the program of the first compile stays pending
+		for (const program of manager.live.slice(before))
+			program.isReady = () => true;
+		expect(manager._compileBatches).toHaveLength(2);
+		expect(manager._compileBatches[1].wait).not.toBe(
+			manager._compileBatches[0].wait,
+		);
 		let waited = 0;
-		runFrames(PARALLEL_COMPILE_WAIT_LIMIT, () => {
+		runFrames(2 * PARALLEL_COMPILE_WAIT_LIMIT, () => {
 			if (!shadersCompiled()) waited += FRAME;
 		});
-		expect(waited).toBeLessThanOrEqual(PARALLEL_COMPILE_WAIT_LIMIT / 2);
+		// the frame is released when the limit of the FIRST compile expires
+		// (about 0.5 s later), not one limit after the second compile (one
+		// clock restarted for all pending programs would wait the full limit)
+		expect(waited).toBeLessThanOrEqual(500 + 2 * FRAME);
+		expect(waited).toBeLessThan(PARALLEL_COMPILE_WAIT_LIMIT / 2);
+		expect(manager._compileBatches).toHaveLength(0);
+	});
+
+	test("programs that report ready end the wait at once", () => {
+		const {renderer} = probedRenderer(true);
+		const {manager, startCompile, shadersCompiled} = fakeManager(renderer);
+		startCompile();
+		for (const program of manager.livePrograms())
+			program.isReady = () => true;
+		expect(shadersCompiled()).toBe(true);
+		expect(manager._compileBatches).toHaveLength(0);
 	});
 
 	test("a lost context forgets the pending programs, the wait and the probe", () => {
@@ -315,8 +374,7 @@ test.describe("viewport", () => {
 		startCompile();
 		const reads = count("getProgramParameter");
 		forgetPendingCompile();
-		expect(manager._compilingPrograms).toBeNull();
-		expect(manager._compileWait).toBeNull();
+		expect(manager._compileBatches).toHaveLength(0);
 		runFrames(2 * PARALLEL_COMPILE_PROBE_AGE, () =>
 			expect(canWaitForParallelCompile(renderer)).toBe(true),
 		);
@@ -344,7 +402,7 @@ test.describe("environment map prefilter", () => {
 		}
 	}
 
-	test("the prefilter wait ends after the limit, and the next one does not wait", async () => {
+	test("the prefilter wait ends after the limit, and the next one waits again", async () => {
 		const {renderer, warnings} = probedRenderer(true);
 		const {generator, wait} = fakeGenerator(renderer);
 		let done = false;
@@ -354,14 +412,17 @@ test.describe("environment map prefilter", () => {
 		await advance(2 * PARALLEL_COMPILE_WAIT_LIMIT, () => done);
 		await waiting;
 		expect(done).toBe(true);
-		expect(warnings).toHaveLength(1);
+		expect(warnings).toEqual([]);
 
-		// resolves on its first check, without the clock moving
+		// waits again: it does not resolve while the clock stands
 		let second = false;
 		const next = wait().then(() => (second = true));
-		await Promise.resolve();
-		expect(second).toBe(true);
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(second).toBe(false);
+		await advance(2 * PARALLEL_COMPILE_WAIT_LIMIT, () => second);
 		await next;
+		expect(second).toBe(true);
+		expect(warnings).toEqual([]);
 		generator.dispose();
 	});
 
