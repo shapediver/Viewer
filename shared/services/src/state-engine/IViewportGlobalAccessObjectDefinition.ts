@@ -40,6 +40,10 @@ export interface IViewportGlobalAccessObjectDefinition {
 	reset: () => void;
 	saveSettings: (settingsEngine?: SettingsEngine) => void;
 	update: (id: string) => void;
+	updateInSlices: (
+		id: string,
+		onProgress?: (done: number, total: number) => void,
+	) => Promise<void>;
 
 	// #endregion Properties (14)
 }

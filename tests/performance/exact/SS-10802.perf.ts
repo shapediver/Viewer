@@ -347,7 +347,8 @@ function expectOneEventPerFrame(events: any[], text: string) {
  * hidden (the first show comes later), and session, download, geometry, scene
  * and attributes are complete (weights 5, 25, 20, 10 and 10 = 70). The
  * viewport's own environment map load (5) is done by then, the conversion
- * (15) is skipped as it has no reporter yet. The shaders (10) are skipped or
+ * (15) is skipped (this scene converts in one slice, which SS-10804 does not
+ * report) or, after a first load in slices, complete. The shaders (10) are skipped or
  * done when the renderer can't wait for a parallel compile or an early compile
  * found no new programs: then every counted phase is complete and the value is
  * the clamp 0.99 (below 1 until `finish()`). With an early compile still

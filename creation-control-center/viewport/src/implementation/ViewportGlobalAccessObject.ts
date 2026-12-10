@@ -106,4 +106,11 @@ export class ViewportGlobalAccessObject
 	public update(id: string): void {
 		this.#viewportEngine.update(id);
 	}
+
+	public updateInSlices(
+		id: string,
+		onProgress?: (done: number, total: number) => void,
+	): Promise<void> {
+		return this.#viewportEngine.updateInSlices(id, onProgress);
+	}
 }

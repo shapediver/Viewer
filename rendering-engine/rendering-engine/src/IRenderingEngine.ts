@@ -61,6 +61,10 @@ export interface IRenderingEngine {
 	resize(width: number, height: number): void;
 	start(): void;
 	update(id: string): void;
+	updateInSlices(
+		id: string,
+		onProgress?: (done: number, total: number) => void,
+	): Promise<void>;
 	viewInAR(
 		file: string,
 		options?: {

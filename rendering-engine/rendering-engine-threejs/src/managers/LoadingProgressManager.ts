@@ -139,9 +139,9 @@ export class LoadingProgressManager {
 
 	/**
 	 * Set the absolute counts of a phase that is tracked in the viewport.
-	 * SS-10804 / SS-10805 will set CONVERSION / SHADERS here. Whoever does
-	 * must remove the `addWork` counts of that phase (the shaders ones are in
-	 * `RenderingManager`), or the phase counts twice.
+	 * `RenderingEngine.updateInSlices` sets CONVERSION here (SS-10804), the
+	 * `RenderingManager` sets SHADERS (SS-10805). A phase that is set must not
+	 * also get `addWork` counts, or it counts twice.
 	 */
 	public set(phase: LOADING_PHASE, done: number, total: number): void {
 		if (this._closed) return;
@@ -210,4 +210,49 @@ export class LoadingProgressManager {
 	}
 
 	// #endregion Private Methods (3)
+}
+
+/**
+ * SS-10805: the counts of the shaders phase. The total is the programs of the
+ * cycle plus the estimated programs of the slices that are still pending, so
+ * it is known early. The done count only has programs of the cycle, so it
+ * never exceeds the total.
+ */
+export function shaderProgressCounts<T>(
+	cyclePrograms: Iterable<T>,
+	pendingKeys: number,
+	isDone: (program: T) => boolean,
+): {done: number; total: number} {
+	let size = 0;
+	let done = 0;
+	for (const program of cyclePrograms) {
+		size++;
+		if (isDone(program)) done++;
+	}
+
+	return {done, total: size + Math.max(0, pendingKeys)};
+}
+
+/**
+ * SS-10805: what to report next for the shaders phase, or `null` for nothing.
+ * Within a cycle the done count never drops (the parallel compile can turn
+ * unreliable between slices) and the total is never below it. A total that
+ * falls to 0 after a report means the slices created no program: the phase
+ * is complete. Without a report yet, a total of 0 means the phase has no work.
+ */
+export function shaderProgressReport(
+	counts: {done: number; total: number},
+	last: {done: number; total: number} | null,
+): {done: number; total: number} | null {
+	let {done, total} = counts;
+	if (total === 0) {
+		if (!last) return null;
+		total = Math.max(1, last.total);
+		done = total;
+	}
+	if (last) done = Math.max(done, last.done);
+	total = Math.max(total, done);
+	if (last && last.done === done && last.total === total) return null;
+
+	return {done, total};
 }

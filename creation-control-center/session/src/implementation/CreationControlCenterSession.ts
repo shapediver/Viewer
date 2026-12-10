@@ -351,9 +351,15 @@ export class CreationControlCenterSession implements ICreationControlCenterSessi
 							);
 
 							for (const r in this.#stateEngine.viewportEngines)
-								this.#stateEngine.viewportEngines[r]?.update(
-									"CreationControlCenter.createSessionEngine.waitForOutputs=false",
-								);
+								this.#stateEngine.viewportEngines[r]
+									?.updateInSlices(
+										"CreationControlCenter.createSessionEngine.waitForOutputs=false",
+									)
+									.catch((e) =>
+										this.#logger.warn(
+											`CreationControlCenter.createSessionEngine: update failed: ${e}`,
+										),
+									);
 						});
 				}
 			}
@@ -412,10 +418,13 @@ export class CreationControlCenterSession implements ICreationControlCenterSessi
 				sessionEngineId
 			]?.settingsRegistered.resolve(true);
 
-			for (const r in this.#stateEngine.viewportEngines)
-				this.#stateEngine.viewportEngines[r]?.update(
-					"CreationControlCenter.createSessionEngine",
-				);
+			await Promise.all(
+				Object.values(this.#stateEngine.viewportEngines).map((v) =>
+					v?.updateInSlices(
+						"CreationControlCenter.createSessionEngine",
+					),
+				),
+			);
 
 			if (this.updateSessions) this.updateSessions(this.sessionEngines);
 

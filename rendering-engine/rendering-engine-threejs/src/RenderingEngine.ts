@@ -51,6 +51,7 @@ import {
 	type ISDTFOverview,
 	type IViewportSettingsSections,
 	type IViewportUpdatedEvent,
+	LOADING_PHASE,
 	MATERIAL_TYPE,
 	RENDERER_TYPE,
 	type SceneChangeChannel,
@@ -2423,6 +2424,85 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 			this._sceneTreeManager.takeSceneChanges(unknownWithoutPass);
 		// SS-10566: the shadow map is drawn again when a recorded change can
 		// move a shadow (RenderingManager.checkShadowMapRevisions)
+		this._animationEngine.updateAnimationData(sceneChanges);
+		this._renderingManager.render();
+		this._eventEngine.emitEvent(EVENTTYPE_VIEWPORT.VIEWPORT_UPDATED, {
+			viewportId: this.id,
+			sceneChanges,
+		} as IViewportUpdatedEvent);
+	}
+
+	/**
+	 * Internal, used for the first load: as `update`, but the first scene pass
+	 * of a viewport that is hidden and was never visible converts the tree in
+	 * slices and yields to the browser between them. `viewport.update()` stays
+	 * synchronous. Any other update runs `update` at once.
+	 *
+	 * @param id who asked for the update (unused)
+	 * @param onProgress called after each slice with the nodes done and the
+	 * number of nodes
+	 */
+	public updateInSlices(
+		id: string,
+		onProgress?: (done: number, total: number) => void,
+	): Promise<void> {
+		// Settles (never rejects) once this call took and sent its changes; a
+		// call that a newer pass overtook waits for it. Created first, so it
+		// exists before any `onProgress` runs.
+		let settle!: () => void;
+		const settled = new Promise<void>((resolve) => (settle = resolve));
+		const call = this.runUpdateInSlices(id, settled, onProgress);
+		call.then(settle, settle);
+		return call;
+	}
+
+	private async runUpdateInSlices(
+		id: string,
+		settled: Promise<void>,
+		onProgress?: (done: number, total: number) => void,
+	): Promise<void> {
+		if (
+			this.closed ||
+			this.show === true ||
+			this._sceneTreeManager.suspendSceneUpdates === true ||
+			this._renderingManager.hasBeenVisible
+		) {
+			this.update(id);
+			return;
+		}
+		let sliced = false;
+		const finished = await this._sceneTreeManager.updateSceneTreeInSlices(
+			this._tree.root,
+			(done, total) => {
+				// the conversion phase of the loading progress (SS-10802),
+				// only for a pass that yields: a pass of one slice (an empty
+				// scene before the outputs) is no work to show and would
+				// count the whole phase as done
+				if (done < total) sliced = true;
+				if (sliced)
+					this._loadingProgress.set(
+						LOADING_PHASE.CONVERSION,
+						done,
+						total,
+					);
+				onProgress?.(done, total);
+			},
+			settled,
+		);
+		if (this.closed) return;
+		// Another entry finished the pass: a synchronous `update()` sent its
+		// event, or a newer sliced pass started (another session's call),
+		// whose own call takes the changes.
+		if (!finished && this._sceneTreeManager.slicedPassPending) {
+			// This call must not resolve before the newer pass has sent its
+			// event and the animation data exists.
+			await this._sceneTreeManager.pendingPassSettled;
+			return;
+		}
+		if (!finished && !this._sceneTreeManager.changesPending) return;
+		// A finished pass records `unknown` like `update()`; nothing taken
+		// otherwise when no scene update is left.
+		const sceneChanges = this._sceneTreeManager.takeSceneChanges(finished);
 		this._animationEngine.updateAnimationData(sceneChanges);
 		this._renderingManager.render();
 		this._eventEngine.emitEvent(EVENTTYPE_VIEWPORT.VIEWPORT_UPDATED, {
