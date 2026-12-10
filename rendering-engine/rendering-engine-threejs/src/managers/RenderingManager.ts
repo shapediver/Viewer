@@ -168,9 +168,15 @@ export class RenderingManager implements IManager {
 	private _compileRequested: boolean = false;
 	/** The size of the set at which the objects that left the scene go. */
 	private _pruneAt: number = COMPILE_SET_PRUNE;
-	private _compilingPrograms: Set<IProgramStatus> | null = null;
-	/** SS-10786: the wait for {@link _compilingPrograms}, with its time limit. */
-	private _compileWait: ParallelCompileWait | null = null;
+	/**
+	 * The programs the frame waits for, one batch per compile. SS-10836: each
+	 * batch has the time limit of its own wait (SS-10786), counted from its
+	 * compile.
+	 */
+	private _compileBatches: {
+		programs: Set<IProgramStatus>;
+		wait: ParallelCompileWait;
+	}[] = [];
 	/**
 	 * SS-10805: objects still to compile while the viewport is hidden, in
 	 * slices of {@link COMPILE_PROGRAMS_PER_FRAME} estimated programs. One
@@ -296,6 +302,8 @@ export class RenderingManager implements IManager {
 	private _usingSwiftShader: boolean = false;
 	private _width: number = 0;
 	private _accumulator?: StillFrameAccumulator;
+	/** The programs of the accumulator were compiled (and waited for). */
+	private _accumulatorCompiled = false;
 	private _backgroundInHdr?: {key: string; color: THREE.Color};
 	// whether the current mean is averaged by the post-processing in HDR
 	private _accumulatedInHdr = false;
@@ -538,6 +546,8 @@ export class RenderingManager implements IManager {
 	private readonly onContextLost = (): void => {
 		if (this._renderingEngine.closed) return;
 		this._contextUnavailable = true;
+		// its programs are gone with the context
+		this._accumulatorCompiled = false;
 		// a restore that is still running finishes without drawing
 		this._contextRestoreCount++;
 		this.forgetPendingCompile();
@@ -558,6 +568,15 @@ export class RenderingManager implements IManager {
 		// SS-10835: three.js made a new renderLists object
 		installSeededRenderListSort(this._renderingEngine.renderer);
 		const restore = ++this._contextRestoreCount;
+		// the probe went with the lost context: link it again for the waits
+		startParallelCompileProbe(this._renderingEngine.renderer, (message) =>
+			this._logger.warn(`RenderingManager: ${message}`),
+		);
+		// every program went with the context: the first frame after the
+		// restore waits for the background compile instead of linking in the
+		// frame (a first compile that is still pending covers it already)
+		this.requestFullCompile();
+		this.requestPostProcessingCompile();
 		this._logger.info(
 			"RenderingManager: The WebGL context was restored. Restoring the scene.",
 		);
@@ -656,7 +675,10 @@ export class RenderingManager implements IManager {
 
 	/**
 	 * The next {@link compileShaders} prepares every object of the scene.
-	 * For a change of something all programs depend on.
+	 * For a change of something all programs depend on. Without a scene
+	 * update in between, the animation loop consumes it, so a setting
+	 * switched on its own (a preset) does not link its programs inside the
+	 * frame.
 	 */
 	public requestFullCompile(): void {
 		this._compileAll = true;
@@ -680,11 +702,23 @@ export class RenderingManager implements IManager {
 		// scene update converted, those that are visible in the scene: the
 		// lights times the tree depth, not a walk over the scene (SS-10564).
 		const counts: Record<string, number> = {};
+		// the frame draws without the light scene while the lights are off:
+		// only the lights below it drop out, not those of a glTF or three.js
+		// object
+		const lightsOff = this._renderingEngine.lights === false;
+		const lightSceneObject = lightsOff
+			? (this._renderingEngine.lightEngine.lightScene?.node
+					.convertedObject[this._renderingEngine.id] as
+					| THREE.Object3D
+					| undefined)
+			: undefined;
 		for (const light of this._lights) {
 			let visible = light.visible;
 			let parent = light.parent;
+			let belowLightScene = false;
 			while (parent !== null && parent !== scene) {
 				visible &&= parent.visible;
+				if (parent === lightSceneObject) belowLightScene = true;
 				parent = parent.parent;
 			}
 			if (parent !== scene) {
@@ -692,7 +726,7 @@ export class RenderingManager implements IManager {
 				this._lights.delete(light);
 				continue;
 			}
-			if (!visible || !scene.visible) continue;
+			if (!visible || !scene.visible || belowLightScene) continue;
 			const type = (light as THREE.Light & {type: string}).type;
 			counts[type] = (counts[type] ?? 0) + 1;
 			if (light.castShadow)
@@ -795,26 +829,32 @@ export class RenderingManager implements IManager {
 		}
 		const before = new Set(this.livePrograms());
 		const draw = this.sceneDraw();
-		if (targets === null) {
-			this.compileForDraw(scene, camera, null, draw);
-			this.compileShadowDepth(scene, camera, scene);
-			this._compiledFor = draw;
-		} else if (targets.length > 0) {
-			// One call for all objects: every call collects the lights of
-			// the scene again. The group only lists the objects, they keep
-			// their parents.
-			const group = new THREE.Group();
-			group.children = targets;
-			this.compileForDraw(group, camera, scene, draw);
-			this.compileShadowDepth(group, camera, scene);
-		}
+		// with the lights off, the frame draws without the light scene (and
+		// its shadow map draws nothing): compile the same variants
+		this.withLightsOff(() => {
+			if (targets === null) {
+				this.compileForDraw(scene, camera, null, draw);
+				this.compileShadowDepth(scene, camera, scene);
+				this._compiledFor = draw;
+			} else if (targets.length > 0) {
+				// One call for all objects: every call collects the lights of
+				// the scene again. The group only lists the objects, they keep
+				// their parents.
+				const group = new THREE.Group();
+				group.children = targets;
+				this.compileForDraw(group, camera, scene, draw);
+				this.compileShadowDepth(group, camera, scene);
+			}
+		});
 		// The contact shadow draws its own passes in the same frame. Its
 		// depth programs vary only with what the scene programs vary with
 		// (batching, instancing, skinning, morphs, attributes), so it needs a
 		// compile only when the scene got a new program. Otherwise every
 		// update would traverse and compile the scene a second time.
 		if (this.livePrograms().some((program) => !before.has(program))) {
-			this._renderingEngine.environmentGeometryManager.contactShadow?.compile();
+			this.withLightsOff(() =>
+				this._renderingEngine.environmentGeometryManager.contactShadow?.compile(),
+			);
 			// The ambient occlusion normal pass draws the objects with its
 			// own material. Its programs vary with what the scene programs
 			// vary with, as above (SS-10519).
@@ -930,8 +970,11 @@ export class RenderingManager implements IManager {
 			const camera = this._compileSliceCamera ?? this._hiddenCamera;
 			const draw = this.sceneDraw();
 			const group = this.listGroup(targets);
-			this.compileForDraw(group, camera, scene, draw);
-			this.compileShadowDepth(group, camera, scene);
+			// SS-10836: the same variants as the frame, see startCompile
+			this.withLightsOff(() => {
+				this.compileForDraw(group, camera, scene, draw);
+				this.compileShadowDepth(group, camera, scene);
+			});
 		}
 		const last = this._compileSlices.length === 0;
 		const first = this._compileSlicesBefore;
@@ -939,7 +982,9 @@ export class RenderingManager implements IManager {
 			this._compileSlicesBefore = null;
 			this._compileSliceCamera = null;
 			if (this.livePrograms().some((program) => !first.has(program))) {
-				this._renderingEngine.environmentGeometryManager.contactShadow?.compile();
+				this.withLightsOff(() =>
+					this._renderingEngine.environmentGeometryManager.contactShadow?.compile(),
+				);
 				if (this.renderPostProcessing())
 					this._postProcessingCompileRequested = true;
 			}
@@ -1017,9 +1062,11 @@ export class RenderingManager implements IManager {
 	/**
 	 * Lets the animation loop wait for the programs created since `before`
 	 * was taken, with the time limit of SS-10786. Those of an earlier
-	 * compile that are still compiling stay in the set, and the wait keeps
-	 * the time it has already run. Without KHR_parallel_shader_compile the
-	 * compile linked them already.
+	 * compile that are still compiling keep waiting with their own time.
+	 * SS-10836: the new programs get a wait of their own and do not inherit
+	 * the time a running wait has used (this supersedes the shared clock of
+	 * SS-10786). Without KHR_parallel_shader_compile the compile linked them
+	 * already.
 	 */
 	private waitForNewPrograms(before: Set<IProgramStatus>): void {
 		const renderer = this._renderingEngine.renderer;
@@ -1031,13 +1078,14 @@ export class RenderingManager implements IManager {
 			);
 		// SS-10786: also false when the driver does not report finished programs
 		if (!canWaitForParallelCompile(renderer)) return;
-		const pending = this._compilingPrograms ?? new Set<IProgramStatus>();
+		const programs = new Set<IProgramStatus>();
 		for (const program of this.livePrograms())
-			if (!before.has(program)) pending.add(program);
-		if (pending.size === 0) return;
-		if (!this._compilingPrograms)
-			this._compileWait = new ParallelCompileWait(renderer);
-		this._compilingPrograms = pending;
+			if (!before.has(program)) programs.add(program);
+		if (programs.size === 0) return;
+		this._compileBatches.push({
+			programs,
+			wait: new ParallelCompileWait(renderer),
+		});
 	}
 
 	/**
@@ -1047,6 +1095,48 @@ export class RenderingManager implements IManager {
 	 */
 	public requestPostProcessingCompile(): void {
 		this._postProcessingCompileRequested = true;
+	}
+
+	/**
+	 * The programs of the still-frame accumulator changed (the output color
+	 * space): the animation loop compiles them again before its next frame.
+	 */
+	public requestAccumulatorCompile(): void {
+		this._accumulatorCompiled = false;
+	}
+
+	/**
+	 * Runs `action` with the light scene hidden when the lights are switched
+	 * off, as the frame draws: a program compiled with the lights visible has
+	 * another key than the one the frame asks for.
+	 */
+	private withLightsOff<T>(action: () => T): T {
+		const hidden = this.hideLights();
+		try {
+			return action();
+		} finally {
+			hidden?.restore();
+		}
+	}
+
+	/**
+	 * Hides the converted light scene while the lights are switched off.
+	 * Returns what is needed to show it again, or null when nothing was hidden.
+	 */
+	private hideLights(): {restore: () => void} | null {
+		if (this._renderingEngine.lights !== false) return null;
+		const lightScene = this._renderingEngine.lightEngine.lightScene;
+		const object = lightScene?.node.convertedObject[
+			this._renderingEngine.id
+		] as THREE.Object3D | undefined;
+		if (!object) return null;
+		const visible = object.visible;
+		object.visible = false;
+		return {
+			restore: () => {
+				object.visible = visible;
+			},
+		};
 	}
 
 	/**
@@ -1096,27 +1186,31 @@ export class RenderingManager implements IManager {
 		}
 
 		const scene = this._renderingEngine.scene;
-		for (const normal of draws.normals) {
-			// The normal draw turns the shadow map off, the gem mask does not.
-			this.compileWithMaterials(
-				this.listGroup(normal.meshes),
-				(object) => normal.meshes.get(object as THREE.Mesh) ?? null,
-				this._hiddenCamera,
-				scene,
-				false,
-			);
-			if (normal.gems.size > 0)
+		// the frame draws the normal pass without the light scene while the
+		// lights are off
+		this.withLightsOff(() => {
+			for (const normal of draws.normals) {
+				// The normal draw turns the shadow map off, the gem mask does not.
 				this.compileWithMaterials(
-					this.listGroup(normal.gems),
-					(object) =>
-						normal.gems.has(object as THREE.Mesh)
-							? normal.gemMaterial
-							: null,
+					this.listGroup(normal.meshes),
+					(object) => normal.meshes.get(object as THREE.Mesh) ?? null,
 					this._hiddenCamera,
 					scene,
-					renderer.shadowMap.enabled,
+					false,
 				);
-		}
+				if (normal.gems.size > 0)
+					this.compileWithMaterials(
+						this.listGroup(normal.gems),
+						(object) =>
+							normal.gems.has(object as THREE.Mesh)
+								? normal.gemMaterial
+								: null,
+						this._hiddenCamera,
+						scene,
+						renderer.shadowMap.enabled,
+					);
+			}
+		});
 
 		for (const target of draws.renderTargets)
 			renderer.initRenderTarget(target);
@@ -1959,6 +2053,12 @@ export class RenderingManager implements IManager {
 
 		this._renderingEngine.evaluateFlagState();
 
+		// The shadow map switch (a renderer type change) changes every lit
+		// program: apply it before the scene update compiles, so that the
+		// update does not compile with the old state and a second compile
+		// follows.
+		this.applyShadowMapEnabled();
+
 		// Scene updates are suspended while a sliced pass is pending: the
 		// pass is not finished and nothing is drawn, as a half-converted
 		// scene must not show. The release of the suspension finishes the
@@ -2070,22 +2170,6 @@ export class RenderingManager implements IManager {
 		this.checkShadowMapRevisions();
 		const states = this.evaluateRenderingState();
 
-		// The post-processing was switched on or off since the last compile,
-		// for example by effects added after the scene update. Every program
-		// depends on it: compile the scene for the draw it now gets.
-		if (this.drawChanged())
-			this.compileVisibleForDraw(this._renderingEngine.scene);
-		else if (
-			this._hiddenEnvironmentNotCompiled.size > 0 ||
-			(this._runningAnimation && this._hiddenNotCompiled.size > 0)
-		)
-			// Scene objects are shown without a scene update only by an
-			// animation: skip the walk over the hidden ones on other frames.
-			this.compileShownEnvironment(
-				this._renderingEngine.scene,
-				this._runningAnimation,
-			);
-
 		// SS-10519: the post-processing chain changed (built, resized, an
 		// option that changes a program, a new camera): compile it before it
 		// is drawn. The passes are built again for a new camera here, not in
@@ -2136,6 +2220,38 @@ export class RenderingManager implements IManager {
 					this._renderingEngine.postProcessingManager.changeEffectPass();
 			}
 		}
+
+		// SS-10836: after the post-processing block above, whose new camera or
+		// passes can switch screen-space defines (programsChanged), and before
+		// the post-processing compile, which a compile here may request.
+		// The post-processing was switched on or off since the last compile,
+		// for example by effects added after the scene update. Every program
+		// depends on it: compile the scene for the draw it now gets.
+		// A full compile requested outside a scene update (a setting that
+		// changes the program keys, such as a preset) is taken here too:
+		// the scene update above consumed it if it ran. The light signature
+		// is refreshed so the next scene update does not compile all again.
+		const fullCompilePending =
+			this._compileAll && !this._firstCompilePending;
+		if (fullCompilePending) {
+			this._compileAll = false;
+			this._lightSignature = this.lightSignature(
+				this._renderingEngine.scene,
+			);
+		}
+		if (fullCompilePending || this.drawChanged())
+			this.compileVisibleForDraw(this._renderingEngine.scene);
+		else if (
+			this._hiddenEnvironmentNotCompiled.size > 0 ||
+			(this._runningAnimation && this._hiddenNotCompiled.size > 0)
+		)
+			// Scene objects are shown without a scene update only by an
+			// animation: skip the walk over the hidden ones on other frames.
+			this.compileShownEnvironment(
+				this._renderingEngine.scene,
+				this._runningAnimation,
+			);
+
 		// SS-10805: one slice of objects per frame. The post-processing is
 		// compiled in the frame after the last slice, before the first visible
 		// frame.
@@ -2151,6 +2267,14 @@ export class RenderingManager implements IManager {
 		const slicesBusy = slicesPending && this._hidden;
 		if (!slicesBusy && this._postProcessingCompileRequested)
 			this.compilePostProcessing();
+
+		// The programs of the still-frame accumulator, before its first frame
+		if (!this._accumulatorCompiled && this.accumulationFrames() > 1) {
+			this._accumulatorCompiled = true;
+			const before = new Set(this.livePrograms());
+			this.accumulator().compile();
+			this.waitForNewPrograms(before);
+		}
 
 		// A draw would wait for programs that are still compiling. Keep the
 		// frame that is on screen (or the logo) until they are ready. The
@@ -2507,21 +2631,8 @@ export class RenderingManager implements IManager {
 		// animation loop - part 11: adjust some scene settings
 		// enable / disable the shadow map
 		this.applyShadowMapEnabled();
-		let threeJsLightObject,
-			oldLightVisibility = true;
 		// enable / disable lights
-		if (this._renderingEngine.lights === false) {
-			const ls = this._renderingEngine.lightEngine.lightScene;
-			if (ls) {
-				threeJsLightObject = ls.node.convertedObject[
-					this._renderingEngine.id
-				] as THREE.Object3D;
-				if (threeJsLightObject) {
-					oldLightVisibility = threeJsLightObject.visible;
-					threeJsLightObject.visible = false;
-				}
-			}
-		}
+		const hiddenLights = this.hideLights();
 
 		// update shadowMap if need
 		if (updateShadowMap) {
@@ -2868,7 +2979,7 @@ export class RenderingManager implements IManager {
 		}
 
 		// reset the visibility of the threeJs light object
-		if (threeJsLightObject) threeJsLightObject.visible = oldLightVisibility;
+		hiddenLights?.restore();
 
 		if (options.notify && this._renderingEngine.postRenderingCallback)
 			this._renderingEngine.postRenderingCallback(
@@ -3302,11 +3413,19 @@ export class RenderingManager implements IManager {
 	 */
 	private forgetPendingCompile(): void {
 		// SS-10805: the programs that are left count as done
-		for (const program of this._compilingPrograms ?? [])
-			this._cycleLinked.add(program);
-		this._compilingPrograms = null;
-		this._compileWait = null;
+		this.countProgramsDone(this._compileBatches);
+		this._compileBatches = [];
 		dropParallelCompileProbe(this._renderingEngine.renderer);
+	}
+
+	/**
+	 * SS-10805: the programs these batches still wait for count as done in
+	 * the shaders progress.
+	 */
+	private countProgramsDone(batches: typeof this._compileBatches): void {
+		for (const batch of batches)
+			for (const program of batch.programs)
+				this._cycleLinked.add(program);
 	}
 
 	/**
@@ -3314,28 +3433,33 @@ export class RenderingManager implements IManager {
 	 * without waiting for the driver. Restarts the rendering once they can.
 	 */
 	private shadersCompiled(): boolean {
-		const programs = this._compilingPrograms;
-		if (!programs) return true;
+		if (this._compileBatches.length === 0) return true;
 
 		const live = this.livePrograms();
-		for (const program of programs) {
-			// a released program has nothing left to wait for
-			if (live.includes(program) && !program.isReady()) {
-				if (this._compileWait && !this._compileWait.expired()) {
-					this._compileSkippedFrame = true;
-					return false;
-				}
-				// SS-10786: the driver does not report the program as ready.
-				// Draw: three.js links what is left on first use.
-				break;
+		const waiting: typeof this._compileBatches = [];
+		for (const batch of this._compileBatches) {
+			for (const program of batch.programs) {
+				// a released program has nothing left to wait for
+				if (!live.includes(program) || program.isReady())
+					batch.programs.delete(program);
 			}
-			programs.delete(program);
+			if (batch.programs.size === 0) continue;
+			// SS-10836: a program keeps the frame while the wait of its own
+			// compile runs. After that (SS-10786: the driver does not report
+			// it as ready) the frame draws and three.js links what is left on
+			// first use.
+			if (!batch.wait.expired()) waiting.push(batch);
+			// SS-10805: the programs that are left (the wait ended) count as
+			// done
+			else this.countProgramsDone([batch]);
+		}
+		if (waiting.length > 0) {
+			this._compileBatches = waiting;
+			this._compileSkippedFrame = true;
+			return false;
 		}
 
-		// SS-10805: the programs that are left (the wait ended) count as done
-		for (const program of programs) this._cycleLinked.add(program);
-		this._compilingPrograms = null;
-		this._compileWait = null;
+		this._compileBatches = [];
 		// Frames were skipped. Draw the next one; render() would also restart
 		// the beauty countdown that may already have run out meanwhile.
 		if (this._compileSkippedFrame) {

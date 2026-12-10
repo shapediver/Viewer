@@ -1344,6 +1344,9 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 
 	public set lights(value: boolean) {
 		this.noteSetting("shadows", this.lights, value);
+		// the programs are compiled with the lights of the draw
+		if (value !== this._lights)
+			this._renderingManager?.requestFullCompile();
 		this._lights = value;
 	}
 
@@ -1411,6 +1414,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 
 	public set outputEncoding(value: TEXTURE_ENCODING) {
 		this.noteSetting("colorManagement", this.outputEncoding, value);
+		const before = this._renderer.outputColorSpace;
 		switch (value) {
 			case TEXTURE_ENCODING.SRGB:
 				this._renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -1419,6 +1423,12 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 			default:
 				this._renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
 				break;
+		}
+		// the output color space is in the key of every program drawn to the canvas
+		if (before !== this._renderer.outputColorSpace) {
+			this._renderingManager?.requestFullCompile();
+			this._renderingManager?.requestPostProcessingCompile();
+			this._renderingManager?.requestAccumulatorCompile();
 		}
 	}
 

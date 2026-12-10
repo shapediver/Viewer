@@ -288,6 +288,42 @@ export class StillFrameAccumulator {
 		return true;
 	}
 
+	/**
+	 * Compiles the two full-screen programs of the accumulator in the state
+	 * they are drawn in (the accumulate program into a render target, the
+	 * output program to the canvas), so the first {@link endFrame} or
+	 * {@link present} does not link them inside the frame. The caller waits
+	 * for the programs. Both are needed in every accumulation mode: with
+	 * "hdr" the canvas is still copied into the mean and {@link present}
+	 * draws it.
+	 */
+	public compile(): void {
+		const renderer = this._renderer;
+		const toneMapping = renderer.toneMapping;
+		const previous = renderer.getRenderTarget();
+		const face = renderer.getActiveCubeFace();
+		const level = renderer.getActiveMipmapLevel();
+		const target = new THREE.WebGLRenderTarget(1, 1, {
+			type: this._targetType,
+			depthBuffer: false,
+			stencilBuffer: false,
+		});
+		renderer.toneMapping = THREE.NoToneMapping;
+		try {
+			this._mesh.material = this._accumulateMaterial;
+			renderer.setRenderTarget(target);
+			renderer.compile(this._mesh, this._camera);
+			this._mesh.material = this._outputMaterial;
+			renderer.setRenderTarget(null);
+			renderer.compile(this._mesh, this._camera);
+		} finally {
+			this._mesh.material = this._accumulateMaterial;
+			renderer.toneMapping = toneMapping;
+			renderer.setRenderTarget(previous, face, level);
+			target.dispose();
+		}
+	}
+
 	/** Starts a new mean with the next frame. */
 	public restart(): void {
 		this._count = 0;

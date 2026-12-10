@@ -1700,7 +1700,8 @@ export class GeometryLoader implements ILoader {
 		);
 		this._gemScene.remove(mesh);
 		mesh.geometry.dispose();
-		mesh.material.dispose();
+		// The shared normal material stays: disposing it would release its
+		// program and every later capture would link it again inside the frame.
 
 		const renderTarget =
 			into?.renderTarget ??
@@ -1806,6 +1807,7 @@ export class GeometryLoader implements ILoader {
 	 * new maps into the gem materials that use the old ones.
 	 */
 	public recaptureGemNormalMaps(): void {
+		let programsChanged = false;
 		for (const key in this._gemSphericalMapsCache) {
 			const entry = this._gemSphericalMapsCache[key];
 			const settings = this.resolveGemCaptureSettings(
@@ -1823,6 +1825,8 @@ export class GeometryLoader implements ILoader {
 					entry.geometry,
 					entry.requestedResolution,
 				);
+			// only the tracing mode switches a define of the gem programs
+			if (planeTracing !== entry.planeTracing) programsChanged = true;
 			const oldTexture = entry.texture;
 			const oldRenderTarget = entry.renderTarget;
 			const newTexture = renderTarget.texture;
@@ -1855,6 +1859,10 @@ export class GeometryLoader implements ILoader {
 			oldRenderTarget.dispose();
 			oldTexture.dispose();
 		}
+		// SS-10836: the map setter switched the tracing define. The new
+		// programs link in the background wait, not in the next frame.
+		if (programsChanged)
+			this._renderingEngine.renderingManager?.requestFullCompile();
 	}
 
 	private createMesh(
