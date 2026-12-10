@@ -479,10 +479,13 @@ export class SceneTreeManager implements IManager {
 							dataChild.userData.SDversion = treeNodeData.version;
 							convertedObject.add(dataChild);
 							// A clone copied the material of another node's
-							// occurrence: show the one of this node.
+							// occurrence: show the one of this node (its
+							// effect or, in the attribute visualization, its
+							// attribute material).
 							if (
 								cloned &&
-								geometryData.effectMaterials.length > 0
+								(geometryData.effectMaterials.length > 0 ||
+									rendererType === RENDERER_TYPE.ATTRIBUTES)
 							)
 								this._renderingEngine.geometryLoader.updateGeometryMaterial(
 									geometryData,
@@ -1619,18 +1622,19 @@ export class SceneTreeManager implements IManager {
 			this._sdtfOverviewItems.clear();
 			this._sdtfOverviewKept = false;
 		}
-		// Leaving the attribute visualization: the attribute materials that no
-		// mesh uses after the swap leave the material cache, as `removeData`
-		// did when the meshes were rebuilt.
+		// In both directions: the source materials that no mesh shows after
+		// the swap leave the material cache, as `removeData` did when the
+		// meshes were rebuilt. A switch back loads them again.
 		const materialLoader = this._renderingEngine.materialLoader;
+		// A pulsing mesh shows a clone: map to the cached material behind it.
+		const shown = (child: THREE.Object3D): THREE.Material => {
+			const source = materialLoader.sourceMaterialOf(
+				(child as THREE.Mesh).material,
+			);
+			return materialLoader.recordFor(source)?.material ?? source;
+		};
 		const leaving = new Set<THREE.Material>();
-		if (!toAttributes)
-			for (const {child} of occurrences)
-				leaving.add(
-					materialLoader.sourceMaterialOf(
-						(child as THREE.Mesh).material,
-					),
-				);
+		for (const {child} of occurrences) leaving.add(shown(child));
 		// The batches write no matrices here and take the marked nodes'
 		// matrices as current.
 		this._renderingEngine.materialBatchManager.refreshMaterials(() => {
@@ -1647,6 +1651,8 @@ export class SceneTreeManager implements IManager {
 				this._renderingEngine.geometryLoader.updateGeometryMaterial(
 					geometry,
 					node,
+					// as in `GeometryLoader.load`, which the full switch went through
+					{forceOpaqueDepth: true},
 				);
 				this._renderingEngine.renderingManager.requestCompile(child);
 			}
@@ -1658,14 +1664,11 @@ export class SceneTreeManager implements IManager {
 		if (!this._deferBatch)
 			this._renderingEngine.materialBatchManager.rebuild();
 		if (leaving.size > 0) {
-			for (const {child} of occurrences)
-				leaving.delete(
-					materialLoader.sourceMaterialOf(
-						(child as THREE.Mesh).material,
-					),
-				);
+			for (const {child} of occurrences) leaving.delete(shown(child));
+			// a material an earlier removal freed already keeps its textures
 			for (const material of leaving)
-				removeSourceMaterial(this._renderingEngine, material);
+				if (materialLoader.isInMaterialCache(material))
+					removeSourceMaterial(this._renderingEngine, material);
 			this._renderingEngine.geometryLoader.sweepPendingGemNormalMaps();
 		}
 

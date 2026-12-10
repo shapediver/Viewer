@@ -19,10 +19,14 @@ import {syntheticGlb} from "../syntheticGlb";
  * batch), every node with an sdTF item. Counted with V8 precise coverage (calls
  * per function, from the bundle's source map), timers and frames held: a window
  * is the work of one switch, including the engine's `updateAttributes` and the
- * viewport's `update()`. Counted per window: all JS calls, `updateNode` and
- * `updateData` of the `SceneTreeManager`, three.js `updateWorldMatrix`, and
- * gl-matrix `mat4.multiply`. The control window (a version bump and a full
- * `updateNodes`) must count them, so zeros are known to be zeros.
+ * viewport's `update()`. Counted per window: all JS calls, `updateNode`,
+ * `updateData` and `swapRendererTypeMaterials` of the `SceneTreeManager`,
+ * `updateGeometryMaterial`, three.js `updateWorldMatrix`, and gl-matrix
+ * `mat4.multiply`. The control window (a version bump and a full
+ * `updateNodes`) must count `updateNode`, `updateData`, `updateWorldMatrix` and
+ * `mat4.multiply`, so those zeros are known to be zeros. A switch window must
+ * count one swap and one material update per node, so the work cannot move
+ * into a timer unnoticed.
  *
  * What is drawn after each switch must equal a full re-conversion (the same
  * switch after a root version bump, which takes the full pass).
@@ -45,6 +49,8 @@ interface Counts {
 	calls: number;
 	updateNode: number;
 	updateData: number;
+	swapRendererTypeMaterials: number;
+	updateGeometryMaterial: number;
 	updateWorldMatrix: number;
 	mat4Multiply: number;
 }
@@ -63,6 +69,8 @@ function countsOf(
 		calls: 0,
 		updateNode: 0,
 		updateData: 0,
+		swapRendererTypeMaterials: 0,
+		updateGeometryMaterial: 0,
 		updateWorldMatrix: 0,
 		mat4Multiply: 0,
 	};
@@ -82,7 +90,14 @@ function countsOf(
 					counts.updateNode += first.count;
 				if (fn.functionName === "updateData")
 					counts.updateData += first.count;
+				if (fn.functionName === "swapRendererTypeMaterials")
+					counts.swapRendererTypeMaterials += first.count;
 			}
+			if (
+				/GeometryLoader\.[jt]s$/.test(source) &&
+				fn.functionName === "updateGeometryMaterial"
+			)
+				counts.updateGeometryMaterial += first.count;
 			if (fn.functionName === "updateWorldMatrix" && pkg === "nm:three")
 				counts.updateWorldMatrix += first.count;
 			if (
@@ -150,6 +165,7 @@ function installTools() {
 			node.addData(
 				new SDV.SDTFItemData("string", `item${index}`, {
 					zone: {typeHint: "string", value: `zone${index % 4}`},
+					load: {typeHint: "double", value: index * 1.25},
 				}),
 			),
 		);
@@ -162,6 +178,14 @@ function installTools() {
 						values: Array.from({length: 4}, (_, i) => `zone${i}`),
 					},
 				],
+				load: [
+					{
+						typeHint: "double",
+						count: nodes.length,
+						min: 0,
+						max: (nodes.length + 5) * 1.25,
+					},
+				],
 			}),
 		);
 		s.nodes = nodes;
@@ -170,8 +194,8 @@ function installTools() {
 	}
 
 	/** N boxes with one material: one static batch. */
-	s.addBoxes = (count: number) => {
-		const material = new SDV.MaterialStandardData({color: "#66cc88"});
+	s.addBoxes = (count: number, given?: any, second?: any) => {
+		const first = given ?? new SDV.MaterialStandardData({color: "#66cc88"});
 		const columns = Math.ceil(Math.sqrt(count));
 		const nodes: any[] = [];
 		for (let i = 0; i < count; i++) {
@@ -181,7 +205,7 @@ function installTools() {
 				[x - 0.6, y - 0.6, 0],
 				[x + 0.6, y + 0.6, 0.8],
 			);
-			geometry.material = material;
+			geometry.material = second && i % 2 === 1 ? second : first;
 			const node = new SDV.TreeNode(`b${i}`);
 			node.addData(geometry);
 			SDV.sceneTree.root.addChild(node);
@@ -189,6 +213,79 @@ function installTools() {
 		}
 		addAttributes(SDV.sceneTree.root, nodes);
 	};
+
+	/** The material of the "textured" and "depth" scenes. */
+	s.material = async (scene: string) => {
+		if (scene === "depth")
+			return new SDV.MaterialStandardData({
+				color: "#66cc88",
+				depthWrite: false,
+				depthTest: false,
+			});
+		const canvas = document.createElement("canvas");
+		canvas.width = 32;
+		canvas.height = 16;
+		const context = canvas.getContext("2d")!;
+		for (let i = 0; i < 32; i += 8) {
+			context.fillStyle = `rgb(${i * 8}, ${255 - i * 8}, 128)`;
+			context.fillRect(i, 0, 8, 16);
+		}
+		const blob: Blob = await new Promise((resolve) =>
+			canvas.toBlob((b) => resolve(b!)),
+		);
+		const element = new Image();
+		const loaded = new Promise((resolve) => (element.onload = resolve));
+		element.src = URL.createObjectURL(blob);
+		await loaded;
+		return new SDV.MaterialStandardData({
+			color: "#66cc88",
+			map: new SDV.MapData(element),
+		});
+	};
+
+	/**
+	 * Every node of zone 0 pulses (it leaves the batch): the cached attribute
+	 * material of that zone is then shown by no mesh but the pulse clones.
+	 */
+	s.startPulse = async () => {
+		s.pulsing = true;
+		s.nodes.forEach((node: any, index: number) => {
+			if (index % 4 !== 0) return;
+			const geometry = node.data.find(
+				(data: any) => data instanceof SDV.GeometryData,
+			);
+			geometry.effectPulses.push({
+				effect: {type: "pulse", color: "#ff0078"},
+				token: "pulse",
+			});
+			node.updateVersion();
+		});
+		probe.viewport.update();
+		await s.settle(3);
+	};
+
+	/** The pulsed mesh: its colour over some frames, and its material type. */
+	s.pulseState = async () => {
+		const colours = new Set<string>();
+		// the harness holds timers and frames: let them run while sampling
+		(window as any).__count.release();
+		for (let i = 0; i < 6; i++) {
+			await new Promise((resolve) => requestAnimationFrame(resolve));
+			await new Promise((resolve) => setTimeout(resolve, 150));
+			colours.add(meshOf(s.nodes[0]).material.color.getHexString());
+		}
+		(window as any).__count.hold();
+		const mesh = meshOf(s.nodes[0]);
+		return {
+			type: mesh.material.type,
+			batched: Boolean(mesh.userData.batchedMesh),
+			colours: colours.size,
+			depth: `${mesh.material.depthWrite}/${mesh.material.depthTest}`,
+		};
+	};
+
+	/** GPU textures that are alive. */
+	s.textures = () => probe.renderer.info.memory.textures;
 
 	/** The nodes of a loaded glb that hold a geometry (GPU-instanced). */
 	s.addGlb = async (href: string) => {
@@ -207,22 +304,85 @@ function installTools() {
 		addAttributes(root, nodes);
 	};
 
-	const meshOf = (node: any) =>
-		node.data.find(
+	/**
+	 * One GeometryData (the first box's) on `count` more nodes, each with its
+	 * own sdTF item (4 zones). GPU instancing is off, so every node keeps its
+	 * own clone of the mesh.
+	 */
+	s.addShared = (count: number) => {
+		const root = SDV.sceneTree.root;
+		const geometry = s.nodes[0].data.find(
+			(data: any) => data instanceof SDV.GeometryData,
+		);
+		const shared: any[] = [];
+		for (let i = 0; i < count; i++) {
+			const node = new SDV.TreeNode(`shared${i}`);
+			node.addData(geometry);
+			node.addData(
+				new SDV.SDTFItemData("string", `shared${i}`, {
+					zone: {typeHint: "string", value: `zone${i % 4}`},
+					load: {
+						typeHint: "double",
+						value: (s.nodes.length + i) * 1.25,
+					},
+				}),
+			);
+			root.addChild(node);
+			shared.push(node);
+		}
+		s.nodes = [...s.nodes, ...shared];
+		root.updateVersion();
+		probe.viewport.update();
+	};
+
+	const firstMesh = (object: any) => {
+		let mesh: any;
+		object?.traverse((child: any) => {
+			if (!mesh && (child.isMesh || child.isLine)) mesh = child;
+		});
+		return mesh;
+	};
+
+	/** The node's own object first: a shared geometry has a clone per node. */
+	const meshOf = (node: any) => {
+		const item = node.data.find(
 			(data: any) =>
 				data.convertedObject?.[probe.viewport.id] !== undefined,
-		).convertedObject[probe.viewport.id];
+		);
+		const own = node.convertedObject?.[probe.viewport.id]?.children.find(
+			(child: any) => child.userData.SDid === item.id,
+		);
+		return firstMesh(own) ?? item.convertedObject[probe.viewport.id];
+	};
 
 	/** What is drawn: the colour of every node's member or instance, and more. */
 	s.drawn = async () => {
 		probe.passes.length = 0;
 		probe.viewport.render();
 		await s.settle(3);
+		// A pending parallel shader compile skips frames: wait for a main pass
+		// that drew something.
+		const drawnPass = () =>
+			probe.passes.filter((pass: any) => pass.main && pass.calls > 0);
+		for (let tries = 0; drawnPass().length === 0 && tries < 100; tries++) {
+			probe.viewport.render();
+			await s.settle(2);
+		}
 		const batches = new Set<any>();
 		const instanced = new Set<any>();
 		const materialTypes = new Set<string>();
-		const colours = s.nodes.map((node: any) => {
+		const maps = new Set<string>();
+		const depth = new Set<string>();
+		const note = (material: any) => {
+			const map = material.map;
+			maps.add(map ? `${map.image?.width}x${map.image?.height}` : "none");
+			depth.add(`${material.depthWrite}/${material.depthTest}`);
+		};
+		const colours = s.nodes.map((node: any, index: number) => {
 			const mesh = meshOf(node);
+			// the pulsing mesh shows a clone of its own
+			if (!(index % 4 === 0 && s.pulsing))
+				note(mesh.userData.batchedMesh?.material ?? mesh.material);
 			if (mesh.isInstancedMesh) {
 				instanced.add(mesh);
 				materialTypes.add(mesh.material.type);
@@ -249,12 +409,14 @@ function installTools() {
 			materialTypes.add(mesh.material.type);
 			return `m${mesh.material.color?.getHexString?.()}`;
 		});
-		const main = probe.passes.filter((pass: any) => pass.main);
+		const main = drawnPass();
 		return {
 			colours,
 			batches: batches.size,
 			instanced: instanced.size,
 			materialTypes: [...materialTypes].sort(),
+			maps: [...maps].sort(),
+			depth: [...depth].sort(),
 			calls: main.length ? main[main.length - 1].calls : null,
 		};
 	};
@@ -274,6 +436,22 @@ function installTools() {
 			visualization: SDVAV.ATTRIBUTE_VISUALIZATION.GREEN_WHITE_RED,
 		},
 	];
+
+	/** One engine call for another attribute, while the type stays. */
+	s.show = async (key: string) => {
+		s.engine.updateAttributes([
+			{
+				key,
+				type:
+					key === "load"
+						? SDV.SDTF_TYPEHINT.DOUBLE
+						: SDV.SDTF_TYPEHINT.STRING,
+				visualization: SDVAV.ATTRIBUTE_VISUALIZATION.GREEN_WHITE_RED,
+			},
+		]);
+		await Promise.resolve();
+		await Promise.resolve();
+	};
 
 	/** "on": the engine, its settings and the type, as an app does. */
 	s.on = async (fresh: boolean) => {
@@ -323,6 +501,18 @@ function installTools() {
 		return {leaked, watched: watched.size};
 	};
 
+	/** A dispose listener on node 0's material: is it disposed? */
+	const tracked = {disposed: false};
+	s.trackMaterialOf = () => {
+		tracked.disposed = false;
+		const mesh = meshOf(s.nodes[0]);
+		mesh.material.addEventListener(
+			"dispose",
+			() => (tracked.disposed = true),
+		);
+	};
+	s.trackedDisposed = () => tracked.disposed;
+
 	s.off = () => {
 		probe.viewport.type = SDV.RENDERER_TYPE.STANDARD;
 		probe.viewport.update();
@@ -334,6 +524,46 @@ function installTools() {
 		if (toAttributes) await s.on(false);
 		else s.off();
 		await s.settle(3);
+	};
+
+	/**
+	 * What the reconvert of SS-10792 does: in the standard type the engine
+	 * gets no attributes, then the settings again, then the type goes back to
+	 * ATTRIBUTES. `full` bumps the root version before each switch.
+	 */
+	s.reconvertLike = async (full: boolean, key = "zone") => {
+		const own = key === "zone" ? attributes : null;
+		const bump = () => {
+			if (full) SDV.sceneTree.root.updateVersion();
+		};
+		bump();
+		probe.viewport.type = SDV.RENDERER_TYPE.STANDARD;
+		s.engine.updateAttributes([]);
+		await Promise.resolve();
+		await Promise.resolve();
+		if (own) {
+			s.engine.updateAttributes(own);
+			await Promise.resolve();
+			await Promise.resolve();
+		} else await s.show(key);
+		probe.viewport.update();
+		await s.settle(2);
+		bump();
+		probe.viewport.type = SDV.RENDERER_TYPE.ATTRIBUTES;
+		probe.viewport.update();
+		await s.settle(3);
+	};
+
+	/** The nodes of the scene tree, the root included. */
+	s.treeSize = () => {
+		let count = 0;
+		const stack = [SDV.sceneTree.root];
+		while (stack.length > 0) {
+			const node = stack.pop();
+			count++;
+			stack.push(...node.children);
+		}
+		return count;
 	};
 
 	s.control = () => {
@@ -357,18 +587,53 @@ async function measure(
 	);
 }
 
+/**
+ * The settle after a switch (held timers and frames released, the render
+ * loop's next update), measured: a cheap swap must not be followed by a full
+ * pass on the next frame.
+ */
+const measureSettle = (page: Page, cdp: CDPSession, origin: string) =>
+	measure(page, cdp, origin, () => (window as any).__s.settle(3));
+
+/**
+ * No node is updated while a switch settles. three.js still updates a few
+ * world matrices of its own per frame (camera, scene): far fewer than one per
+ * node, which a full pass would count.
+ */
+function expectQuiet(name: string, counts: Counts, context: string) {
+	expect(counts.updateNode, `${name} settle: ${context}`).toBe(0);
+	expect(counts.updateData, `${name} settle: ${context}`).toBe(0);
+	expect(counts.mat4Multiply, `${name} settle: ${context}`).toBe(0);
+	expect(counts.updateWorldMatrix, `${name} settle: ${context}`).toBeLessThan(
+		N / 4,
+	);
+}
+
 type Drawn = {
 	colours: string[];
 	batches: number;
 	instanced: number;
 	materialTypes: string[];
+	maps: string[];
+	depth: string[];
 	calls: number | null;
 };
 
-const settleAndDraw = (page: Page): Promise<Drawn> =>
-	page.evaluate(async () => (window as any).__s.drawn());
+const settleAndDraw = async (page: Page): Promise<Drawn> => {
+	const drawn: Drawn = await page.evaluate(async () =>
+		(window as any).__s.drawn(),
+	);
+	// a frame that drew nothing would make two equal states pass vacuously
+	expect(drawn.calls, JSON.stringify(drawn.colours.length)).toBeGreaterThan(
+		0,
+	);
+	return drawn;
+};
 
-async function open(page: Page, scene: "boxes" | "glb") {
+async function open(
+	page: Page,
+	scene: "boxes" | "glb" | "shared" | "textured" | "depth",
+) {
 	const body = syntheticGlb({
 		meshes: 2,
 		instancesPerMesh: 10,
@@ -399,8 +664,24 @@ async function open(page: Page, scene: "boxes" | "glb") {
 		async ({scene, count, href}) => {
 			const s = (window as any).__s;
 			const probe = (window as any).__probe;
-			if (scene === "boxes") s.addBoxes(count);
-			else await s.addGlb(href);
+			if (scene === "glb") await s.addGlb(href);
+			else {
+				if (scene === "shared")
+					probe.viewport.gpuInstancing.enabled = false;
+				s.addBoxes(
+					count,
+					scene === "textured" || scene === "depth"
+						? await s.material(scene)
+						: undefined,
+					// a colour variant that writes depth
+					scene === "depth"
+						? new (window as any).SDV.MaterialStandardData({
+								color: "#cc6688",
+							})
+						: undefined,
+				);
+				if (scene === "shared") s.addShared(6);
+			}
 			probe.viewport.show = true;
 			(window as any).__count.hold();
 			await s.settle(3);
@@ -424,12 +705,12 @@ test("SS-10801 renderer type switch on static batches", async ({page}) => {
 		(a) => (window as any).__s.on(a),
 		true,
 	);
-	await page.evaluate(() => (window as any).__s.settle(3));
+	const settleOn = await measureSettle(page, cdp, origin);
 	const drawnOn = await settleAndDraw(page);
 	const off = await measure(page, cdp, origin, () =>
 		(window as any).__s.off(),
 	);
-	await page.evaluate(() => (window as any).__s.settle(3));
+	const settleOff = await measureSettle(page, cdp, origin);
 	const drawnOff = await settleAndDraw(page);
 	const onAgain = await measure(
 		page,
@@ -438,7 +719,7 @@ test("SS-10801 renderer type switch on static batches", async ({page}) => {
 		(a) => (window as any).__s.on(a),
 		false,
 	);
-	await page.evaluate(() => (window as any).__s.settle(3));
+	const settleOnAgain = await measureSettle(page, cdp, origin);
 	const drawnOnAgain = await settleAndDraw(page);
 	const control = await measure(page, cdp, origin, () =>
 		(window as any).__s.control(),
@@ -455,6 +736,9 @@ test("SS-10801 renderer type switch on static batches", async ({page}) => {
 		on,
 		off,
 		onAgain,
+		settleOn,
+		settleOff,
+		settleOnAgain,
 		control,
 		start: {...start, colours: new Set(start.colours).size},
 		drawnOn: {...drawnOn, colours: new Set(drawnOn.colours).size},
@@ -466,6 +750,8 @@ test("SS-10801 renderer type switch on static batches", async ({page}) => {
 	// world matrices.
 	expect(control.updateNode, context).toBeGreaterThan(0);
 	expect(control.updateWorldMatrix, context).toBeGreaterThan(0);
+	expect(control.updateData, context).toBeGreaterThan(0);
+	expect(control.mat4Multiply, context).toBeGreaterThan(0);
 
 	// The spec: at most N node updates per switch (it was 2N). The batch
 	// members only swap their materials, so no node is updated at all and no
@@ -475,7 +761,19 @@ test("SS-10801 renderer type switch on static batches", async ({page}) => {
 		expect(counts.updateNode, `${name}: ${context}`).toBe(0);
 		expect(counts.updateData, `${name}: ${context}`).toBe(0);
 		expect(counts.updateWorldMatrix, `${name}: ${context}`).toBe(0);
+		expect(counts.mat4Multiply, `${name}: ${context}`).toBe(0);
+		// the work happened: one swap, one material update per node (a swap
+		// moved into a timer would count zero here)
+		expect(counts.swapRendererTypeMaterials, `${name}: ${context}`).toBe(1);
+		expect(
+			counts.updateGeometryMaterial,
+			`${name}: ${context}`,
+		).toBeGreaterThanOrEqual(N);
 	}
+
+	expectQuiet("on", settleOn, context);
+	expectQuiet("off", settleOff, context);
+	expectQuiet("onAgain", settleOnAgain, context);
 
 	// Before: the standard material, one batch, every member the one colour.
 	expect(start.batches, context).toBe(1);
@@ -527,19 +825,43 @@ test("SS-10801 renderer type switch on GPU-instanced meshes", async ({
 	page,
 }) => {
 	test.setTimeout(300_000);
-	const {nodes} = await open(page, "glb");
+	const {origin, cdp, nodes} = await open(page, "glb");
 	expect(nodes).toBe(20);
-	// The instanced meshes take the full pass by design: only what is drawn
-	// is asserted.
+	// The instanced meshes take the full pass by design, but a node is updated
+	// once (the early return in `updateAttributeVisualization`): one update per
+	// node of the tree.
 	const start = await settleAndDraw(page);
 	expect(start.instanced).toBeGreaterThan(0);
-	await page.evaluate(() => (window as any).__s.on(true));
+	const treeSize: number = await page.evaluate(() =>
+		(window as any).__s.treeSize(),
+	);
+	const on = await measure(
+		page,
+		cdp,
+		origin,
+		(a) => (window as any).__s.on(a),
+		true,
+	);
 	await page.evaluate(() => (window as any).__s.settle(3));
 	const drawnOn = await settleAndDraw(page);
-	await page.evaluate(() => (window as any).__s.off());
+	const off = await measure(page, cdp, origin, () =>
+		(window as any).__s.off(),
+	);
 	await page.evaluate(() => (window as any).__s.settle(3));
 	const drawnOff = await settleAndDraw(page);
-	const context = JSON.stringify({start, drawnOn, drawnOff});
+	const context = JSON.stringify({
+		treeSize,
+		on,
+		off,
+		start,
+		drawnOn,
+		drawnOff,
+	});
+	console.log(context);
+	for (const [name, counts] of Object.entries({on, off})) {
+		expect(counts.updateNode, `${name}: ${context}`).toBeGreaterThan(0);
+		expect(counts.updateNode, `${name}: ${context}`).toBe(treeSize);
+	}
 	// The instances show their zone colours (4 zones, same as the nodes) as
 	// instance colours, and go back to one colour.
 	expect(drawnOn.instanced, context).toBe(start.instanced);
@@ -549,4 +871,322 @@ test("SS-10801 renderer type switch on GPU-instanced meshes", async ({
 		context,
 	).toBe(true);
 	expect(drawnOff, context).toEqual(start);
+});
+
+test("SS-10801 one geometry on several nodes", async ({page}) => {
+	test.setTimeout(300_000);
+	const {origin, cdp, nodes} = await open(page, "shared");
+	expect(nodes).toBe(N + 6);
+	const run = (fn: string, arg?: any) =>
+		measure(
+			page,
+			cdp,
+			origin,
+			({fn, arg}) => (window as any).__s[fn](arg),
+			{fn, arg},
+		);
+	const settleAndDrawNow = async () => {
+		const settle = await measureSettle(page, cdp, origin);
+		return {settle, drawn: await settleAndDraw(page)};
+	};
+
+	const start = await settleAndDraw(page);
+	const on = await measure(
+		page,
+		cdp,
+		origin,
+		(a) => (window as any).__s.on(a),
+		true,
+	);
+	const {settle: settleOn, drawn: drawnOn} = await settleAndDrawNow();
+	const off = await run("off");
+	const {settle: settleOff, drawn: drawnOff} = await settleAndDrawNow();
+	const onAgain = await measure(
+		page,
+		cdp,
+		origin,
+		(a) => (window as any).__s.on(a),
+		false,
+	);
+	const {settle: settleOnAgain, drawn: drawnOnAgain} =
+		await settleAndDrawNow();
+	// the reconvert order, cheap
+	const reconvert = await measure(page, cdp, origin, () =>
+		(window as any).__s.reconvertLike(false),
+	);
+	const drawnReconvert = await settleAndDraw(page);
+
+	// the same through the full pass
+	await page.evaluate(() => (window as any).__s.full(false));
+	const fullOff = await settleAndDraw(page);
+	await page.evaluate(() => (window as any).__s.full(true));
+	const fullOn = await settleAndDraw(page);
+	await page.evaluate(() => (window as any).__s.reconvertLike(true));
+	const fullReconvert = await settleAndDraw(page);
+
+	const context = JSON.stringify({
+		on,
+		off,
+		onAgain,
+		reconvert,
+		settleOn,
+		settleOff,
+		settleOnAgain,
+		start: {...start, colours: [...new Set(start.colours)]},
+		drawnOn: {...drawnOn, colours: [...new Set(drawnOn.colours)]},
+		sharedOn: drawnOn.colours.slice(N),
+		sharedFullOn: fullOn.colours.slice(N),
+		sharedReconvert: drawnReconvert.colours.slice(N),
+		sharedFullReconvert: fullReconvert.colours.slice(N),
+	});
+	console.log(context);
+
+	for (const [name, counts] of Object.entries({on, off, onAgain})) {
+		expect(counts.updateNode, `${name}: ${context}`).toBe(0);
+		expect(counts.swapRendererTypeMaterials, `${name}: ${context}`).toBe(1);
+		expect(
+			counts.updateGeometryMaterial,
+			`${name}: ${context}`,
+		).toBeGreaterThanOrEqual(N + 6);
+	}
+	expectQuiet("on", settleOn, context);
+	expectQuiet("off", settleOff, context);
+	expectQuiet("onAgain", settleOnAgain, context);
+	// (The reconvert order is not cheap: the engine's `updateAttributes` is a
+	// change of the tree, so it takes the full pass.)
+	// Every shared node shows the colour of its own zone.
+	expect(new Set(drawnOn.colours.slice(N)).size, context).toBe(4);
+	expect(drawnOnAgain, context).toEqual(drawnOn);
+	expect(drawnOff, context).toEqual(start);
+	// Node by node: the cheap switches draw what the full pass draws.
+	expect(drawnOff.colours, context).toEqual(fullOff.colours);
+	expect(drawnOn.colours, context).toEqual(fullOn.colours);
+	expect(drawnReconvert.colours, context).toEqual(fullReconvert.colours);
+	expect(drawnReconvert.colours, context).toEqual(fullOn.colours);
+	expect(drawnOn, context).toEqual(fullOn);
+	expect(drawnReconvert, context).toEqual(fullReconvert);
+});
+
+test("SS-10801 attribute change with one geometry on several nodes", async ({
+	page,
+}) => {
+	test.setTimeout(300_000);
+	const {nodes} = await open(page, "shared");
+	expect(nodes).toBe(N + 6);
+	await page.evaluate(() => (window as any).__s.on(true));
+	const drawnZone = await (async () => {
+		await page.evaluate(() => (window as any).__s.settle(3));
+		return settleAndDraw(page);
+	})();
+	// the attribute changes after a full re-conversion (as in SS-10792)
+	await page.evaluate(() => (window as any).__s.reconvertLike(true, "load"));
+	const drawnLoad = await settleAndDraw(page);
+	await page.evaluate(async () => {
+		const s = (window as any).__s;
+		await s.show("zone");
+		await s.settle(3);
+	});
+	const drawnZoneAgain = await settleAndDraw(page);
+	const context = JSON.stringify({
+		zone: drawnZone.colours.slice(N),
+		load: drawnLoad.colours.slice(N),
+		zoneAgain: drawnZoneAgain.colours.slice(N),
+	});
+	expect(new Set(drawnZone.colours.slice(N)).size, context).toBe(4);
+	expect(drawnLoad.colours, context).not.toEqual(drawnZone.colours);
+	// back to the zones: node by node what was drawn the first time
+	expect(drawnZoneAgain.colours, context).toEqual(drawnZone.colours);
+});
+
+/** on, off, on, off: what is drawn after each "off" (and more per call). */
+async function twoRounds<T>(
+	page: Page,
+	extra: () => Promise<T> | T = () => undefined as T,
+	freshFirst = true,
+) {
+	const offs: {drawn: Drawn; extra: T}[] = [];
+	for (let round = 0; round < 2; round++) {
+		await page.evaluate(
+			async (fresh) => {
+				const s = (window as any).__s;
+				await s.on(fresh);
+				await s.settle(3);
+				s.watch();
+			},
+			round === 0 && freshFirst,
+		);
+		await page.evaluate(async () => {
+			const s = (window as any).__s;
+			s.off();
+			await s.settle(3);
+		});
+		offs.push({drawn: await settleAndDraw(page), extra: await extra()});
+	}
+	return offs;
+}
+
+test("SS-10801 a textured material comes back with its texture", async ({
+	page,
+}) => {
+	test.setTimeout(300_000);
+	await open(page, "textured");
+	const textures = () => page.evaluate(() => (window as any).__s.textures());
+	const start = await settleAndDraw(page);
+	const startTextures = await textures();
+	await page.evaluate(() => (window as any).__s.baseline());
+	// the standard material leaves the material cache when the switch to the
+	// attribute visualization leaves no mesh showing it (both directions)
+	await page.evaluate(async () => {
+		const s = (window as any).__s;
+		s.trackMaterialOf();
+		await s.on(true);
+		await s.settle(3);
+	});
+	const standardDisposedOnLeaving = await page.evaluate(() =>
+		(window as any).__s.trackedDisposed(),
+	);
+	await page.evaluate(async () => {
+		const s = (window as any).__s;
+		s.off();
+		await s.settle(3);
+	});
+	const offs = await twoRounds(page, textures, false);
+	const leaks = await page.evaluate(() => (window as any).__s.leaked());
+	await page.evaluate(() => (window as any).__s.full(false));
+	const fullOff = await settleAndDraw(page);
+	const fullTextures = await textures();
+	const context = JSON.stringify({
+		start,
+		standardDisposedOnLeaving,
+		offs,
+		fullOff,
+		startTextures,
+		leaks,
+	});
+	expect(start.maps, context).toHaveLength(1);
+	expect(start.maps[0], context).toBe("32x16");
+	expect(start.batches, context).toBe(1);
+	expect(standardDisposedOnLeaving, context).toBe(true);
+	for (const {drawn, extra} of offs) {
+		expect(drawn, context).toEqual(start);
+		expect(drawn, context).toEqual(fullOff);
+		// no texture is left behind or lost
+		expect(extra, context).toBe(startTextures);
+	}
+	expect(fullTextures, context).toBe(startTextures);
+	expect(leaks.watched, context).toBeGreaterThan(0);
+	expect(leaks.leaked, context).toBe(0);
+});
+
+test("SS-10801 a pulsing mesh through the renderer type switch", async ({
+	page,
+}) => {
+	test.setTimeout(300_000);
+	await open(page, "boxes");
+	// The pulse starts while the attribute visualization is on: the pulsing
+	// mesh shows a clone, the cached attribute material is in no mesh but
+	// is watched, and must go when the type switches back.
+	const disposedWhilePulsing = await page.evaluate(async () => {
+		const s = (window as any).__s;
+		s.baseline();
+		await s.on(true);
+		await s.settle(3);
+		s.watch();
+		// the cached attribute material of zone 0, shown by no mesh once the
+		// pulse clones it
+		s.trackMaterialOf();
+		await s.startPulse();
+		s.watch();
+		return s.trackedDisposed();
+	});
+	const startPulse = await page.evaluate(() =>
+		(window as any).__s.pulseState(),
+	);
+	const offs = await twoRounds(
+		page,
+		() => page.evaluate(() => (window as any).__s.pulseState()),
+		false,
+	);
+	const leaks = await page.evaluate(() => (window as any).__s.leaked());
+	const attributeMaterialDisposed = await page.evaluate(() =>
+		(window as any).__s.trackedDisposed(),
+	);
+	await page.evaluate(() => (window as any).__s.full(false));
+	const fullOff = await settleAndDraw(page);
+	const fullPulse = await page.evaluate(() =>
+		(window as any).__s.pulseState(),
+	);
+	const context = JSON.stringify({
+		offs,
+		fullOff,
+		startPulse,
+		fullPulse,
+		leaks,
+		attributeMaterialDisposed,
+		disposedWhilePulsing,
+	});
+	// the pulsing mesh left the batch, the others stayed
+	expect(startPulse.batched, context).toBe(false);
+	expect(startPulse.colours, context).toBeGreaterThan(1);
+	expect(fullOff.batches, context).toBe(1);
+	for (const {drawn, extra} of offs) {
+		// the colour of the pulsing node changes with time: the rest must match
+		const rest = (colours: string[]) =>
+			colours.filter((_, i) => i % 4 !== 0);
+		expect({...drawn, colours: rest(drawn.colours)}, context).toEqual({
+			...fullOff,
+			colours: rest(fullOff.colours),
+		});
+		// still pulsing, as after the full pass
+		expect(extra.batched, context).toBe(false);
+		expect(extra.type, context).toBe(fullPulse.type);
+		expect(extra.colours, context).toBeGreaterThan(1);
+	}
+	// no material is left over: the pulse clones and the freed ones are gone
+	expect(leaks.watched, context).toBeGreaterThan(0);
+	expect(leaks.leaked, context).toBe(0);
+	// the cached material behind the pulse clone left the cache with the
+	// switch, not before
+	expect(disposedWhilePulsing, context).toBe(false);
+	expect(attributeMaterialDisposed, context).toBe(true);
+});
+
+test("SS-10801 depth flags of a material come back as after the load", async ({
+	page,
+}) => {
+	test.setTimeout(300_000);
+	await open(page, "depth");
+	const start = await settleAndDraw(page);
+	// one pulsing node (zone 0): its clone is made with the flags of the swap
+	await page.evaluate(() => (window as any).__s.startPulse());
+	const offs = await twoRounds(page, () =>
+		page.evaluate(() => (window as any).__s.pulseState()),
+	);
+	await page.evaluate(() => (window as any).__s.full(false));
+	const fullOff = await settleAndDraw(page);
+	const fullPulse = await page.evaluate(() =>
+		(window as any).__s.pulseState(),
+	);
+	const context = JSON.stringify({start, offs, fullOff, fullPulse});
+	// `load` draws a solid material with depth write and test on
+	expect(fullOff.depth, context).toEqual(["true/true"]);
+	expect(fullPulse.depth, context).toBe("true/true");
+	// the depth-off material and its colour variant that writes depth share
+	// one batch, as after the full pass
+	expect(fullOff.batches, context).toBe(1);
+	for (const {drawn, extra} of offs) {
+		expect(drawn.depth, context).toEqual(fullOff.depth);
+		expect(drawn.batches, context).toBe(fullOff.batches);
+		expect(drawn.calls, context).toBe(fullOff.calls);
+		// the colour of the pulsing node changes with time: the rest must match
+		const rest = (colours: string[]) =>
+			colours.filter((_, i) => i % 4 !== 0);
+		expect({...drawn, colours: rest(drawn.colours)}, context).toEqual({
+			...fullOff,
+			colours: rest(fullOff.colours),
+		});
+		// the pulse clone was made from the material with the flags of the load
+		expect(extra.batched, context).toBe(false);
+		expect(extra.depth, context).toBe("true/true");
+	}
 });

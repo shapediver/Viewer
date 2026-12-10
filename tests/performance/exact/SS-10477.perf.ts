@@ -695,6 +695,12 @@ test("SS-10477 a standard update does not collect the sdTF overview", async ({
 			nodes.a[1].updateVersion();
 			perf.viewport.update();
 			const standard = calls;
+			// A type switch with an unchanged tree only swaps the materials
+			// (SS-10801). It does collect the overview, with
+			// `collectSDTFOverview` (its own walk, no `traverseData`), so this
+			// spy does not see it: the root version bump makes it the full
+			// pass, which reads the overview with `traverseData`.
+			SDV.sceneTree.root.updateVersion();
 			perf.viewport.type = SDV.RENDERER_TYPE.ATTRIBUTES;
 			perf.viewport.update();
 			return {standard, attributes: calls - standard};

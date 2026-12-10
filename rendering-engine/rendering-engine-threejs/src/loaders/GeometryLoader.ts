@@ -862,10 +862,13 @@ export class GeometryLoader implements ILoader {
 	 * @param node The node whose occurrence of the geometry changed. Without
 	 * it, every occurrence is updated and only effects that were pushed
 	 * without a node are shown.
+	 * @param options `forceOpaqueDepth`: a solid mesh without morph targets
+	 * gets depth write and test on, as `load` does. Not for GPU instances.
 	 */
 	public updateGeometryMaterial(
 		geometry: GeometryData,
 		node?: ITreeNode,
+		options?: {forceOpaqueDepth?: boolean},
 	): void {
 		const occurrenceKey = node ? `${node.id}:${geometry.id}` : undefined;
 		const effectMaterial = geometry.effectMaterialFor(node?.id);
@@ -1061,6 +1064,16 @@ export class GeometryLoader implements ILoader {
 			materialSettings,
 			gemShapeKey,
 		);
+		// as in `load`, before the material is applied, cloned for a pulse and
+		// keyed by the batch manager
+		if (
+			options?.forceOpaqueDepth &&
+			!hasMorphTargets &&
+			!material.transparent
+		) {
+			material.depthWrite = true;
+			material.depthTest = true;
+		}
 
 		const allObjects = this._geometryObjects.get(geometry) ?? [cached.obj];
 		// One GeometryData can sit under several nodes. The material change

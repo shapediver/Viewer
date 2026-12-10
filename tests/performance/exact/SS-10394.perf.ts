@@ -311,7 +311,7 @@ test("SS-10394 an animation updates the bounding boxes of unchanged ancestors", 
 	expect(result.root).toBeCloseTo(105, 3);
 });
 
-test("SS-10394 renderer type and instancing switches update every node", async ({
+test("SS-10394 instancing switches update every node, type switches update none", async ({
 	page,
 }) => {
 	await open(page);
@@ -321,10 +321,30 @@ test("SS-10394 renderer type and instancing switches update every node", async (
 		const SDV = (window as any).SDV;
 		await perf.create({shadows: false});
 		const tree = perf.branches();
+		// The material every leaf shows (its batch's material for a batch
+		// member): 0 updated nodes would also result if a switch did nothing.
+		const shown = () =>
+			[
+				...new Set(
+					tree.leaves.flat().map((leaf: any) => {
+						const mesh =
+							leaf.data[0].convertedObject[perf.viewport.id];
+						const batch = mesh.userData.batchedMesh;
+						const material = batch?.material ?? mesh.material;
+						const color = material.color.clone();
+						if (batch)
+							batch.getColorAt(mesh.userData.batchId, color);
+						return `${material.type}/${color.getHexString()}`;
+					}),
+				),
+			].sort();
+		tree.updated();
+		const shownStandard = shown();
 
 		perf.viewport.type = SDV.RENDERER_TYPE.ATTRIBUTES;
 		perf.viewport.update();
 		const toAttributes = tree.updated().length;
+		const shownAttributes = shown();
 
 		// In the attribute visualization an update goes only through the
 		// changed branch, as in the standard renderer (SS-10564).
@@ -335,6 +355,7 @@ test("SS-10394 renderer type and instancing switches update every node", async (
 		perf.viewport.type = SDV.RENDERER_TYPE.STANDARD;
 		perf.viewport.update();
 		const toStandard = tree.updated().length;
+		const shownStandardAgain = shown();
 
 		perf.viewport.gpuInstancing.enabled =
 			!perf.viewport.gpuInstancing.enabled;
@@ -357,6 +378,9 @@ test("SS-10394 renderer type and instancing switches update every node", async (
 			toAttributes,
 			inAttributes,
 			toStandard,
+			shownStandard,
+			shownAttributes,
+			shownStandardAgain,
 			instancing,
 			explicit,
 			explicitTransformation,
@@ -364,13 +388,49 @@ test("SS-10394 renderer type and instancing switches update every node", async (
 			topMaxX: tree.maxX(tree.top),
 		};
 	});
-	expect(result.toAttributes).toBe(73);
+	// A renderer type switch with an unchanged tree only swaps the materials
+	// and updates no node (SS-10801).
+	expect(result.toAttributes).toBe(0);
 	// The leaf and its two ancestors (73 before SS-10564).
 	expect(result.inAttributes).toBe(3);
-	expect(result.toStandard).toBe(73);
+	expect(result.toStandard).toBe(0);
+	// The switches did something: the attribute material, then the standard
+	// one again.
+	expect(result.shownStandard).toHaveLength(1);
+	expect(result.shownAttributes).toHaveLength(1);
+	expect(result.shownAttributes).not.toEqual(result.shownStandard);
+	expect(result.shownStandardAgain).toEqual(result.shownStandard);
 	expect(result.instancing).toBe(73);
 	expect(result.explicit).toBe(9);
 	expect(result.explicitTransformation).toBe(73);
 	expect(result.restored).toBe(73);
 	expect(result.topMaxX).toBeCloseTo(15, 4);
+});
+
+test("SS-10394 a type switch after a root version bump updates every node once", async ({
+	page,
+}) => {
+	await open(page);
+	await page.evaluate(installBranches);
+	const result = await page.evaluate(async () => {
+		const perf = (window as any).__perf;
+		const SDV = (window as any).SDV;
+		await perf.create({shadows: false});
+		const tree = perf.branches();
+		tree.updated();
+
+		// A forced full pass is not the cheap swap: every node, once.
+		SDV.sceneTree.root.updateVersion();
+		perf.viewport.type = SDV.RENDERER_TYPE.ATTRIBUTES;
+		perf.viewport.update();
+		const toAttributes = tree.updated().length;
+
+		SDV.sceneTree.root.updateVersion();
+		perf.viewport.type = SDV.RENDERER_TYPE.STANDARD;
+		perf.viewport.update();
+		const toStandard = tree.updated().length;
+		return {toAttributes, toStandard};
+	});
+	expect(result.toAttributes).toBe(73);
+	expect(result.toStandard).toBe(73);
 });
