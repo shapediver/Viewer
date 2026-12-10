@@ -39,17 +39,22 @@ const transparentCmp: Cmp = (a, b) => {
 	return a.id - b.id;
 };
 
+/** Calls of the default comparators of the fake lists. */
+const calls = {o: 0, t: 0};
+const countedOpaque: Cmp = (a, b) => (calls.o++, opaqueCmp(a, b));
+const countedTransparent: Cmp = (a, b) => (calls.t++, transparentCmp(a, b));
+
 /** WebGLRenderList.sort of three.js 0.184. */
 const makeList = () => ({
 	opaque: [] as Item[],
 	transmissive: [] as Item[],
 	transparent: [] as Item[],
 	sort(o?: Cmp | null, t?: Cmp | null) {
-		if (this.opaque.length > 1) this.opaque.sort(o || opaqueCmp);
+		if (this.opaque.length > 1) this.opaque.sort(o || countedOpaque);
 		if (this.transmissive.length > 1)
-			this.transmissive.sort(t || transparentCmp);
+			this.transmissive.sort(t || countedTransparent);
 		if (this.transparent.length > 1)
-			this.transparent.sort(t || transparentCmp);
+			this.transparent.sort(t || countedTransparent);
 	},
 });
 type List = ReturnType<typeof makeList>;
@@ -72,15 +77,12 @@ const makeRenderer = () => {
 	};
 };
 
-/** Sorts the list with counting comparators; returns the calls per list. */
+/** Sorts the list; returns the calls of the default comparators. */
 const countingSort = (list: List) => {
-	let o = 0;
-	let t = 0;
-	list.sort(
-		(a, b) => (o++, opaqueCmp(a, b)),
-		(a, b) => (t++, transparentCmp(a, b)),
-	);
-	return {o, t};
+	calls.o = 0;
+	calls.t = 0;
+	list.sort();
+	return {...calls};
 };
 
 /** Deterministic random numbers. */
@@ -370,6 +372,29 @@ describe("installSeededRenderListSort", () => {
 				expect(count.o).toBe(99);
 				expect(count.t).toBe(99);
 			}
+		}
+	});
+
+	it("keeps the traversal order of ties of a custom comparator", () => {
+		const rand = rng(13);
+		const renderer = makeRenderer();
+		installSeededRenderListSort(renderer);
+		const list = renderer.renderLists.get({}, 0);
+		const entries = Array.from({length: 60}, (_, i) =>
+			makeObject([materials[0]], i, i % 3),
+		);
+		// ties every object with the same renderOrder
+		const byRenderOrder: Cmp = (a, b) => a.renderOrder - b.renderOrder;
+		for (let frame = 0; frame < 4; frame++) {
+			setList(list.opaque, shuffle(entries, rand));
+			setList(list.transparent, shuffle(entries, rand));
+			const expected = {
+				opaque: [...list.opaque].sort(byRenderOrder),
+				transparent: [...list.transparent].sort(byRenderOrder),
+			};
+			list.sort(byRenderOrder, byRenderOrder);
+			expect(list.opaque).toEqual(expected.opaque);
+			expect(list.transparent).toEqual(expected.transparent);
 		}
 	});
 
