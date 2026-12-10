@@ -139,7 +139,8 @@ export class LoadingProgressManager {
 
 	/**
 	 * Set the absolute counts of a phase that is tracked in the viewport.
-	 * SS-10804 / SS-10805 will set CONVERSION / SHADERS here. Whoever does
+	 * `RenderingEngine.updateInSlices` sets CONVERSION here (SS-10804);
+	 * SS-10805 will set SHADERS. Whoever does
 	 * must remove the `addWork` counts of that phase (the shaders ones are in
 	 * `RenderingManager`), or the phase counts twice.
 	 */

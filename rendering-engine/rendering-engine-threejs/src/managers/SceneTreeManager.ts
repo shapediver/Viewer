@@ -65,10 +65,18 @@ import {
 } from "./sceneTree/SDTFUtils";
 import {assignEnvironmentMapForThreeJsDataObject} from "./sceneTree/ThreeJsDataUtils";
 import {WorldMatrixMemo} from "./sceneTree/WorldMatrixMemo";
+import {yieldToEventLoop} from "./sceneTree/yieldToEventLoop";
 
 /** Scratch matrices of `shouldUseGpuInstancing`. */
 const INSTANCING_MATRIX = new THREE.Matrix4();
 const INSTANCING_OFFSET = new THREE.Matrix4();
+// Nodes converted between two yields of a sliced pass.
+const NODES_PER_SLICE = 200;
+
+/** Runs a generator to its end. */
+function drain(gen: Generator<void, void, undefined>): void {
+	while (!gen.next().done);
+}
 
 export class SceneTreeManager implements IManager {
 	private readonly _eventEngine: EventEngine = EventEngine.instance;
@@ -132,6 +140,18 @@ export class SceneTreeManager implements IManager {
 	private _passRan = false;
 	// One of them went through the whole tree, so the sets say nothing.
 	private _fullPass = false;
+	// A sliced first pass (`updateSceneTreeInSlices`): the slice counters and
+	// the suspended generator. `_passStepping`: the generator runs right now.
+	private _slice?: {remaining: number; done: number; total: number};
+	private _pendingPass?: Generator<void, void, undefined>;
+	private _pendingPassSettled?: Promise<void>;
+	private _passStepping = false;
+	// The error of a pass that another entry finished (`finishSlicedPass`),
+	// for the call that started the pass to throw when it resumes.
+	private readonly _failedPasses = new WeakMap<
+		Generator<void, void, undefined>,
+		{error: unknown}
+	>();
 
 	constructor(private readonly _renderingEngine: RenderingEngine) {
 		// the id of the viewport does not change; read once for the hot paths
@@ -272,6 +292,9 @@ export class SceneTreeManager implements IManager {
 
 	/** Removes the event listener, on close of the viewport. */
 	public dispose(): void {
+		this._pendingPass?.return();
+		this._pendingPass = undefined;
+		this._slice = undefined;
 		if (this._sdtfLoadedToken === undefined) return;
 		this._eventEngine.removeListener(this._sdtfLoadedToken);
 		this._sdtfLoadedToken = undefined;
@@ -632,6 +655,25 @@ export class SceneTreeManager implements IManager {
 		filter: UpdateFilter = {transformationOnly: false},
 		visibleInHierarchy: boolean = true,
 	) {
+		this.finishSlicedPass();
+		drain(this.visitNode(treeNode, obj, filter, visibleInHierarchy));
+	}
+
+	/**
+	 * The body of `updateNode` as a generator: it yields once a slice of nodes
+	 * is used up (`_slice`), and never when no slice is set.
+	 */
+	private *visitNode(
+		treeNode: ITreeNode,
+		obj: THREE.Object3D | undefined,
+		filter: UpdateFilter,
+		visibleInHierarchy: boolean,
+	): Generator<void, void, undefined> {
+		const slice = this._slice;
+		if (slice) {
+			if (--slice.remaining <= 0) yield;
+			slice.done++;
+		}
 		// Resolve the converted object if not provided
 		if (obj === undefined) {
 			obj = this.resolveConvertedObject(
@@ -722,7 +764,7 @@ export class SceneTreeManager implements IManager {
 					const child = treeNodeChild.convertedObject[
 						this._viewportId
 					] as SDObject | undefined;
-					this.processChildTreeNode(
+					yield* this.processChild(
 						treeNodeChild,
 						convertedObject,
 						child?.parent === convertedObject ? child : undefined,
@@ -916,7 +958,7 @@ export class SceneTreeManager implements IManager {
 			if (dirty) this._dirtyDepth++;
 			try {
 				if (logged) {
-					this.updateLoggedChildren(
+					yield* this.updateLoggedChildren(
 						treeNode,
 						convertedObject,
 						logged,
@@ -932,14 +974,22 @@ export class SceneTreeManager implements IManager {
 				} else {
 					// Rebuilt from the children below.
 					convertedObject.SDflaggedChildren = undefined;
-					const nodeChildren = treeNode.children;
+					// A sliced pass can yield in this loop and the tree can change
+					// meanwhile: walk a copy and skip a child that left the node
+					// since (the next scene update removes its converted object).
+					const nodeChildren = this._slice
+						? treeNode.children.slice()
+						: treeNode.children;
+					const copied = nodeChildren !== treeNode.children;
 					for (let i = 0, len = nodeChildren.length; i < len; i++) {
 						const treeNodeChild = nodeChildren[i];
+						if (copied && treeNodeChild.parent !== treeNode)
+							continue;
 						const childConvertedObject = convertedChildrenMap.get(
 							treeNodeChild.id,
 						);
 
-						this.processChildTreeNode(
+						yield* this.processChild(
 							treeNodeChild,
 							convertedObject,
 							childConvertedObject,
@@ -1032,6 +1082,7 @@ export class SceneTreeManager implements IManager {
 	 */
 	public updateNodes(nodes: ITreeNode[]): void {
 		if (nodes.length === 0) return;
+		this.finishSlicedPass();
 		const outer = this._deferBatch;
 		this._deferBatch = true;
 		try {
@@ -1065,6 +1116,7 @@ export class SceneTreeManager implements IManager {
 	 */
 	public updateAttributeVisualization(nodes: ITreeNode[]): void {
 		if (nodes.length === 0) return;
+		this.finishSlicedPass();
 		const viewportId = this._viewportId;
 		const manager = this._renderingEngine.instanceGroupManager;
 		// The pending pass updates every node once, with the new type.
@@ -1233,6 +1285,148 @@ export class SceneTreeManager implements IManager {
 	}
 
 	public updateSceneTree(rootTreeNode: ITreeNode): void {
+		this.finishSlicedPass();
+		drain(this.sceneTreePass(rootTreeNode));
+	}
+
+	/**
+	 * Converts the scene tree like `updateSceneTree`, in slices of
+	 * `NODES_PER_SLICE` nodes with a yield to the browser between them. For
+	 * the first load of a hidden viewport. Any other entry that reads or
+	 * writes the converted scene finishes the pass at once (`finishSlicedPass`).
+	 * The pass is never transformation-only, so the loop over the children of
+	 * an unchanged node (transformation-only branch of `visitNode`) does not
+	 * run in it and needs no copy.
+	 *
+	 * @param onProgress called after each slice with the nodes done and the
+	 * number of nodes in the tree
+	 * @param settled settles once the caller that owns this pass is done with
+	 * it (`pendingPassSettled`)
+	 * @returns whether this call finished the pass (not a synchronous entry,
+	 * not the close of the viewport)
+	 */
+	public async updateSceneTreeInSlices(
+		rootTreeNode: ITreeNode,
+		onProgress?: (done: number, total: number) => void,
+		settled?: Promise<void>,
+	): Promise<boolean> {
+		try {
+			// A pass of an earlier call that fails here is recorded for that
+			// call, which throws it when it resumes; this call runs its own.
+			this.finishSlicedPass();
+		} catch {
+			// recorded in `_failedPasses`
+		}
+		let total = 0;
+		const stack: ITreeNode[] = [rootTreeNode];
+		while (stack.length > 0) {
+			const node = stack.pop()!;
+			total++;
+			for (let i = 0, len = node.children.length; i < len; i++)
+				stack.push(node.children[i]);
+		}
+		const slice = {remaining: NODES_PER_SLICE, done: 0, total};
+		const gen = this.sceneTreePass(rootTreeNode);
+		this._slice = slice;
+		this._pendingPass = gen;
+		this._pendingPassSettled = settled;
+		try {
+			for (;;) {
+				const step = this.stepPass(gen);
+				if (step.done) break;
+				// (no Math.min: the budgets count its calls)
+				onProgress?.(slice.done < total ? slice.done : total, total);
+				slice.remaining = NODES_PER_SLICE;
+				await yieldToEventLoop();
+				// Another entry finished the pass meanwhile.
+				if (this._pendingPass !== gen) {
+					const failed = this.takeFailedPass(gen);
+					// the caller of this call sees the error, as for a pass
+					// that ran here
+					if (failed) throw failed.error;
+					if (this._renderingEngine.closed) return false;
+					// a progress display reaches its end, unless a newer pass
+					// runs now and reports its own
+					if (this._pendingPass === undefined)
+						onProgress?.(total, total);
+					return false;
+				}
+				if (this._renderingEngine.closed) {
+					gen.return();
+					return false;
+				}
+				// Nodes created or changed in the gap count as read: a change
+				// made to one of them from now on is recorded for the next
+				// update (`markTreeRead` only runs at the start of a pass).
+				markTreeRead();
+			}
+		} finally {
+			// Left by an exception (`onProgress`) with the pass suspended:
+			// finish it in one go, so the batch and bounds state do not stay
+			// open. On a normal end this only clears the pass.
+			if (this._pendingPass === gen) this.finishSlicedPass(false);
+		}
+		onProgress?.(total, total);
+		return true;
+	}
+
+	/** The error another entry got from finishing `gen`, once. */
+	private takeFailedPass(
+		gen: Generator<void, void, undefined>,
+	): {error: unknown} | undefined {
+		const failed = this._failedPasses.get(gen);
+		this._failedPasses.delete(gen);
+		return failed;
+	}
+
+	/** Whether a sliced pass has not finished yet. */
+	public get slicedPassPending(): boolean {
+		return this._pendingPass !== undefined;
+	}
+
+	/**
+	 * Settles once the caller of the pending sliced pass is done with it
+	 * (`settled` of `updateSceneTreeInSlices`); undefined without a pass.
+	 */
+	public get pendingPassSettled(): Promise<void> | undefined {
+		return this._pendingPass ? this._pendingPassSettled : undefined;
+	}
+
+	/**
+	 * Finishes a pending sliced pass now, in one go. Every public entry that
+	 * reads or writes the converted scene calls it first.
+	 */
+	public finishSlicedPass(recordError: boolean = true): void {
+		const gen = this._pendingPass;
+		// a pass that runs right now cannot be entered again
+		if (!gen || this._passStepping) return;
+		this._pendingPass = undefined;
+		this._slice = undefined;
+		this._passStepping = true;
+		try {
+			drain(gen);
+		} catch (error) {
+			// the call that owns the pass throws it when it resumes; a drain
+			// from its own `finally` is thrown by that call already
+			if (recordError) this._failedPasses.set(gen, {error});
+			throw error;
+		} finally {
+			this._passStepping = false;
+		}
+	}
+
+	private stepPass(gen: Generator<void, void, undefined>) {
+		this._passStepping = true;
+		try {
+			return gen.next();
+		} finally {
+			this._passStepping = false;
+		}
+	}
+
+	private *sceneTreePass(
+		rootTreeNode: ITreeNode,
+	): Generator<void, void, undefined> {
 		const instancingChanged =
 			this._renderingEngine.instanceGroupManager.enabled !==
 			this._lastInstancingEnabled;
@@ -1355,7 +1549,12 @@ export class SceneTreeManager implements IManager {
 		if (!this._skipUnchanged)
 			this._renderingEngine.instanceGroupManager.tightenBounds();
 		try {
-			this.updateNode(rootTreeNode, this._mainConvertedObject);
+			yield* this.visitNode(
+				rootTreeNode,
+				this._mainConvertedObject,
+				{transformationOnly: false},
+				true,
+			);
 		} finally {
 			this._renderingEngine.instanceGroupManager.endBoundsUpdate();
 			this._deferBatch = outerDefer;
@@ -1691,6 +1890,7 @@ export class SceneTreeManager implements IManager {
 	 * converting data. Nodes that did not move are only checked.
 	 */
 	public updateTransformations(): void {
+		this.finishSlicedPass();
 		const skipUnchanged = this._skipUnchanged;
 		this._skipUnchanged =
 			this._renderingEngine.type === RENDERER_TYPE.STANDARD;
@@ -1867,7 +2067,7 @@ export class SceneTreeManager implements IManager {
 	 * changed, a branch moved by a transformation-only pass) the boxes are
 	 * united over all children, as a full visit does.
 	 */
-	private updateLoggedChildren(
+	private *updateLoggedChildren(
 		treeNode: ITreeNode,
 		convertedObject: SDObject,
 		logged: {child: ITreeNode; removed: boolean}[],
@@ -1876,14 +2076,18 @@ export class SceneTreeManager implements IManager {
 		filter: UpdateFilter,
 		isVisibleInHierarchy: boolean,
 		isVisible: boolean,
-	): void {
+	): Generator<void, void, undefined> {
 		const id = this._viewportId;
 		const flagged = convertedObject.SDflaggedChildren;
 		// A branch moved by a transformation-only pass changed its boxes
 		// already: their old boxes are gone.
 		let unite = dataChanged || (flagged?.SDboundsStale?.size ?? 0) > 0;
 		const changed: ITreeNode[] = [];
-		const visit = (child: ITreeNode) => {
+		// A generator function: a sliced pass yields in `processChild`.
+		const visit = function* (
+			this: SceneTreeManager,
+			child: ITreeNode,
+		): Generator<void, void, undefined> {
 			const childObject = child.convertedObject[id] as
 				| SDObject
 				| undefined;
@@ -1904,7 +2108,7 @@ export class SceneTreeManager implements IManager {
 			// place, so its old extent is unknown. Unite over all children.
 			if (!inside) unite = true;
 			if (inside) {
-				this.processChildTreeNode(
+				yield* this.processChild(
 					child,
 					convertedObject,
 					own && childObject.parent === convertedObject
@@ -1943,7 +2147,7 @@ export class SceneTreeManager implements IManager {
 		if (hasFlagged) seen = new Set();
 		for (const {child} of logged) {
 			seen?.add(child);
-			visit(child);
+			yield* visit.call(this, child);
 		}
 		if (hasFlagged)
 			for (const flag of FLAG_NAMES) {
@@ -1956,7 +2160,7 @@ export class SceneTreeManager implements IManager {
 						set.delete(child);
 						continue;
 					}
-					visit(child);
+					yield* visit.call(this, child);
 				}
 			}
 
@@ -2141,6 +2345,11 @@ export class SceneTreeManager implements IManager {
 		return this._batchDepth > 0;
 	}
 
+	/** Whether a scene update ran that `takeSceneChanges` has not taken. */
+	public get changesPending(): boolean {
+		return this._passRan;
+	}
+
 	/**
 	 * The world matrix of a node, as `TreeNode.worldMatrix` gives it. While a
 	 * pass runs, each node's matrix is made once from its parent's chain (at
@@ -2220,15 +2429,16 @@ export class SceneTreeManager implements IManager {
 	}
 
 	/**
-	 * Process a child node by creating it if needed, updating it, and syncing bounding boxes
+	 * Process a child node by creating it if needed, updating it, and syncing bounding boxes.
+	 * A generator: a sliced pass yields in `visitNode`.
 	 */
-	private processChildTreeNode(
+	private *processChild(
 		treeNodeChild: ITreeNode,
 		convertedObject: SDObject,
 		childConvertedObject: SDObject | undefined,
 		filter: UpdateFilter,
 		isVisibleInHierarchy: boolean,
-	): void {
+	): Generator<void, void, undefined> {
 		if (!childConvertedObject) {
 			const newChild = new SDObject(
 				treeNodeChild.id,
@@ -2258,7 +2468,7 @@ export class SceneTreeManager implements IManager {
 					this._viewportId,
 				);
 			convertedObject.add(newChild);
-			this.updateNode(
+			yield* this.visitNode(
 				treeNodeChild,
 				newChild,
 				filter,
@@ -2268,8 +2478,10 @@ export class SceneTreeManager implements IManager {
 			childConvertedObject.SDversion !== treeNodeChild.version ||
 			this._newRendererType
 		) {
-			// if the version is different, update the child
-			this.updateNode(
+			// if the version is different, update the child; a sliced pass can
+			// yield inside, so the version read before is the one converted
+			const versionBefore = treeNodeChild.version;
+			yield* this.visitNode(
 				treeNodeChild,
 				childConvertedObject,
 				filter,
@@ -2277,7 +2489,7 @@ export class SceneTreeManager implements IManager {
 			);
 			// A transformation-only update did not convert the new content.
 			if (filter.transformationOnly === false)
-				childConvertedObject.SDversion = treeNodeChild.version;
+				childConvertedObject.SDversion = versionBefore;
 		} else if (
 			this.canSkipChild(
 				treeNodeChild,
@@ -2288,7 +2500,7 @@ export class SceneTreeManager implements IManager {
 		) {
 			// nothing this branch depends on has changed
 		} else {
-			this.updateNode(
+			yield* this.visitNode(
 				treeNodeChild,
 				childConvertedObject,
 				filter,

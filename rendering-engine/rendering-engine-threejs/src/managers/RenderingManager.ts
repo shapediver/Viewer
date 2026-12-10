@@ -190,6 +190,8 @@ export class RenderingManager implements IManager {
 	private _height: number = 0;
 	private _hasPresentedFrame: boolean = false;
 	private _hidden: boolean = true;
+	// The viewport was visible once (`VIEWPORT_VISIBLE` was sent).
+	private _hasBeenVisible: boolean = false;
 	private _hiddenCamera: THREE.PerspectiveCamera =
 		new THREE.PerspectiveCamera();
 	private _hiddenRenderTarget: THREE.WebGLRenderTarget =
@@ -294,6 +296,11 @@ export class RenderingManager implements IManager {
 	// #endregion Constructors (1)
 
 	// #region Public Getters And Setters (7)
+
+	/** Whether the viewport was visible at least once (first load is over). */
+	public get hasBeenVisible(): boolean {
+		return this._hasBeenVisible;
+	}
 
 	public get continuousRendering(): boolean {
 		return this._continuousRendering;
@@ -1698,12 +1705,23 @@ export class RenderingManager implements IManager {
 
 		this._renderingEngine.evaluateFlagState();
 
+		// a shown viewport never draws a half-converted scene: the pass is
+		// finished here, and this frame takes its changes like an update.
+		// The update below then only applies what changed in the gaps of
+		// the pass (it does nothing when the root version is the same).
+		const drained =
+			this._renderingEngine.show === true &&
+			this._renderingEngine.sceneTreeManager.slicedPassPending;
+		if (drained) this._renderingEngine.sceneTreeManager.finishSlicedPass();
+
 		// update if needed
 		if (
 			this._renderingEngine.show === true &&
-			this._tree.root.version !==
-				this._renderingEngine.sceneTreeManager.lastRootVersion &&
-			this._renderingEngine.sceneTreeManager.suspendSceneUpdates === false
+			(drained ||
+				(this._tree.root.version !==
+					this._renderingEngine.sceneTreeManager.lastRootVersion &&
+					this._renderingEngine.sceneTreeManager
+						.suspendSceneUpdates === false))
 		) {
 			this._renderingEngine.sceneTreeManager.updateSceneTree(
 				this._tree.root,
@@ -1893,6 +1911,7 @@ export class RenderingManager implements IManager {
 				this._beautyFadeLastStep = -1;
 
 				if (this._hidden === true) {
+					this._hasBeenVisible = true;
 					// SS-10802: progress 1 arrives before VIEWPORT_VISIBLE
 					this._renderingEngine.loadingProgressManager.finish();
 					this._eventEngine.emitEvent(

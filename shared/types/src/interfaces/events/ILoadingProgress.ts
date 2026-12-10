@@ -14,7 +14,7 @@ export enum LOADING_PHASE {
 	ATTRIBUTES = "attributes",
 	/** Loading the environment map: one item per load of the viewport's environment map (maps of materials are not counted). */
 	ENVIRONMENT = "environment",
-	/** Converting the scene tree to objects of the viewport (not counted yet, so it never appears). */
+	/** Converting the scene tree to objects of the viewport. Counted only for the first load of a hidden viewport, which converts in slices; otherwise it never appears. */
 	CONVERSION = "conversion",
 	/** Compiling the shaders. One item per shader program; only counted when the browser reports finished programs (KHR_parallel_shader_compile) and new programs are compiled, otherwise it never appears. */
 	SHADERS = "shaders",
@@ -46,7 +46,8 @@ export enum LOADING_PHASE {
  *   viewport existed, `loadOutputs: false`, a re-hide without a new load),
  *   the value stays low (only the environment map and shaders move it) and
  *   jumps to 1 when the viewport is shown.
- * - `conversion` is not counted yet, and `shaders` only counts when the
+ * - `conversion` only counts for a first load that converts in slices (a
+ *   hidden viewport with a large scene), and `shaders` only counts when the
  *   browser reports finished programs and new programs are compiled.
  */
 export interface ILoadingProgress {

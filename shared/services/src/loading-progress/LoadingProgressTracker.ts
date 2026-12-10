@@ -238,7 +238,8 @@ export class LoadingProgressTracker {
 			if (later) this._phases[phase].skipped = true;
 		}
 
-		// the conversion has no reporter yet (SS-10804)
+		// the conversion is only reported for a first load in slices
+		// (SS-10804); a conversion in one go never counts
 		const conversion = this._phases[LOADING_PHASE.CONVERSION];
 		if (conversion.total === 0) conversion.skipped = true;
 
