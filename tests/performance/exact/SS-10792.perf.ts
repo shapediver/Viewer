@@ -393,6 +393,9 @@ function installTools() {
 			probe.viewport.update();
 			await settle(2);
 		}
+		// A type switch with an unchanged tree only swaps the materials
+		// (SS-10801): a new root version makes each switch a full pass.
+		for (const root of (window as any).__s.roots()) root.updateVersion();
 		probe.viewport.type = SDV.RENDERER_TYPE.STANDARD;
 		const engine = (window as any).__s.engine;
 		engine.updateAttributes([]);
@@ -403,6 +406,7 @@ function installTools() {
 		await Promise.resolve();
 		probe.viewport.update();
 		await settle(2);
+		for (const root of (window as any).__s.roots()) root.updateVersion();
 		probe.viewport.type = SDV.RENDERER_TYPE.ATTRIBUTES;
 		probe.viewport.update();
 		await settle(3);
@@ -1092,6 +1096,16 @@ test("SS-10792 one geometry on several nodes", async ({page}) => {
 		root.updateVersion();
 		probe.viewport.update();
 		await s.settle(3);
+		// The engine reads the attributed nodes at its construction and on
+		// session events only: nodes added later need a new engine. The old
+		// engine never refreshed the added nodes. Before SS-10801 the test
+		// passed only because every clone showed the original mesh's material
+		// in the full pass (a bug SS-10801 fixes), which hid this.
+		s.engine = new (
+			window as any
+		).SDVAttributeVisualization.AttributeVisualizationEngine(
+			probe.viewport,
+		);
 		await s.reconvert("zone");
 		return {nodes: loads.length};
 	});
