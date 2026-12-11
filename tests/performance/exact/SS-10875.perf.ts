@@ -1,5 +1,10 @@
 import {expect, type Page} from "@playwright/test";
-import {open, skipOnSoftwareRenderer, test} from "./harness";
+import {
+	isSoftwareRenderer,
+	open,
+	skipOnSoftwareRenderer,
+	test,
+} from "./harness";
 
 /**
  * SS-10875: static line objects are drawn as smooth screen-space lines.
@@ -2156,14 +2161,18 @@ for (const [name, ys] of [
 		expect(result.looked, text).toBe(true);
 		expect(result.batches, text).toBe(1);
 		const {smooth, gl} = result;
-		expect(gl.count, text).toBeGreaterThan(100);
 		expect(smooth.count, text).toBeGreaterThan(100);
-		// the same extent as the GL line, within a few pixels
-		for (const key of ["minX", "maxX", "minY", "maxY"] as const)
-			expect(
-				Math.abs(smooth[key] - gl[key]),
-				`${key} ${text}`,
-			).toBeLessThanOrEqual(4);
+		// the same extent as the GL line, within a few pixels. SwiftShader
+		// draws no GL line that crosses the near plane, so there only the
+		// checks below apply (a wrong clip makes the line a stub at the centre).
+		if (!(await isSoftwareRenderer(page))) {
+			expect(gl.count, text).toBeGreaterThan(100);
+			for (const key of ["minX", "maxX", "minY", "maxY"] as const)
+				expect(
+					Math.abs(smooth[key] - gl[key]),
+					`${key} ${text}`,
+				).toBeLessThanOrEqual(4);
+		}
 		// from the vanishing point (image centre) to the lower-left
 		const cx = smooth.width / 2;
 		const cy = smooth.height / 2;
