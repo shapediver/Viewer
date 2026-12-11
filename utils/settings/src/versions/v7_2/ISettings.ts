@@ -138,8 +138,9 @@ export interface ISettings extends IGlobalSettings {
 		shadowFilter: "smooth" | "hard";
 		/**
 		 * The fraction of the drawing buffer's width and height the frames are rendered at while
-		 * the camera moves, 0.25 to 1. 1: full size. The frames are enlarged in the last pass of
-		 * the post-processing; the drawing buffer and screenshots keep their size.
+		 * the camera moves, 0.25 to 1. 1: full size. It is the scale of the first frames of each
+		 * camera move and the top of the adaptive range of `renderScaleWhileMovingMin`. Frames below full size are enlarged in the
+		 * last pass of the post-processing; the drawing buffer and screenshots keep their size.
 		 * Settings converted from before 7.2 use 1.
 		 */
 		renderScaleWhileMoving: number;
@@ -148,15 +149,24 @@ export interface ISettings extends IGlobalSettings {
 		 * "bicubic" is sharper and adds a pass at the end of the post-processing.
 		 * "sharp" is "bicubic" plus a sharpening in the same pass (fixed strength 0.5; the sharpening never
 		 * pushes a pixel past its brightest or darkest neighbour), applied to the smaller frames while the
-		 * camera moves. With `accumulationMode = "hdr"` and more than 1 accumulation frame it fades
-		 * out over the frames after the stop; otherwise it ends at the stop. Screenshots are not sharpened.
+		 * camera moves. Moving frames at full size are neither enlarged nor sharpened. With
+		 * `accumulationMode = "hdr"` and more than 1 accumulation frame it fades out over the frames
+		 * after the stop when the last moving frame was smaller than full size; otherwise it ends at
+		 * the stop. Screenshots are not sharpened.
 		 * Settings converted from before 7.2 use "bilinear".
 		 */
 		renderScaleFilter: "bilinear" | "bicubic" | "sharp";
 		/**
 		 * The lowest render scale while the camera moves, 0.25 to 1. When below
-		 * `renderScaleWhileMoving`, the scale steps down by 0.1 while moving frames come slower
-		 * than about 22 ms each, and back up while they are faster than 14 ms.
+		 * `renderScaleWhileMoving` (also when that is 1), the scale adapts to the frame time: each
+		 * camera move starts at `renderScaleWhileMoving` (a drag that starts while the camera still
+		 * glides, or right after it stops, continues that move), the scale drops while the median of 8 moving
+		 * frames is slower than about 22 ms (if the first check of a move finds slow frames, the scale
+		 * jumps straight to the value expected to reach about 16 ms per frame, at least one 0.1 step;
+		 * after that it moves in 0.1 steps) and rises again while it is faster than 14 ms, up to
+		 * `renderScaleWhileMoving`. Autorotation counts as one long move: it adapts too, and starts
+		 * again at `renderScaleWhileMoving` on any redraw request, for example a scene, settings or
+		 * canvas size change, or a hover highlight.
 		 * 1 (or any value >= `renderScaleWhileMoving`): the scale stays at `renderScaleWhileMoving`.
 		 * Settings converted from before 7.2 use 1.
 		 */
