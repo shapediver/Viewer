@@ -2184,3 +2184,92 @@ for (const [name, ys] of [
 		expect(smooth.maxY, text).toBeGreaterThan(cy + 20);
 		expect(smooth.maxY, text).toBeLessThan(smooth.height - 5);
 	});
+
+/**
+ * Lines without a material of their own follow the viewport default. When the
+ * default changes opacity, alpha mode and depth write, the smooth batch made
+ * from them must follow: `sdLineOpaque`, `depthPrePass` and the pixels.
+ */
+test("SS-10875 a batch of default-material lines follows a change of the default line material", async ({
+	page,
+}) => {
+	await start(page);
+	const result = await page.evaluate(async () => {
+		const perf = (window as any).__perf;
+		const SDV = (window as any).SDV;
+		const h = (window as any).__ss10875;
+		const viewport = perf.viewport;
+		viewport.clearColor = "#000000";
+		const pixel = (2 * 6 * Math.tan(Math.PI / 6)) / 720;
+		const nodes = [0, 40].map((offset, i) => {
+			const node = h.lineAt(
+				`default${i}`,
+				0,
+				"#ff0000",
+				1,
+				{},
+				pixel / 2 + offset * pixel,
+			);
+			// no material of its own: the batch follows the default
+			node.data[0].material = undefined;
+			return node;
+		});
+		const setDefault = (properties: Record<string, unknown>) => {
+			viewport.updateDefaultLineMaterial(
+				new SDV.MaterialBasicLineData({
+					color: "#ff0000",
+					...properties,
+				}),
+			);
+			viewport.update();
+		};
+		setDefault({});
+		SDV.sceneTree.root.updateVersion();
+		viewport.update();
+		viewport.show = true;
+		const looked = await h.look([0, -6, 0]);
+		const state = async (name: string) => {
+			const sum = await h.redSum(await h.refresh(nodes));
+			const batches = h.objects().batches;
+			const smooth = batches.filter((b: any) => b.isMesh === true);
+			const batch = smooth[0];
+			return {
+				name,
+				sum,
+				batches: batches.length,
+				smooth: smooth.length,
+				opaque: batch?.screenLineUniforms.sdLineOpaque.value,
+				prePass: batch?.depthPrePass,
+				transparent: batch?.material.transparent,
+			};
+		};
+		const first = await state("opaque");
+		setDefault({
+			opacity: 0.5,
+			alphaMode: SDV.MATERIAL_ALPHA.BLEND,
+			depthWrite: false,
+		});
+		const blended = await state("blend");
+		setDefault({});
+		const second = await state("opaque again");
+		return {looked, steps: [first, blended, second]};
+	});
+	const text = JSON.stringify(result);
+	expect(result.looked, text).toBe(true);
+	const [first, blended, second] = result.steps;
+	for (const step of [first, blended, second]) {
+		expect(step.batches, text).toBe(1);
+		expect(step.smooth, text).toBe(1);
+	}
+	for (const step of [first, second]) {
+		expect(step.opaque, text).toBe(1);
+		expect(step.prePass, text).toBe(true);
+		// two full lines
+		expect(step.sum, text).toBeGreaterThan(1.9);
+	}
+	// the blended default: not opaque, no pre-pass, half the red of two lines
+	expect(blended.opaque, text).toBe(0);
+	expect(blended.prePass, text).toBe(false);
+	expect(blended.sum, text).toBeGreaterThan(0.8);
+	expect(blended.sum, text).toBeLessThan(1.2);
+});
