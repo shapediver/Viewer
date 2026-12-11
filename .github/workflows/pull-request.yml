@@ -121,13 +121,23 @@ jobs:
             - name: Run Playwright unit tests
               run: pnpm test:unit-playwright
 
-    perf-exact:
-        name: "Performance: exact tests (SwiftShader)"
+    # The exact tests run in 10 shards of about 3 minutes each, split by the
+    # measured run time per file (tests/performance/exact-shard.mjs). The
+    # "perf-exact" job below keeps the required check name and is red unless
+    # every shard passed.
+    perf-exact-shard:
+        name: "Performance: exact tests (SwiftShader) ${{ matrix.shard }}/10"
         needs: build
         runs-on: ubuntu-latest
-        timeout-minutes: 30
+        # A shard takes 3-4.5 minutes; past 5, refresh exact-durations.json
+        # or add shards (tests/performance/README.md).
+        timeout-minutes: 8
         # Switch: true = report only, false = a failure turns the PR check red.
         continue-on-error: false
+        strategy:
+            fail-fast: false
+            matrix:
+                shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
 
         steps:
             - name: Checkout
@@ -161,9 +171,28 @@ jobs:
               run: google-chrome --version
 
             - name: Run exact tests
-              run: pnpm exec playwright test --config tests/performance/playwright.config.ts exact/
+              run: |
+                  files=$(node tests/performance/exact-shard.mjs "$SHARD" 10)
+                  # shellcheck disable=SC2086 # one file per word
+                  pnpm exec playwright test --config tests/performance/playwright.config.ts $files
               env:
                   PERF_RENDERER: swiftshader
+                  SHARD: ${{ matrix.shard }}
+
+    perf-exact:
+        name: "Performance: exact tests (SwiftShader)"
+        needs: perf-exact-shard
+        if: ${{ !cancelled() }}
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+
+        steps:
+            - name: Check that every shard passed
+              run: |
+                  echo "Shards: $SHARDS_RESULT"
+                  test "$SHARDS_RESULT" = "success"
+              env:
+                  SHARDS_RESULT: ${{ needs.perf-exact-shard.result }}
 
     perf-budgets:
         name: "Performance: budgets (SwiftShader)"

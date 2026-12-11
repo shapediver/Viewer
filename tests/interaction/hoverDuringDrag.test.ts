@@ -81,6 +81,10 @@ const setUpScene = async (page: Page) => {
 		await viewport.update();
 		viewport.show = true;
 		await viewport.camera.set([0, -1, 20], [0, 0, 0], {duration: 0});
+		// a slow orbit without damping keeps B under the pointer at the
+		// release on any machine (a slow CI runner orbited it out of view)
+		viewport.camera.rotationSpeed = 0.05;
+		viewport.camera.damping = 0;
 		viewport.render();
 
 		const engine = new InteractionEngine(viewport);

@@ -121,9 +121,12 @@ const setUpScene = async (page: Page) => {
 					!materials.some((m: any) => m?.userData?.SDid === effect.id)
 				)
 					return;
+				// a highlighted static-batch member is drawn by an overlay mesh
+				// under the batch root, which reads from its source mesh (SS-10798)
+				const source = object.source ?? object;
 				const node = nodes.find(
 					(n: any) =>
-						n.convertedObject[viewport.id] === object.parent,
+						n.convertedObject[viewport.id] === source.parent,
 				);
 				names.push(node ? node.name : "unknown");
 			});

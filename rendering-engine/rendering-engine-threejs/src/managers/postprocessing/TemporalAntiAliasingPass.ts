@@ -13,6 +13,8 @@ const resolveFragmentShader = /* glsl */ `
 uniform sampler2D tFrame;
 uniform sampler2D tHistory;
 uniform sampler2D tDepth;
+uniform sampler2D tGemMask;
+uniform float useGemMask;
 uniform mat4 historyClipFromClip;
 uniform vec2 texelSize;
 uniform float frameWeight;
@@ -69,6 +71,12 @@ void main() {
 	// still view: from the filtered image to the mean of the still frames
 	gl_FragColor = mix(texture2D(tHistory, vUv), frame, fade);
 #else
+	// SS-10872: the light inside a gem moves differently from its surface, so
+	// a gem pixel (alpha 0 in the mask) takes no history
+	if (useGemMask > 0.5 && texture2D(tGemMask, vUv).a < 0.5) {
+		gl_FragColor = vec4(clamp(frame.rgb, vec3(0.0), vec3(60000.0)), frame.a);
+		return;
+	}
 	// where this pixel was in the previous frame
 	float depth = texture2D(tDepth, vUv).r;
 	vec4 clip = historyClipFromClip * vec4(vec3(vUv, depth) * 2.0 - 1.0, 1.0);
@@ -110,6 +118,17 @@ void main() {
 
 /** How a frame of the render loop goes through the filter. */
 export type TemporalFrameMode = "moving" | "still";
+
+/**
+ * Draws or returns the gem mask of the current frame (alpha 0 on gems), or
+ * null when the scene has no gems.
+ */
+export type GemMaskProvider = (
+	renderer: THREE.WebGLRenderer,
+	inputBuffer: THREE.WebGLRenderTarget,
+	depthTexture: THREE.Texture | null,
+	camera: THREE.Camera,
+) => THREE.Texture | null;
 
 /** The share of the new frame in the filtered image. */
 const FRAME_WEIGHT = 0.1;
@@ -170,6 +189,7 @@ export class TemporalAntiAliasingPass extends Pass {
 	private _camera?: THREE.Camera;
 	private _depthTexture: THREE.Texture | null = null;
 	private _fadeFrames = 0;
+	private _gemMaskProvider?: GemMaskProvider;
 	private _hasHistory = false;
 	private _hasLast = false;
 	private _jitterIndex = 0;
@@ -206,6 +226,8 @@ export class TemporalAntiAliasingPass extends Pass {
 			tFrame: {value: null},
 			tHistory: {value: null},
 			tDepth: {value: null},
+			tGemMask: {value: null},
+			useGemMask: {value: 0},
 			historyClipFromClip: {value: new THREE.Matrix4()},
 			texelSize: {value: new THREE.Vector2()},
 			frameWeight: {value: FRAME_WEIGHT},
@@ -446,6 +468,16 @@ export class TemporalAntiAliasingPass extends Pass {
 			uniforms.tFrame.value = inputBuffer.texture;
 			uniforms.tHistory.value = read.texture;
 			uniforms.tDepth.value = this._depthTexture;
+			// SS-10872: the gem mask of this frame, none without gems
+			const gemMask =
+				this._gemMaskProvider?.(
+					renderer,
+					inputBuffer,
+					this._depthTexture,
+					camera,
+				) ?? null;
+			uniforms.tGemMask.value = gemMask;
+			uniforms.useGemMask.value = gemMask ? 1 : 0;
 			uniforms.texelSize.value.set(
 				1 / inputBuffer.width,
 				1 / inputBuffer.height,
@@ -515,6 +547,15 @@ export class TemporalAntiAliasingPass extends Pass {
 
 	public setDepthTexture(depthTexture: THREE.Texture): void {
 		this._depthTexture = depthTexture;
+	}
+
+	/**
+	 * SS-10872: sets the source of the gem mask of the current frame (alpha 0
+	 * on gem pixels) for the filter; it is called before each resolve. A
+	 * provider that returns null switches the mask off for that frame.
+	 */
+	public setGemMask(provider?: GemMaskProvider): void {
+		this._gemMaskProvider = provider;
 	}
 
 	public setSize(): void {
