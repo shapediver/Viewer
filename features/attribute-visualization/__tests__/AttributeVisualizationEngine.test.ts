@@ -442,4 +442,27 @@ describe("AttributeVisualizationEngine unchanged updates (SS-10792)", () => {
 		await settle();
 		expect(visualize()).not.toBe(before);
 	});
+
+	test("a throwing update listener does not stop the others", () => {
+		const reportError = jest.fn();
+		const globalWithReport = globalThis as {reportError?: unknown};
+		globalWithReport.reportError = reportError;
+		const {engine} = createEngine();
+		const error = new Error("boom");
+		const second = jest.fn();
+		engine.addListener(() => {
+			throw error;
+		});
+		engine.addListener(second);
+
+		try {
+			expect(() => customize()).not.toThrow();
+		} finally {
+			delete globalWithReport.reportError;
+		}
+
+		// customize() runs both session listeners of the engine
+		expect(second).toHaveBeenCalled();
+		expect(reportError).toHaveBeenCalledWith(error);
+	});
 });
