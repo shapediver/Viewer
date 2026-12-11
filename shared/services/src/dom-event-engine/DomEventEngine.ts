@@ -1,3 +1,4 @@
+import {callListener} from "../event-engine/callListener";
 import {UuidGenerator} from "../uuid-generator/UuidGenerator";
 import {type IDomEventListener} from "./IDomEventListener";
 
@@ -313,7 +314,9 @@ export class DomEventEngine {
 				this._restrictedListenerTokens.length === 0 ||
 				this._restrictedListenerTokens.includes(key)
 			) {
-				listener.onKeyDown(event, pointerInCanvas);
+				callListener("DomEventEngine", "keydown", () =>
+					listener.onKeyDown(event, pointerInCanvas),
+				);
 			}
 		});
 	}
@@ -334,7 +337,9 @@ export class DomEventEngine {
 				this._restrictedListenerTokens.length === 0 ||
 				this._restrictedListenerTokens.includes(key)
 			) {
-				listener.onKeyUp(event, pointerInCanvas);
+				callListener("DomEventEngine", "keyup", () =>
+					listener.onKeyUp(event, pointerInCanvas),
+				);
 			}
 		});
 	}
@@ -347,7 +352,9 @@ export class DomEventEngine {
 				this._restrictedListenerTokens.length === 0 ||
 				this._restrictedListenerTokens.includes(key)
 			) {
-				listener.onMouseWheel(<WheelEvent>event);
+				callListener("DomEventEngine", "mousewheel", () =>
+					listener.onMouseWheel(<WheelEvent>event),
+				);
 			}
 		});
 	}
@@ -358,7 +365,9 @@ export class DomEventEngine {
 				this._restrictedListenerTokens.length === 0 ||
 				this._restrictedListenerTokens.includes(key)
 			) {
-				listener.onPointerCancel?.(event);
+				callListener("DomEventEngine", "pointercancel", () =>
+					listener.onPointerCancel?.(event),
+				);
 			}
 		});
 	}
@@ -370,7 +379,9 @@ export class DomEventEngine {
 				this._restrictedListenerTokens.length === 0 ||
 				this._restrictedListenerTokens.includes(key)
 			) {
-				listener.onPointerDown(event);
+				callListener("DomEventEngine", "pointerdown", () =>
+					listener.onPointerDown(event),
+				);
 			}
 		});
 	}
@@ -382,7 +393,9 @@ export class DomEventEngine {
 				this._restrictedListenerTokens.length === 0 ||
 				this._restrictedListenerTokens.includes(key)
 			) {
-				listener.onPointerMove(event);
+				callListener("DomEventEngine", "pointermove", () =>
+					listener.onPointerMove(event),
+				);
 			}
 		});
 	}
@@ -394,8 +407,12 @@ export class DomEventEngine {
 				this._restrictedListenerTokens.length === 0 ||
 				this._restrictedListenerTokens.includes(key)
 			) {
-				listener.onPointerOut(event);
-				listener.onPointerEnd(event);
+				callListener("DomEventEngine", "pointerout", () =>
+					listener.onPointerOut(event),
+				);
+				callListener("DomEventEngine", "pointerout", () =>
+					listener.onPointerEnd(event),
+				);
 			}
 		});
 	}
@@ -407,8 +424,12 @@ export class DomEventEngine {
 				this._restrictedListenerTokens.length === 0 ||
 				this._restrictedListenerTokens.includes(key)
 			) {
-				listener.onPointerUp(event);
-				listener.onPointerEnd(event);
+				callListener("DomEventEngine", "pointerup", () =>
+					listener.onPointerUp(event),
+				);
+				callListener("DomEventEngine", "pointerup", () =>
+					listener.onPointerEnd(event),
+				);
 			}
 		});
 	}

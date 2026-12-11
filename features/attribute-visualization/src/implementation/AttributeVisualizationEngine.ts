@@ -14,7 +14,11 @@ import {
 	SDTFItemData,
 	SDTFOverviewData,
 } from "@shapediver/viewer.shared.node-tree";
-import {EVENTTYPE, UuidGenerator} from "@shapediver/viewer.shared.services";
+import {
+	callListener,
+	EVENTTYPE,
+	UuidGenerator,
+} from "@shapediver/viewer.shared.services";
 import {
 	type IMaterialAbstractData,
 	type ISDTFItemData,
@@ -162,7 +166,12 @@ export class AttributeVisualizationEngine implements IAttributeVisualizationEngi
 			this.assignVisualizationCallback();
 			if (recolourAll) this.constructAttributeVisualization();
 
-			for (const l in this.#listeners) this.#listeners[l]();
+			for (const l in this.#listeners)
+				callListener(
+					"AttributeVisualizationEngine",
+					"attribute visualization update",
+					this.#listeners[l],
+				);
 		};
 
 		addListener(EVENTTYPE.SESSION.SESSION_CUSTOMIZED, () => cb());
