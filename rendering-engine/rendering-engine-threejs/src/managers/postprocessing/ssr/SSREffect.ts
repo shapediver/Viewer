@@ -82,6 +82,13 @@ export class SSREffect extends Effect {
 	private _hasPrevious = false;
 	private _sourceColorSpace?: string;
 	private _lastFrameValid = false;
+	/**
+	 * SS-10872: keeps the per pixel noise as it is in the frames prepared
+	 * from now on, so it does not show as grain while the camera moves.
+	 * {@link setNoiseFrame} still sets it.
+	 */
+	public fixedNoise = false;
+
 	private _prepared: "none" | "valid" | "invalid" = "none";
 	private _prevCamera = new THREE.Vector3(0.1, 1000, 0);
 
@@ -193,7 +200,7 @@ export class SSREffect extends Effect {
 		// a golden ratio sequence, so accumulated frames sample other steps.
 		// A frame without a previous frame traces nothing and is drawn
 		// again: it must not use up an offset.
-		if (valid)
+		if (valid && !this.fixedNoise)
 			uniforms.sdvSSRNoise.value =
 				(uniforms.sdvSSRNoise.value + NOISE_STEP) % 1;
 	}
