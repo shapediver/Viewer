@@ -5,6 +5,7 @@ import {
 	DataTexture,
 	Scene,
 	ShaderMaterial,
+	Texture,
 	Uniform,
 	WebGLRenderer,
 } from "three";
@@ -69,6 +70,8 @@ class AOEffect extends Effect {
 	public composer: EffectComposer;
 	public lastSize = {width: 0, height: 0, resolutionScale: 0};
 	normalPass?: NormalPass;
+	/** The normal pass was drawn early in this frame, see {@link renderNormalsEarly}. */
+	private _normalsDrawn = false;
 	public poissionDenoisePass: PoissionDenoisePass;
 	public resolutionScale = 1;
 
@@ -258,7 +261,21 @@ class AOEffect extends Effect {
 		};
 	}
 
+	/**
+	 * SS-10872: draws the normal pass (with the gem mask) now, for a pass
+	 * that runs before this effect and reads the gem mask. {@link update}
+	 * then does not draw it again in the same frame.
+	 */
+	public renderNormalsEarly(renderer: WebGLRenderer): Texture | null {
+		if (!this.normalPass) return null;
+		this.normalPass.render(renderer);
+		this._normalsDrawn = true;
+		return this.normalPass.texture ?? null;
+	}
+
 	public update(renderer: WebGLRenderer) {
+		const normalsDrawn = this._normalsDrawn;
+		this._normalsDrawn = false;
 		if (
 			"animatedNoise" in
 			(this.aoPass.fullscreenMaterial as ShaderMaterial).defines
@@ -284,7 +301,7 @@ class AOEffect extends Effect {
 			this.uniforms.get("inputTexture")!.value = this.aoPass.texture;
 		}
 
-		this.normalPass?.render(renderer);
+		if (!normalsDrawn) this.normalPass?.render(renderer);
 		this.aoPass.render(renderer);
 
 		this.poissionDenoisePass.render(renderer);
