@@ -82,6 +82,7 @@ export const OLD_LOOK_V7_2 = {
 	renderScaleWhileMovingMin: 1,
 	/** `rendering.settleReflectionsOverFrames` */
 	settleReflectionsOverFrames: false,
+	// `rendering.smoothLines` is deliberately not here: a missing value means true, so older settings also get smooth lines
 	/** `rendering.maximumRenderingSize` */
 	maximumRenderingSize: {width: 1920, height: 1080},
 	/** `rendering.maximumRenderingSizeMobile` */
@@ -268,7 +269,7 @@ export const convertToPrevious = (
 	// - rendering.maximumRenderingSize, rendering.maximumRenderingSizeMobile
 	// - rendering.ambientOcclusionWhileMoving, rendering.softShadowsWhileMoving, rendering.shadowFilter
 	// - rendering.renderScaleWhileMoving, rendering.renderScaleFilter
-	// - rendering.renderScaleWhileMovingMin, rendering.settleReflectionsOverFrames
+	// - rendering.renderScaleWhileMovingMin, rendering.settleReflectionsOverFrames, rendering.smoothLines
 	// - bloom properties: backgroundBloom, highlightsOnly, highlightLimit, filter (mipmapBlur is required in 7.1)
 	// - HBAO/SSAO properties: mode, specularOcclusion, algorithm (SSAO), excludeGems
 	// - the SSR effect
@@ -333,6 +334,7 @@ export const convertToPrevious = (
 	delete rendering.renderScaleFilter;
 	delete rendering.renderScaleWhileMovingMin;
 	delete rendering.settleReflectionsOverFrames;
+	delete rendering.smoothLines;
 	delete rendering.maximumRenderingSize;
 	delete rendering.maximumRenderingSizeMobile;
 

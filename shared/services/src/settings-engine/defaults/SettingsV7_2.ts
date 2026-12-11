@@ -76,6 +76,8 @@ export type ISettingsV7_2 = Omit<
 		renderScaleWhileMovingMin?: number;
 		// not set = false, the first still frame is drawn six times in one frame
 		settleReflectionsOverFrames?: boolean;
+		// not set = true, lines are smooth screen-space lines
+		smoothLines?: boolean;
 		// not set = "smooth", the shadow edge is smoothed
 		shadowFilter?: "smooth" | "hard";
 		// Without the two values a viewport keeps its maximum rendering size.

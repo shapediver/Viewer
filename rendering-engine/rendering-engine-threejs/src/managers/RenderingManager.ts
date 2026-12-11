@@ -30,6 +30,7 @@ import * as Stats from "stats.js";
 import * as THREE from "three";
 import {GemMaterial} from "../materials/GemMaterial";
 import {shadowShapeKey} from "../materials/shadowShape";
+import {BatchedLines} from "../objects/BatchedLines";
 import {renderInScope} from "../objects/SDObject";
 import {RenderingEngine} from "../RenderingEngine";
 import {
@@ -848,6 +849,7 @@ export class RenderingManager implements IManager {
 		this.withLightsOff(() => {
 			if (targets === null) {
 				this.compileForDraw(scene, camera, null, draw);
+				this.compileScreenLineDepth(scene, camera, null, draw);
 				this.compileShadowDepth(scene, camera, scene);
 				this._compiledFor = draw;
 			} else if (targets.length > 0) {
@@ -857,6 +859,7 @@ export class RenderingManager implements IManager {
 				const group = new THREE.Group();
 				group.children = targets;
 				this.compileForDraw(group, camera, scene, draw);
+				this.compileScreenLineDepth(group, camera, scene, draw);
 				this.compileShadowDepth(group, camera, scene);
 			}
 		});
@@ -987,6 +990,7 @@ export class RenderingManager implements IManager {
 			// SS-10836: the same variants as the frame, see startCompile
 			this.withLightsOff(() => {
 				this.compileForDraw(group, camera, scene, draw);
+				this.compileScreenLineDepth(group, camera, scene, draw);
 				this.compileShadowDepth(group, camera, scene);
 			});
 		}
@@ -1533,6 +1537,48 @@ export class RenderingManager implements IManager {
 				renderer.setRenderTarget(previous, face, level);
 				this._compileRenderTarget.dispose();
 			}
+		}
+	}
+
+	/**
+	 * SS-10875: a smooth line batch draws once more into depth only, with a
+	 * material of its own that `renderer.compile` does not see. Compile that
+	 * one in the state of the colour draw, so the first frame does not link it.
+	 */
+	private compileScreenLineDepth(
+		root: THREE.Object3D,
+		camera: THREE.Camera,
+		targetScene: THREE.Scene | null,
+		draw: SceneDraw,
+	): void {
+		const batches: BatchedLines[] = [];
+		root.traverse((object) => {
+			if (
+				object instanceof BatchedLines &&
+				object.smooth &&
+				object.depthPrePass
+			)
+				batches.push(object);
+		});
+		if (batches.length === 0) return;
+		const materials = batches.map((batch) => batch.material);
+		for (const batch of batches)
+			(batch as {material: unknown}).material = batch.depthMaterial();
+		try {
+			const group = new THREE.Group();
+			group.children = batches;
+			// The scene is the target: its lights and shadows are part of the
+			// program key. A whole-scene compile has no target, the root is it.
+			this.compileForDraw(
+				group,
+				camera,
+				targetScene ?? (root as THREE.Scene),
+				draw,
+			);
+		} finally {
+			batches.forEach((batch, i) => {
+				(batch as {material: unknown}).material = materials[i];
+			});
 		}
 	}
 

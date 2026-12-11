@@ -228,6 +228,15 @@ export interface IViewportApi {
 	 */
 	settleReflectionsOverFrames: boolean;
 	/**
+	 * Draws lines as smooth screen-space lines, 1 CSS pixel wide, with their own edge smoothing (default: true). (SS-10875)
+	 * In a screenshot with an explicit resolution the width scales with the image (1 CSS pixel times image height over viewport height).
+	 * false: lines are GL lines, one pixel of the drawing buffer wide.
+	 * Some lines always stay GL lines, for example highlighted, dragged, dashed, depth-writing transparent,
+	 * shadow-casting and very large line objects.
+	 * Settings without this value use true.
+	 */
+	smoothLines: boolean;
+	/**
 	 * Where the frames of {@link accumulationFrames} are averaged. (default: "display", the legacy look)
 	 * "display" averages the finished frames on the canvas, after post-processing and tone mapping.
 	 * "hdr" averages the scene in the high dynamic range buffer of the post-processing, before bloom

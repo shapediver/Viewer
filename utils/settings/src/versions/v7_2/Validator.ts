@@ -181,6 +181,7 @@ export const renderingSettingsSchemaV7_2 = renderingSettingsSchema.extend({
 	renderScaleFilter: z.enum(["bilinear", "bicubic", "sharp"]),
 	renderScaleWhileMovingMin: z.number().min(0.25).max(1),
 	settleReflectionsOverFrames: z.boolean(),
+	smoothLines: z.boolean().optional(),
 	maximumRenderingSize: renderingSizeSchema,
 	maximumRenderingSizeMobile: renderingSizeSchema,
 });
