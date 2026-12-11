@@ -33,6 +33,12 @@ import {shadowShapeKey} from "../materials/shadowShape";
 import {renderInScope} from "../objects/SDObject";
 import {RenderingEngine} from "../RenderingEngine";
 import {
+	linkCachedPrograms,
+	linkedProgramList,
+	programSourceHash,
+	programSources,
+} from "./LinkedProgramList";
+import {
 	LoadingOverlay,
 	type LoadingProgressUpdate,
 	type RenderingBranding,
@@ -127,6 +133,9 @@ interface IProgramStatus {
 	isReady(): boolean;
 	/** Finishes the link of the program (three.js runs `onFirstUse`). */
 	getUniforms?(): unknown;
+	/** SS-10870: the compiled shaders, read for the hash of the GLSL. */
+	vertexShader?: unknown;
+	fragmentShader?: unknown;
 }
 
 /** SS-10805: the objects one frame compiles, and their estimated keys. */
@@ -795,6 +804,11 @@ export class RenderingManager implements IManager {
 	 * This is what `WebGLRenderer.compileAsync` does (r184), without its
 	 * timer: that one throws when a material is disposed while it waits.
 	 * Without the extension the first draw compiles, as it always did.
+	 *
+	 * SS-10870: a batch of programs this browser linked before is linked here
+	 * synchronously, which is fast because the browser serves them from its
+	 * program cache; the batch stops after 750 ms and the rest waits in the
+	 * background.
 	 */
 	public compileShaders(
 		scene: THREE.Scene,
@@ -1082,6 +1096,23 @@ export class RenderingManager implements IManager {
 		for (const program of this.livePrograms())
 			if (!before.has(program)) programs.add(program);
 		if (programs.size === 0) return;
+		// SS-10870: the background link ignores the browser's program cache. A
+		// batch of programs this browser linked before is linked here instead:
+		// that is fast. Any unknown program keeps the whole batch in the
+		// background, so a first visit never links synchronously.
+		const list = linkedProgramList(renderer);
+		if (list.enabled) {
+			const gl = renderer.getContext();
+			for (const program of programs) {
+				const source = programSourceHash(gl, program);
+				if (source) programSources.set(program, source);
+			}
+			// only the progress of a hidden viewport reads _cycleLinked
+			linkCachedPrograms(gl, programs, list, (program) => {
+				if (this._hidden) this._cycleLinked.add(program);
+			});
+			if (programs.size === 0) return;
+		}
 		this._compileBatches.push({
 			programs,
 			wait: new ParallelCompileWait(renderer),
@@ -3436,11 +3467,17 @@ export class RenderingManager implements IManager {
 
 		const live = this.livePrograms();
 		const waiting: typeof this._compileBatches = [];
+		// SS-10870: the programs that the driver finished in the background
+		const finished: string[] = [];
 		for (const batch of this._compileBatches) {
 			for (const program of batch.programs) {
+				const isLive = live.includes(program);
 				// a released program has nothing left to wait for
-				if (!live.includes(program) || program.isReady())
+				if (!isLive || program.isReady()) {
 					batch.programs.delete(program);
+					const source = programSources.get(program);
+					if (isLive && source) finished.push(source.hash);
+				}
 			}
 			if (batch.programs.size === 0) continue;
 			// SS-10836: a program keeps the frame while the wait of its own
@@ -3452,6 +3489,9 @@ export class RenderingManager implements IManager {
 			// done
 			else this.countProgramsDone([batch]);
 		}
+		// SS-10870: the browser has these in its program cache now
+		if (finished.length > 0)
+			linkedProgramList(this._renderingEngine.renderer).add(finished);
 		if (waiting.length > 0) {
 			this._compileBatches = waiting;
 			this._compileSkippedFrame = true;
