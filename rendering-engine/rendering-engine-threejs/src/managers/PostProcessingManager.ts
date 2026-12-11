@@ -504,7 +504,7 @@ export class PostProcessingManager implements IManager {
 	/**
 	 * Filters the frames rendered from now on over time, until
 	 * {@link endTemporalFrame}: "moving" for a frame of a moving camera (it is
-	 * jittered, except in fade-only mode), "still" for a frame of the HDR mean after the camera stopped,
+	 * not jittered), "still" for a frame of the HDR mean after the camera stopped,
 	 * which is cross-faded from the filtered image until the mean holds
 	 * `fadeFrames` frames. The scene itself must not have moved.
 	 */
@@ -513,8 +513,8 @@ export class PostProcessingManager implements IManager {
 		mode: TemporalFrameMode,
 		fadeFrames = 0,
 	): void {
-		// the pass that jitters the camera also removes the jitter, even
-		// when the passes are rebuilt while the frame is drawn
+		// the pass that began the frame also ends it, even when the passes
+		// are rebuilt while the frame is drawn
 		this._temporalFramePass = this._temporalAntiAliasingPass;
 		this._temporalFramePass?.begin(camera, mode, fadeFrames);
 	}
@@ -1790,7 +1790,8 @@ export class PostProcessingManager implements IManager {
 						!this._antiAliasingOnAccumulation &&
 						!aliasedAfterMean &&
 						// SS-10744: not while the mean is cross-faded from
-						// the filtered image, which is anti-aliased
+						// the filtered image, which is not jittered and
+						// needs the pass (SS-10874)
 						!this._temporalAntiAliasingPass?.filtered &&
 						this._hdrAccumulationActive &&
 						(this._hdrAccumulationPass?.count ?? 0) >= 2,
