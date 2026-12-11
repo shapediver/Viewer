@@ -2,6 +2,7 @@ import {expect, test} from "@playwright/test";
 import * as ShapeDiverViewer from "@shapediver/viewer";
 
 import {sdeuc1} from "../models.json";
+import {waitForSmoothFrames} from "../waitForSmoothFrames";
 
 const shelfTicket = sdeuc1.models["Shelf"].ticket;
 const materialPresetsTicket = sdeuc1.models["Material Presets"].ticket;
@@ -11,9 +12,7 @@ test.describe("Lights", () => {
 	test.describe.configure({mode: "parallel"});
 
 	test.beforeEach(async ({page}) => {
-		await page.goto(
-			"test-cdn/index.html",
-		);
+		await page.goto("test-cdn/index.html");
 	});
 
 	test("default", async ({page}) => {
@@ -380,6 +379,7 @@ test.describe("Lights", () => {
 			viewer.render();
 			await renderingP;
 		}, materialPresetsTicket);
+		await waitForSmoothFrames(page);
 		await expect(page).toHaveScreenshot(name + "/envMap_none.png");
 	});
 
@@ -409,6 +409,7 @@ test.describe("Lights", () => {
 			viewer.render();
 			await renderingP;
 		}, materialPresetsTicket);
+		await waitForSmoothFrames(page);
 		await expect(page).toHaveScreenshot(name + "/envMap_null.png");
 	});
 });
