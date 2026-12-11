@@ -3221,11 +3221,22 @@ export class RenderingManager implements IManager {
 	 * The fraction of the drawing buffer's size the next frame is rendered at
 	 * (SS-10762): renderScaleWhileMoving while the camera moves, otherwise 1.
 	 * A frame outside the render loop (a screenshot) is always full size.
+	 * SS-10873: the frames after CAMERA_END are full size already, while the
+	 * countdown to the beauty rendering runs (they keep the moving look). Not
+	 * with a fade-only temporal pass: it has no filtered image to carry over,
+	 * so the full size would show at once instead of in the cross-fade.
 	 */
 	private renderScale(trackBeauty: boolean): number {
 		const scale = this._renderingEngine.renderScaleWhileMoving;
 		if (!trackBeauty || !(scale < 1)) return 1;
-		return this.cameraMoving() ? (this._adaptiveScale ?? scale) : 1;
+		if (!this.cameraMoving()) return 1;
+		if (
+			this._cameraMotion === "stopping" &&
+			!this.autoRotating() &&
+			!this._renderingEngine.postProcessingManager.temporalFadeOnly
+		)
+			return 1;
+		return this._adaptiveScale ?? scale;
 	}
 
 	/**
@@ -3303,7 +3314,12 @@ export class RenderingManager implements IManager {
 			this._cameraMotion = "none";
 			if (startCountdown) this.startBeautyRenderCountdown();
 		}
-		if (this._cameraMotion !== "none") return true;
+		return this._cameraMotion !== "none" || this.autoRotating();
+	}
+
+	/** Whether the camera autorotates (SS-10553). */
+	private autoRotating(): boolean {
+		const camera = this._renderingEngine.cameraEngine.camera;
 		if (camera?.type !== CAMERA_TYPE.PERSPECTIVE) return false;
 		const controls = <PerspectiveCameraControls>(
 			(<PerspectiveCamera>camera).controls
