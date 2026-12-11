@@ -291,6 +291,23 @@ describe("AttributeVisualizationEngine ghosts (SS-10880)", () => {
 		expect(visualize().depthWrite).toBe(true);
 	});
 
+	test("an opaque default material (transparent false) keeps depthWrite unset", async () => {
+		const {engine, visualize} = createEngine();
+		engine.updateDefaultMaterial(
+			new MaterialUnlitData({
+				color: "#ff0000",
+				opacity: 0.1,
+				transparent: false,
+			}),
+		);
+		engine.updateAttributes([ZONE]);
+		await settle();
+
+		const ghost = visualize(other);
+		expect(ghost.transparent).toBe(false);
+		expect(ghost.depthWrite).toBeUndefined();
+	});
+
 	test("shown values keep depthWrite unset", async () => {
 		const {engine, visualize} = createEngine();
 		engine.updateDefaultMaterial(

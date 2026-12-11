@@ -733,11 +733,16 @@ export class AttributeVisualizationEngine implements IAttributeVisualizationEngi
 	 * between 0 and 1 takes the default material's `depthWrite`, or `false`
 	 * when it is unset. Without depth write, ghosts that reuse one material
 	 * (same kind and opacity, see `reuseMaterial`) are drawn in one static
-	 * batch instead of one by one (SS-10880). Hidden ghosts (opacity 0, e.g. of a disabled layer) are
-	 * left as they were.
+	 * batch instead of one by one (SS-10880). Hidden ghosts (opacity 0, e.g. of a disabled layer) and
+	 * ghosts the caller made opaque (`transparent: false`) are left as they were: an opaque material
+	 * must write depth, and an attribute refresh does not turn it back on.
 	 */
 	private ghost(material: IMaterialAbstractData): IMaterialAbstractData {
-		if (material.opacity > 0 && material.opacity < 1)
+		if (
+			material.opacity > 0 &&
+			material.opacity < 1 &&
+			material.transparent !== false
+		)
 			material.depthWrite = this.#defaultMaterial.depthWrite ?? false;
 		return material;
 	}

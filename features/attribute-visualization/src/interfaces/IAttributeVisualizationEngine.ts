@@ -42,7 +42,8 @@ export interface IAttributeVisualizationEngine {
 	/**
 	 * Update the material of parts that do not show a visualized attribute ("ghosts").
 	 * When a ghost is see-through (the opacity of this material times its layer's opacity is between
-	 * 0 and 1) and `depthWrite` is not set here, it is drawn without depth write, so ghosts are batched.
+	 * 0 and 1), and neither `depthWrite` nor `transparent: false` is set here, it is drawn without
+	 * depth write, so ghosts are batched.
 	 * Set `depthWrite: true` to keep ghosts writing depth (each drawn on its own).
 	 * @param material
 	 */
