@@ -129,7 +129,9 @@ jobs:
         name: "Performance: exact tests (SwiftShader) ${{ matrix.shard }}/10"
         needs: build
         runs-on: ubuntu-latest
-        timeout-minutes: 15
+        # A shard takes 3-4.5 minutes; past 5, refresh exact-durations.json
+        # or add shards (tests/performance/README.md).
+        timeout-minutes: 8
         # Switch: true = report only, false = a failure turns the PR check red.
         continue-on-error: false
         strategy:
