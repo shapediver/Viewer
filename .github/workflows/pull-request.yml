@@ -121,13 +121,20 @@ jobs:
             - name: Run Playwright unit tests
               run: pnpm test:unit-playwright
 
-    perf-exact:
-        name: "Performance: exact tests (SwiftShader)"
+    # The exact tests run in shards (by test file) so each job stays well
+    # under its time limit. The "perf-exact" job below keeps the required
+    # check name and is red unless every shard passed.
+    perf-exact-shard:
+        name: "Performance: exact tests (SwiftShader) ${{ matrix.shard }}/3"
         needs: build
         runs-on: ubuntu-latest
         timeout-minutes: 30
         # Switch: true = report only, false = a failure turns the PR check red.
         continue-on-error: false
+        strategy:
+            fail-fast: false
+            matrix:
+                shard: [1, 2, 3]
 
         steps:
             - name: Checkout
@@ -161,9 +168,24 @@ jobs:
               run: google-chrome --version
 
             - name: Run exact tests
-              run: pnpm exec playwright test --config tests/performance/playwright.config.ts exact/
+              run: pnpm exec playwright test --config tests/performance/playwright.config.ts exact/ --shard=${{ matrix.shard }}/3
               env:
                   PERF_RENDERER: swiftshader
+
+    perf-exact:
+        name: "Performance: exact tests (SwiftShader)"
+        needs: perf-exact-shard
+        if: ${{ !cancelled() }}
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+
+        steps:
+            - name: Check that every shard passed
+              run: |
+                  echo "Shards: $SHARDS_RESULT"
+                  test "$SHARDS_RESULT" = "success"
+              env:
+                  SHARDS_RESULT: ${{ needs.perf-exact-shard.result }}
 
     perf-budgets:
         name: "Performance: budgets (SwiftShader)"
