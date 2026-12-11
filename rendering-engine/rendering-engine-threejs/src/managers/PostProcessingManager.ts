@@ -1813,7 +1813,9 @@ export class PostProcessingManager implements IManager {
 		// SS-10762: with the bicubic filter, the last pass enlarges the
 		// smaller frames of a moving camera. At full size it only copies the
 		// image to the canvas. SS-10796: with the "sharp" filter it also runs
-		// at full size while the sharpening fades out after a stop.
+		// at full size while the sharpening fades out after a stop. SS-10881:
+		// the pass stays while frames can be smaller; at full size without
+		// sharpening it is skipped.
 		this._hasUpscalePass = this.wantsUpscalePass();
 		if (this._hasUpscalePass) {
 			const upscale = new BicubicUpscaleEffect();
@@ -2608,12 +2610,23 @@ export class PostProcessingManager implements IManager {
 		return true;
 	}
 
-	/** Whether the passes end with the bicubic upscale pass. */
+	/**
+	 * SS-10881: whether the frames after a movement may be sharpened at full
+	 * size (set by the rendering manager each frame): the last moving frame
+	 * was below full size.
+	 */
+	public sharpenAtFullSize = true;
+
+	/**
+	 * Whether the passes end with the bicubic upscale pass. SS-10881: it stays
+	 * in the chain while moving frames can be smaller, so a scale step does not
+	 * rebuild the chain.
+	 */
 	private wantsUpscalePass(): boolean {
 		return (
 			(this._renderingEngine.renderScaleFilter === "bicubic" ||
 				this._renderingEngine.renderScaleFilter === "sharp") &&
-			this._renderingEngine.renderScaleWhileMoving < 1 &&
+			this._renderingEngine.scalesWhileMoving &&
 			!this._manualPostProcessing
 		);
 	}
@@ -2640,7 +2653,7 @@ export class PostProcessingManager implements IManager {
 		const frames = mobile
 			? this._renderingEngine.accumulationFramesMobile
 			: this._renderingEngine.accumulationFrames;
-		return this._renderingEngine.renderScaleWhileMoving < 1 &&
+		return this._renderingEngine.scalesWhileMoving &&
 			this._hdrAccumulation &&
 			frames > 1 &&
 			this._composer?.inputBuffer.texture.type === THREE.HalfFloatType
@@ -2662,7 +2675,8 @@ export class PostProcessingManager implements IManager {
 	 * SS-10796: the share of the sharpening of the "sharp" filter the next
 	 * frame gets (0..1). Full below scale 1; at full size only while the frame
 	 * still shows the kept filtered image, fading out with the cross-fade to
-	 * the mean. Never for a screenshot.
+	 * the mean. Never for a screenshot. SS-10881: at full size only when the
+	 * last moving frame was below full size ({@link sharpenAtFullSize}).
 	 */
 	private sharpenWeight(): number {
 		if (
@@ -2671,6 +2685,7 @@ export class PostProcessingManager implements IManager {
 		)
 			return 0;
 		if (this._renderScale < 1) return 1;
+		if (!this.sharpenAtFullSize) return 0;
 		return this._temporalAntiAliasingPass?.sharpenWeight ?? 0;
 	}
 

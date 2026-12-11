@@ -482,7 +482,9 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 
 	/**
 	 * The fraction of the drawing buffer's width and height the frames are
-	 * rendered at while the camera moves (SS-10762). 1: full size.
+	 * rendered at while the camera moves (SS-10762). 1: full size. It is the
+	 * scale of the first frames of each camera move and the top of the adaptive
+	 * range of renderScaleWhileMovingMin (SS-10881).
 	 */
 	public get renderScaleWhileMoving(): number {
 		return this._renderScaleWhileMoving;
@@ -507,8 +509,12 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	}
 
 	/**
-	 * The lowest render scale while the camera moves (SS-10743). 1 (or any
-	 * value >= renderScaleWhileMoving): the scale stays at renderScaleWhileMoving.
+	 * The lowest render scale while the camera moves (SS-10743). When below
+	 * renderScaleWhileMoving (also when that is 1), the scale adapts to the
+	 * frame time between the two, starting each move at renderScaleWhileMoving
+	 * (SS-10881). A drag that starts while the camera still glides, or right
+	 * after it stops, continues that move. 1 (or any value >= renderScaleWhileMoving): the scale stays
+	 * at renderScaleWhileMoving.
 	 */
 	public get renderScaleWhileMovingMin(): number {
 		return this._renderScaleWhileMovingMin;
@@ -516,6 +522,23 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 
 	public set renderScaleWhileMovingMin(value: number) {
 		this._renderScaleWhileMovingMin = value;
+	}
+
+	/**
+	 * Whether the frames while the camera moves can be drawn below full size
+	 * (SS-10881): the lower end of the range of renderScaleWhileMoving and
+	 * renderScaleWhileMovingMin is below 1.
+	 */
+	public get scalesWhileMoving(): boolean {
+		return (
+			Math.max(
+				0.25,
+				Math.min(
+					this._renderScaleWhileMoving,
+					this._renderScaleWhileMovingMin,
+				),
+			) < 1
+		);
 	}
 
 	/**

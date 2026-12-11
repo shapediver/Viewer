@@ -100,11 +100,20 @@ const SETTLE_SPREAD_FRAMES = 4;
  * lowered by one step when the median time between this many moving frames
  * is above ADAPTIVE_SCALE_SLOW ms, and raised by one step when it is below
  * ADAPTIVE_SCALE_FAST ms (60 Hz: 16.7 ms per frame, a missed frame 33 ms).
+ * SS-10881: the first decision of a movement, if it lowers the scale, jumps
+ * at least one step, to the scale whose pixel count fits
+ * ADAPTIVE_SCALE_TARGET ms. The first ADAPTIVE_SCALE_SKIP frames of a
+ * movement are not sampled (the shader roll-back frame, start hitches).
  */
 const ADAPTIVE_SCALE_SAMPLES = 8;
+const ADAPTIVE_SCALE_SKIP = 2;
 const ADAPTIVE_SCALE_SLOW = 22;
 const ADAPTIVE_SCALE_FAST = 14;
 const ADAPTIVE_SCALE_STEP = 0.1;
+const ADAPTIVE_SCALE_TARGET = 16;
+
+/** SS-10881: removes the float error of repeated scale steps. */
+const roundScale = (scale: number): number => Math.round(scale * 1e6) / 1e6;
 
 /**
  * SS-10805: how many estimated program variants one compile slice holds
@@ -318,6 +327,21 @@ export class RenderingManager implements IManager {
 	 */
 	private _adaptiveScale?: number;
 	private _adaptiveScaleSamples: number[] = [];
+	/**
+	 * SS-10881: the scale was decided once in the current movement. The first
+	 * decision may jump several steps, the later ones take one step.
+	 */
+	private _adaptiveScaleDecided = false;
+	/**
+	 * SS-10881: the first frames of a movement still to skip (the roll-back
+	 * of the interactive shaders and start hitches are not samples).
+	 */
+	private _adaptiveScaleSkip = ADAPTIVE_SCALE_SKIP;
+	/**
+	 * SS-10881: the last moving frame was drawn below full size. Only then
+	 * the frames after the stop are sharpened (no jump at the stop).
+	 */
+	private _lastMovingFrameSmall = false;
 	/**
 	 * SS-10738: the still frames with reflections drawn without a mean since
 	 * the last change, -1 right after a change, undefined when the frame drawn
@@ -1842,9 +1866,7 @@ export class RenderingManager implements IManager {
 					const viewerEvent = <ICameraEvent>e;
 					if (viewerEvent.viewportId !== this._renderingEngine.id)
 						return;
-					this._cameraMotion = "moving";
-					this._movingCameraId = viewerEvent.cameraId;
-					this.startRendering();
+					this.onCameraStart(viewerEvent.cameraId);
 				},
 			);
 			this._eventEngine.addListener(EVENTTYPE.CAMERA.CAMERA_END, (e) => {
@@ -1904,7 +1926,39 @@ export class RenderingManager implements IManager {
 	}
 
 	public render() {
+		this.onRenderRequest();
 		this.startAndStopRendering();
+	}
+
+	/**
+	 * SS-10881: autorotation is a movement (CAMERA_START ... CAMERA_END). A
+	 * redraw request during it (a scene or settings change) starts the
+	 * adaptive scale again at renderScaleWhileMoving; a drag does not call
+	 * render(), so it keeps the scale.
+	 */
+	private onRenderRequest(): void {
+		if (this.autoRotating()) this.resetAdaptiveScale();
+	}
+
+	/**
+	 * CAMERA_START of this viewport. A restart during "stopping" continues
+	 * the same movement. SS-10881: a drag during autorotation sends no new
+	 * CAMERA_START, so it keeps the scale.
+	 */
+	private onCameraStart(cameraId: string): void {
+		if (this._cameraMotion === "none") this.resetAdaptiveScale();
+		this._cameraMotion = "moving";
+		this._movingCameraId = cameraId;
+		this.startRendering();
+	}
+
+	/** SS-10881: the next movement starts again at renderScaleWhileMoving. */
+	private resetAdaptiveScale(): void {
+		this._lastMovingFrameSmall = false;
+		this._adaptiveScale = undefined;
+		this._adaptiveScaleDecided = false;
+		this._adaptiveScaleSamples = [];
+		this._adaptiveScaleSkip = ADAPTIVE_SCALE_SKIP;
 	}
 
 	public resize(width: number, height: number) {
@@ -2513,9 +2567,13 @@ export class RenderingManager implements IManager {
 		// SS-10762: frames of a moving camera may be rendered at a fraction of
 		// the drawing buffer. Only the render targets of the post-processing
 		// change; the canvas keeps its size.
+		const frameScale = this.renderPostProcessing()
+			? this.renderScale(trackBeauty)
+			: 1;
+		this.updateSharpenAtFullSize(trackBeauty, frameScale);
 		const scaleChanged =
 			this._renderingEngine.postProcessingManager.setRenderScale(
-				this.renderPostProcessing() ? this.renderScale(trackBeauty) : 1,
+				frameScale,
 			);
 		const resized = canvasResized || scaleChanged;
 		// SS-10796: a scale switch keeps the filtered image of the temporal pass
@@ -3219,16 +3277,18 @@ export class RenderingManager implements IManager {
 
 	/**
 	 * The fraction of the drawing buffer's size the next frame is rendered at
-	 * (SS-10762): renderScaleWhileMoving while the camera moves, otherwise 1.
+	 * (SS-10762): the adaptive scale (between renderScaleWhileMovingMin and
+	 * renderScaleWhileMoving) while the camera moves, otherwise 1.
 	 * A frame outside the render loop (a screenshot) is always full size.
 	 * SS-10873: the frames after CAMERA_END are full size already, while the
 	 * countdown to the beauty rendering runs (they keep the moving look). Not
 	 * with a fade-only temporal pass: it has no filtered image to carry over,
 	 * so the full size would show at once instead of in the cross-fade.
+	 * SS-10881: also with renderScaleWhileMoving 1 when the min is lower.
 	 */
 	private renderScale(trackBeauty: boolean): number {
 		const scale = this._renderingEngine.renderScaleWhileMoving;
-		if (!trackBeauty || !(scale < 1)) return 1;
+		if (!trackBeauty || !this._renderingEngine.scalesWhileMoving) return 1;
 		if (!this.cameraMoving()) return 1;
 		if (
 			this._cameraMotion === "stopping" &&
@@ -3245,6 +3305,13 @@ export class RenderingManager implements IManager {
 	 * display refreshes, and raises it again while they are fast. Only the
 	 * times between two moving frames count; a change of the scale resizes
 	 * the render targets, so the samples start over after it.
+	 * SS-10881: renderScaleWhileMoving 1 is a valid top of the range, and the
+	 * first decision of a movement, if it lowers the scale, jumps at least one
+	 * step, to the scale whose pixel count fits ADAPTIVE_SCALE_TARGET ms.
+	 * Autorotation is a movement (CAMERA_START ... CAMERA_END); the scale
+	 * resets to the maximum when the movement ended (motion none, no
+	 * autorotation), and on render()
+	 * during autorotation (a scene or settings change).
 	 */
 	private adaptRenderScale(deltaTime: number): void {
 		const max = this._renderingEngine.renderScaleWhileMoving;
@@ -3252,7 +3319,7 @@ export class RenderingManager implements IManager {
 			0.25,
 			Math.min(max, this._renderingEngine.renderScaleWhileMovingMin),
 		);
-		if (!(max < 1) || !(min < max)) {
+		if (!(min < max)) {
 			this._adaptiveScale = undefined;
 			this._adaptiveScaleSamples = [];
 			return;
@@ -3262,13 +3329,21 @@ export class RenderingManager implements IManager {
 			Math.max(min, this._adaptiveScale ?? max),
 		);
 		this._adaptiveScale = current;
-		if (this._cameraMotion !== "moving") {
+		if (this._cameraMotion !== "moving" && !this.autoRotating()) {
 			this._adaptiveScaleSamples = [];
 			// each movement starts again at renderScaleWhileMoving: on a
 			// 60 Hz screen the frames never come faster than 14 ms, so a
 			// slow phase (the first drag after a load) would otherwise lower
 			// the scale for good
-			if (this._cameraMotion === "none") this._adaptiveScale = max;
+			if (this._cameraMotion === "none") {
+				this._adaptiveScale = max;
+				this._adaptiveScaleDecided = false;
+				this._adaptiveScaleSkip = ADAPTIVE_SCALE_SKIP;
+			}
+			return;
+		}
+		if (this._adaptiveScaleSkip > 0) {
+			this._adaptiveScaleSkip--;
 			return;
 		}
 		const samples = this._adaptiveScaleSamples;
@@ -3278,10 +3353,46 @@ export class RenderingManager implements IManager {
 			Math.floor(samples.length / 2)
 		];
 		this._adaptiveScaleSamples = [];
-		if (median > ADAPTIVE_SCALE_SLOW)
-			this._adaptiveScale = Math.max(min, current - ADAPTIVE_SCALE_STEP);
-		else if (median < ADAPTIVE_SCALE_FAST)
-			this._adaptiveScale = Math.min(max, current + ADAPTIVE_SCALE_STEP);
+		if (median > ADAPTIVE_SCALE_SLOW) {
+			// rounded: repeated steps of 0.1 drift (0.7999999999999999) and
+			// would never reach full size again
+			let next = roundScale(current - ADAPTIVE_SCALE_STEP);
+			if (!this._adaptiveScaleDecided) {
+				const fit =
+					Math.floor(
+						current *
+							Math.sqrt(ADAPTIVE_SCALE_TARGET / median) *
+							10 +
+							1e-6,
+					) / 10;
+				next = Math.min(next, fit);
+			}
+			this._adaptiveScale = Math.max(min, next);
+		} else if (median < ADAPTIVE_SCALE_FAST)
+			this._adaptiveScale = Math.min(
+				max,
+				roundScale(current + ADAPTIVE_SCALE_STEP),
+			);
+		this._adaptiveScaleDecided = true;
+	}
+
+	/**
+	 * SS-10881: full-size moving frames are neither resampled nor sharpened;
+	 * the stop frames (SS-10873) and the fade-out after the stop (SS-10796)
+	 * are sharpened only when the last moving frame was below full size, so
+	 * the sharpening does not jump at the stop.
+	 */
+	private updateSharpenAtFullSize(
+		trackBeauty: boolean,
+		frameScale: number,
+	): void {
+		if (
+			trackBeauty &&
+			(this._cameraMotion === "moving" || this.autoRotating())
+		)
+			this._lastMovingFrameSmall = frameScale < 1;
+		this._renderingEngine.postProcessingManager.sharpenAtFullSize =
+			this._lastMovingFrameSmall;
 	}
 
 	/**
@@ -3674,8 +3785,9 @@ export class RenderingManager implements IManager {
 			this._cameraMotion === "moving" &&
 			(!this._renderingEngine.ambientOcclusionWhileMoving ||
 				!this._renderingEngine.softShadowsWhileMoving ||
-				// SS-10762: the frames stay small until the camera stopped
-				this._renderingEngine.renderScaleWhileMoving < 1)
+				// SS-10762, SS-10881: the frames may be small until the camera
+				// stopped
+				this._renderingEngine.scalesWhileMoving)
 		)
 			return;
 		// the moving phase ends with the beauty rendering
