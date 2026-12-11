@@ -2,6 +2,13 @@ import {expect, test} from "@playwright/test";
 import * as THREE from "three";
 import {ViewerPMREMGenerator} from "../../rendering-engine/rendering-engine-threejs/src/loaders/ViewerPMREMGenerator";
 import {
+	CACHED_LINK_BUDGET,
+	CACHED_LINK_SLOW,
+	LINKED_PROGRAMS_STORAGE_KEY,
+	linkedProgramList,
+	programSourceHash,
+} from "../../rendering-engine/rendering-engine-threejs/src/managers/LinkedProgramList";
+import {
 	PARALLEL_COMPILE_MAX_GAP,
 	PARALLEL_COMPILE_PROBE_AGE,
 	PARALLEL_COMPILE_WAIT_LIMIT,
@@ -386,6 +393,332 @@ test.describe("viewport", () => {
 			expect(canWaitForParallelCompile(renderer)).toBe(true),
 		);
 		expect(count("getProgramParameter")).toBe(reads);
+	});
+});
+
+test.describe("programs linked before (SS-10870)", () => {
+	const proto = RenderingManager.prototype as any;
+	const original = Object.getOwnPropertyDescriptor(
+		globalThis,
+		"localStorage",
+	);
+
+	/** A localStorage in memory, or none. */
+	function installStorage(withStorage: boolean) {
+		const items = new Map<string, string>();
+		if (withStorage)
+			Object.defineProperty(globalThis, "localStorage", {
+				configurable: true,
+				value: {
+					getItem: (key: string) => items.get(key) ?? null,
+					setItem: (key: string, value: string) =>
+						items.set(key, value),
+				},
+			});
+		else delete (globalThis as any).localStorage;
+		return items;
+	}
+	test.afterEach(() => {
+		if (original)
+			Object.defineProperty(globalThis, "localStorage", original);
+		else delete (globalThis as any).localStorage;
+	});
+
+	/** The hashes on the list, read from the storage of the test. */
+	const listed = (items: Map<string, string>): string[] =>
+		(
+			JSON.parse(items.get(LINKED_PROGRAMS_STORAGE_KEY) ?? "[]") as {
+				hashes: string[];
+			}[]
+		).flatMap((e) => e.hashes);
+
+	/** A renderer whose context reads the GLSL of a program from its shaders. */
+	function renderer(probeReady = true) {
+		const fake = probedRenderer(probeReady);
+		(fake.renderer.getContext() as any).getShaderSource = (s: string) => s;
+		return fake;
+	}
+
+	/** The hash a program of this GLSL gets. */
+	const hashOf = (fake: ReturnType<typeof renderer>, glsl: string) =>
+		programSourceHash(fake.renderer.getContext() as any, {
+			vertexShader: glsl,
+			fragmentShader: "f",
+		})!.hash;
+
+	function fakeManager(fake: ReturnType<typeof renderer>) {
+		const live: any[] = [];
+		const manager = {
+			_renderingEngine: {
+				renderer: fake.renderer,
+				loadingProgressManager: {addWork: () => {}, skip: () => {}},
+			},
+			_compileBatches: [] as {
+				programs: Set<unknown>;
+				wait: ParallelCompileWait;
+			}[],
+			_compileSkippedFrame: false,
+			_activeRendering: false,
+			_beautyFadeLastStep: 3,
+			_cyclePrograms: new Set<unknown>(),
+			_cycleLinked: new Set<unknown>(),
+			_hidden: true,
+			_compileSlices: [] as unknown[],
+			live,
+			livePrograms: () => [...live],
+			waitForNewPrograms: proto.waitForNewPrograms,
+			countProgramsDone: proto.countProgramsDone,
+		};
+		const linked: string[] = [];
+		/** A new program of this GLSL; its link takes `linkMs`. */
+		const program = (glsl: string, linkMs = 10, ready = false) => {
+			const p = {
+				vertexShader: glsl,
+				fragmentShader: "f",
+				isReady: () => ready,
+				getUniforms: () => {
+					linked.push(glsl);
+					now += linkMs;
+				},
+			};
+			live.push(p);
+			return p;
+		};
+		return {
+			manager,
+			live,
+			linked,
+			program,
+			/** the waitForNewPrograms of a compile that created `live` since `before` */
+			waitFor: (before: Set<unknown>) =>
+				proto.waitForNewPrograms.call(manager, before),
+			shadersCompiled: (): boolean => proto.shadersCompiled.call(manager),
+		};
+	}
+
+	test("a batch that is all on the list is linked at once, smallest first", () => {
+		const items = installStorage(true);
+		const fake = renderer();
+		const m = fakeManager(fake);
+		const big = m.program("xxxxxxxxxx");
+		const small = m.program("x");
+		const middle = m.program("xxxxx");
+		const list = linkedProgramList(fake.renderer);
+		list.add(["x", "xxxxx", "xxxxxxxxxx"].map((g) => hashOf(fake, g)));
+		m.waitFor(new Set());
+		expect(m.linked).toEqual(["x", "xxxxx", "xxxxxxxxxx"]);
+		expect(m.manager._compileBatches).toHaveLength(0);
+		for (const p of [big, small, middle])
+			expect(m.manager._cycleLinked.has(p)).toBe(true);
+		expect(m.shadersCompiled()).toBe(true);
+		expect(listed(items)).toHaveLength(3);
+	});
+
+	test("a batch with one unknown program waits as before and links nothing", () => {
+		const items = installStorage(true);
+		const fake = renderer();
+		const m = fakeManager(fake);
+		m.program("known");
+		m.program("unknown");
+		linkedProgramList(fake.renderer).add([hashOf(fake, "known")]);
+		m.waitFor(new Set());
+		expect(m.linked).toEqual([]);
+		expect(m.manager._compileBatches).toHaveLength(1);
+		expect(m.manager._compileBatches[0].programs.size).toBe(2);
+		expect(m.manager._cycleLinked.size).toBe(0);
+		// nothing was added either
+		expect(listed(items)).toEqual([hashOf(fake, "known")]);
+	});
+
+	test("a program whose source cannot be read keeps the batch waiting", () => {
+		installStorage(true);
+		const fake = renderer();
+		const m = fakeManager(fake);
+		m.program("known");
+		const odd = m.program("odd");
+		(odd as any).vertexShader = undefined;
+		linkedProgramList(fake.renderer).add([hashOf(fake, "known")]);
+		m.waitFor(new Set());
+		expect(m.linked).toEqual([]);
+		expect(m.manager._compileBatches).toHaveLength(1);
+	});
+
+	test("a slow link turns the list off and the rest waits in the background", () => {
+		const items = installStorage(true);
+		const fake = renderer();
+		const m = fakeManager(fake);
+		const quick = m.program("a", 10);
+		const slow = m.program("bb", 200);
+		const rest = m.program("ccc", 10);
+		linkedProgramList(fake.renderer).add(
+			["a", "bb", "ccc", "other"].map((g) => hashOf(fake, g)),
+		);
+		m.waitFor(new Set());
+		expect(m.linked).toEqual(["a", "bb"]);
+		expect(m.manager._compileBatches).toHaveLength(1);
+		expect([...m.manager._compileBatches[0].programs]).toEqual([rest]);
+		expect(m.manager._cycleLinked.has(quick)).toBe(true);
+		expect(m.manager._cycleLinked.has(slow)).toBe(true);
+		expect(m.manager._cycleLinked.has(rest)).toBe(false);
+		// the list is off: nothing is listed, not even the programs linked here
+		expect(listed(items)).toEqual([]);
+		expect(linkedProgramList(fake.renderer).enabled).toBe(false);
+		// the rest reports ready later and is not added either
+		rest.isReady = () => true;
+		expect(m.shadersCompiled()).toBe(true);
+		expect(listed(items)).toEqual([]);
+		expect(linkedProgramList(fake.renderer).has(hashOf(fake, "ccc"))).toBe(
+			false,
+		);
+	});
+
+	test("a list that was turned off links nothing in a later session", () => {
+		const items = installStorage(true);
+		const fake = renderer();
+		const m = fakeManager(fake);
+		m.program("a", 200);
+		linkedProgramList(fake.renderer).add([hashOf(fake, "a")]);
+		m.waitFor(new Set());
+		expect(m.linked).toEqual(["a"]);
+		// a new renderer (the next visit) reads the stored flag
+		const next = renderer();
+		const n = fakeManager(next);
+		n.program("a");
+		// the hash is put back; the stored off flag must keep the list off
+		linkedProgramList(next.renderer).add([hashOf(next, "a")]);
+		expect(linkedProgramList(next.renderer).enabled).toBe(false);
+		n.waitFor(new Set());
+		expect(n.linked).toEqual([]);
+		expect(n.manager._compileBatches).toHaveLength(1);
+		expect(listed(items)).toEqual([]);
+	});
+
+	test("an unreliable status links nothing and does not wait (SS-10786)", () => {
+		installStorage(true);
+		// the probe stays not ready until the status turns unreliable
+		const fake = renderer(false);
+		runFrames(2 * PARALLEL_COMPILE_PROBE_AGE, () =>
+			canWaitForParallelCompile(fake.renderer),
+		);
+		expect(canWaitForParallelCompile(fake.renderer)).toBe(false);
+		const m = fakeManager(fake);
+		m.program("a");
+		m.program("bb");
+		linkedProgramList(fake.renderer).add(
+			["a", "bb"].map((g) => hashOf(fake, g)),
+		);
+		m.waitFor(new Set());
+		expect(m.linked).toEqual([]);
+		expect(m.manager._compileBatches).toHaveLength(0);
+	});
+
+	test("a batch that takes too long in total stops, the rest waits and the list stays on", () => {
+		const items = installStorage(true);
+		const fake = renderer();
+		const m = fakeManager(fake);
+		const glsl = ["a", "bb", "ccc", "dddd", "eeeee", "ffffff", "ggggggg"];
+		// every link is quick, together they pass the budget
+		const programs = glsl.map((g) => m.program(g, CACHED_LINK_SLOW));
+		linkedProgramList(fake.renderer).add(glsl.map((g) => hashOf(fake, g)));
+		m.waitFor(new Set());
+		expect(m.linked.length).toBeGreaterThan(1);
+		expect(m.linked.length).toBeLessThan(glsl.length);
+		expect(m.manager._compileBatches).toHaveLength(1);
+		const rest = [...m.manager._compileBatches[0].programs] as any[];
+		expect(rest).toHaveLength(glsl.length - m.linked.length);
+		// no single link was slow: the list stays on and keeps every hash
+		expect(linkedProgramList(fake.renderer).enabled).toBe(true);
+		expect(listed(items)).toHaveLength(glsl.length);
+		expect(CACHED_LINK_BUDGET).toBeGreaterThan(CACHED_LINK_SLOW);
+		// the rest reports ready later and is on the list afterwards
+		for (const p of rest) p.isReady = () => true;
+		expect(m.shadersCompiled()).toBe(true);
+		for (const p of programs)
+			expect(
+				linkedProgramList(fake.renderer).has(
+					hashOf(fake, p.vertexShader as string),
+				),
+			).toBe(true);
+	});
+
+	test("a visible viewport does not keep the linked programs", () => {
+		installStorage(true);
+		const fake = renderer();
+		const m = fakeManager(fake);
+		m.manager._hidden = false;
+		m.program("a");
+		linkedProgramList(fake.renderer).add([hashOf(fake, "a")]);
+		m.waitFor(new Set());
+		expect(m.linked).toEqual(["a"]);
+		expect(m.manager._cycleLinked.size).toBe(0);
+	});
+
+	test("programs that report ready are added to the list, expired ones are not", () => {
+		const items = installStorage(true);
+		const fake = renderer();
+		const m = fakeManager(fake);
+		const first = m.program("first");
+		const stuck = m.program("stuck");
+		m.waitFor(new Set());
+		expect(m.manager._compileBatches).toHaveLength(1);
+		expect(listed(items)).toEqual([]);
+		first.isReady = () => true;
+		expect(m.shadersCompiled()).toBe(false);
+		expect(listed(items)).toEqual([hashOf(fake, "first")]);
+		// the wait ends without the driver reporting the other one
+		runFrames(PARALLEL_COMPILE_WAIT_LIMIT + FRAME, () =>
+			m.shadersCompiled(),
+		);
+		expect(m.manager._compileBatches).toHaveLength(0);
+		expect(stuck.isReady()).toBe(false);
+		expect(listed(items)).toEqual([hashOf(fake, "first")]);
+	});
+
+	test("a released program is not added to the list", () => {
+		const items = installStorage(true);
+		const fake = renderer();
+		const m = fakeManager(fake);
+		const gone = m.program("gone");
+		gone.isReady = () => true;
+		m.waitFor(new Set());
+		m.live.length = 0;
+		expect(m.shadersCompiled()).toBe(true);
+		expect(listed(items)).toEqual([]);
+	});
+
+	test("without storage nothing is linked here and the batch waits", () => {
+		installStorage(false);
+		const fake = renderer();
+		const m = fakeManager(fake);
+		m.program("a");
+		m.waitFor(new Set());
+		expect(m.linked).toEqual([]);
+		expect(m.manager._compileBatches).toHaveLength(1);
+	});
+
+	test("without the extension nothing is linked here", () => {
+		const items = installStorage(true);
+		const fake = fakeRenderer({extension: false});
+		(fake.renderer.getContext() as any).getShaderSource = (s: string) => s;
+		const m = fakeManager(fake as any);
+		m.program("a");
+		linkedProgramList(fake.renderer).add([hashOf(fake as any, "a")]);
+		m.waitFor(new Set());
+		expect(m.linked).toEqual([]);
+		expect(m.manager._compileBatches).toHaveLength(0);
+		expect(listed(items)).toEqual([hashOf(fake as any, "a")]);
+	});
+
+	test("a lost context links nothing here", () => {
+		installStorage(true);
+		const fake = renderer();
+		const m = fakeManager(fake);
+		m.program("a");
+		linkedProgramList(fake.renderer).add([hashOf(fake, "a")]);
+		fake.control.lost = true;
+		m.waitFor(new Set());
+		expect(m.linked).toEqual([]);
+		expect(m.manager._compileBatches).toHaveLength(1);
 	});
 });
 
