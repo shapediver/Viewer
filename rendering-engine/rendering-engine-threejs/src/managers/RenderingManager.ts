@@ -2685,6 +2685,10 @@ export class RenderingManager implements IManager {
 		this._renderingEngine.postProcessingManager.ambientOcclusionSuspended =
 			!this._renderingEngine.ambientOcclusionWhileMoving &&
 			this.cameraMoving();
+		// SS-10872: the reflection noise stays fixed while the camera moves;
+		// still frames step it themselves (see SSREffect.setNoiseFrame)
+		this._renderingEngine.postProcessingManager.reflectionNoiseFixed =
+			options.softShadowRendering !== true && this.cameraMoving();
 		const toneMapBackground =
 			renderPostProcessing && this.toneMapsBackground();
 
