@@ -2960,7 +2960,7 @@ export class RenderingManager implements IManager {
 				);
 			}
 		} else {
-			// SS-10744: a frame of a moving camera is jittered and blended
+			// SS-10744: a frame of a moving camera is blended
 			// with the filtered image of the frames before it
 			if (temporal && this.cameraMoving()) {
 				postProcessing.beginTemporalFrame(camera, "moving");
