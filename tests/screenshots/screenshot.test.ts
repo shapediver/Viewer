@@ -2,6 +2,7 @@ import {expect, test} from "@playwright/test";
 import * as ShapeDiverViewer from "@shapediver/viewer";
 
 import {sdeuc1, sdr7euc1} from "../models.json";
+import {waitForSmoothFrames} from "../waitForSmoothFrames";
 
 const name = "screenshots";
 
@@ -9,9 +10,7 @@ test.describe("Screenshots", () => {
 	test.describe.configure({mode: "parallel"});
 
 	test.beforeEach(async ({page}) => {
-		await page.goto(
-			"test-cdn/index.html",
-		);
+		await page.goto("test-cdn/index.html");
 	});
 
 	for (const modelDescription of [sdeuc1, sdr7euc1]) {
@@ -52,6 +51,7 @@ test.describe("Screenshots", () => {
 					},
 					{ticket: modelTicket, modelViewUrl: backend},
 				);
+				await waitForSmoothFrames(page);
 				await expect(page).toHaveScreenshot(
 					name + "/" + modelDescription.name + "/" + model + ".png",
 				);

@@ -8,6 +8,12 @@ import * as THREE from "three";
 import {GemMaterial} from "../materials/GemMaterial";
 import {BatchedLines, type BatchedLinesMode} from "../objects/BatchedLines";
 import {BatchOverlayMesh} from "../objects/BatchOverlayMesh";
+import {
+	applyScreenLineMaterialState,
+	patchScreenLineShader,
+	SCREEN_LINE_PROGRAM_KEY,
+	screenLineCounts,
+} from "../objects/screenLines";
 import {SD_DATA_TYPE, SDObject, setBatchHidden} from "../objects/SDObject";
 import {RenderingEngine} from "../RenderingEngine";
 import {canPatchBatchMaterial, patchBatchRangeShader} from "./batchDrawRanges";
@@ -168,6 +174,7 @@ export class MaterialBatchManager {
 			renderOrder: number;
 			castShadow: boolean;
 			receiveShadow: boolean;
+			smooth: boolean;
 			key: string;
 		}
 	>();
@@ -176,6 +183,10 @@ export class MaterialBatchManager {
 	private _drawRanges = true;
 	/** The batch a batch material belongs to: its shader reads that batch's vertex table. */
 	private _rangeMeshes = new WeakMap<THREE.Material, SDBatchedMesh>();
+	/** The smooth line batch a batch material belongs to: its shader reads that batch's uniforms. */
+	private _lineBatches = new WeakMap<THREE.Material, BatchedLines>();
+	/** Draw static lines as smooth screen-space lines (SS-10875). */
+	private _smoothLines = true;
 	private _closed = false;
 
 	constructor(private readonly _renderingEngine: RenderingEngine) {
@@ -346,7 +357,10 @@ export class MaterialBatchManager {
 			this.addEntries(adds);
 		}
 		for (const batch of shrunk)
-			if (this._batches.has(batch) && batch.members.size < 2)
+			if (
+				this._batches.has(batch) &&
+				batch.members.size < this.minMembers(batch)
+			)
 				this.dissolve(batch, released);
 		for (const member of apply)
 			if (this._members.get(member.id) === member)
@@ -566,11 +580,8 @@ export class MaterialBatchManager {
 				!this._members.has(id)
 			)
 				continue;
-			const position = mesh.geometry.getAttribute("position");
-			const vertices = position?.count ?? 0;
+			const {vertices, indices} = this.entryCounts(mesh);
 			if (vertices === 0 || vertices > MAX_VERTICES) continue;
-			const index = mesh.geometry.getIndex();
-			const indices = index ? index.count : 0;
 			if (indices > MAX_INDICES) continue;
 			entries.push({
 				id,
@@ -607,6 +618,46 @@ export class MaterialBatchManager {
 				return child;
 		}
 		return undefined;
+	}
+
+	/**
+	 * A line object that batches as quads for smooth screen-space lines. A
+	 * line that casts a shadow stays a GL line: the shadow pass draws the
+	 * quads without the line shader, so they have no area and would cast no
+	 * shadow.
+	 */
+	private isSmoothLine(object: BatchSource): boolean {
+		return (
+			this._smoothLines &&
+			!object.castShadow &&
+			this.lineModeOf(object) !== null
+		);
+	}
+
+	/** Whether a batch material belongs to a smooth line batch. */
+	public isSmoothLineMaterial(material: THREE.Material): boolean {
+		return this._lineBatches.get(material)?.smooth === true;
+	}
+
+	/** Vertices and indices a mesh takes in its batch: quads for a smooth line. */
+	private entryCounts(mesh: BatchSource): {
+		vertices: number;
+		indices: number;
+	} {
+		const mode = this.lineModeOf(mesh);
+		if (mode !== null && this.isSmoothLine(mesh))
+			return screenLineCounts(mesh.geometry, mode);
+		const position = mesh.geometry.getAttribute("position");
+		const index = mesh.geometry.getIndex();
+		return {
+			vertices: position?.count ?? 0,
+			indices: index ? index.count : 0,
+		};
+	}
+
+	/** A batch of one mesh is dissolved, except for smooth lines: one draw either way. */
+	private minMembers(batch: MaterialBatch): number {
+		return batch.mesh instanceof BatchedLines && batch.mesh.smooth ? 1 : 2;
 	}
 
 	/** The primitive mode of a line object, or null for a mesh. */
@@ -670,14 +721,18 @@ export class MaterialBatchManager {
 			cached.attributes === this.attributeCount(mesh.geometry) &&
 			cached.renderOrder === mesh.renderOrder &&
 			cached.castShadow === mesh.castShadow &&
-			cached.receiveShadow === mesh.receiveShadow
+			cached.receiveShadow === mesh.receiveShadow &&
+			cached.smooth === this.isSmoothLine(mesh)
 		)
 			return cached.key;
 		const key = [
 			this.materialKey(material),
 			this.geometryKey(mesh.geometry),
-			// Lines, strips and loops never share a batch.
-			this.lineModeOf(mesh) ?? "mesh",
+			// Lines, strips and loops never share a batch, and neither do
+			// smooth and GL lines.
+			this.isSmoothLine(mesh)
+				? `${this.lineModeOf(mesh)}|smooth`
+				: (this.lineModeOf(mesh) ?? "mesh"),
 			mesh.renderOrder,
 			mesh.castShadow ? 1 : 0,
 			mesh.receiveShadow ? 1 : 0,
@@ -690,6 +745,7 @@ export class MaterialBatchManager {
 			renderOrder: mesh.renderOrder,
 			castShadow: mesh.castShadow,
 			receiveShadow: mesh.receiveShadow,
+			smooth: this.isSmoothLine(mesh),
 			key,
 		});
 		return key;
@@ -813,7 +869,10 @@ export class MaterialBatchManager {
 			// (the amber around the insect) must stay a mesh. Several
 			// panes that share a transmissive material still batch:
 			// separate transmission draws stack and darken the volume.
-			if (chunk.length < 2 || this.isFewLarge(chunk)) {
+			// Smooth lines are the exception: they batch alone as well, since
+			// a batch of quads is the only way to draw them smooth.
+			const smoothLine = this.isSmoothLine(chunk[0].mesh);
+			if (!smoothLine && (chunk.length < 2 || this.isFewLarge(chunk))) {
 				for (const entry of chunk) this.rememberLone(entry);
 				continue;
 			}
@@ -831,7 +890,8 @@ export class MaterialBatchManager {
 				batchMaterial,
 				record ? record.materialData : null,
 			);
-			const indexed = chunk[0].indices > 0;
+			// A smooth line batch always holds an index: its quads need one.
+			const indexed = smoothLine || chunk[0].indices > 0;
 			// Meshes that share a primitive share its BufferGeometry. The
 			// batch stores each one once and draws it per instance.
 			const unique = new Set<THREE.BufferGeometry>();
@@ -854,7 +914,26 @@ export class MaterialBatchManager {
 					vertices,
 					indexed ? indices : 1,
 					batchMaterial,
+					smoothLine,
 				) as unknown as THREE.BatchedMesh;
+				if (smoothLine) {
+					this._lineBatches.set(
+						batchMaterial,
+						batchMesh as BatchedLines,
+					);
+					applyScreenLineMaterialState(batchMaterial);
+					(batchMesh as BatchedLines).referenceCssHeight = () =>
+						this._renderingEngine.lineReferenceCssHeight;
+					// a source that does not write depth stays behind later draws
+					(batchMesh as BatchedLines).depthPrePass =
+						source.depthWrite !== false;
+					// an opaque source stays opaque under custom blending
+					(
+						batchMesh as BatchedLines
+					).screenLineUniforms.sdLineOpaque.value = source.transparent
+						? 0
+						: 1;
+				}
 			} else {
 				const rangeMesh = new SDBatchedMesh(
 					chunk.length,
@@ -874,7 +953,12 @@ export class MaterialBatchManager {
 			batchMesh.matrixAutoUpdate = false;
 			batchMesh.castShadow = chunk[0].mesh.castShadow;
 			batchMesh.receiveShadow = chunk[0].mesh.receiveShadow;
-			batchMesh.renderOrder = chunk[0].mesh.renderOrder;
+			// A smooth line batch is blended without being transparent: it is in
+			// the opaque list, and the half step draws it after the opaque
+			// objects of the same order (they must be in the depth buffer) and
+			// before transmissive and transparent ones, as GL lines were.
+			batchMesh.renderOrder =
+				chunk[0].mesh.renderOrder + (smoothLine ? 0.5 : 0);
 			batchMesh.userData.batchNodes = [] as (ITreeNode | undefined)[];
 			batchMesh.userData.batchKeys = [] as (string | undefined)[];
 			batchMesh.userData.batchGeometries = [] as (
@@ -903,7 +987,8 @@ export class MaterialBatchManager {
 
 			for (const entry of chunk) this.attach(batch, entry);
 			// Entries that did not fit in three.js leave a batch of one or none.
-			if (batch.members.size < 2) this.dissolve(batch, released);
+			if (batch.members.size < this.minMembers(batch))
+				this.dissolve(batch, released);
 		}
 		for (const mesh of released)
 			this._renderingEngine.renderingManager.requestCompile(mesh);
@@ -1157,15 +1242,15 @@ export class MaterialBatchManager {
 	}
 
 	private entryOfMember(member: BatchMember): BatchEntry {
-		const index = member.mesh.geometry.getIndex();
+		const {vertices, indices} = this.entryCounts(member.mesh);
 		return {
 			id: member.id,
 			key: member.batch.key,
 			mesh: member.mesh,
 			node: member.node,
 			geometry: member.geometry,
-			vertices: member.mesh.geometry.getAttribute("position").count,
-			indices: index ? index.count : 0,
+			vertices,
+			indices,
 		};
 	}
 
@@ -1256,6 +1341,9 @@ export class MaterialBatchManager {
 				shader.uniforms.lightSizeUV = {value: 0};
 				shader.uniforms.blending = {value: 0};
 			}
+			const lines = this._lineBatches.get(batchMaterial);
+			if (lines?.smooth)
+				patchScreenLineShader(shader, lines.screenLineUniforms);
 			if (canPatchBatchMaterial(batchMaterial)) {
 				const mesh = this._rangeMeshes.get(batchMaterial);
 				if (mesh) {
@@ -1271,8 +1359,13 @@ export class MaterialBatchManager {
 		};
 		// The patched shader is another program than the stock one.
 		const programKey = batchMaterial.customProgramCacheKey;
+		const lineBatches = this._lineBatches;
 		batchMaterial.customProgramCacheKey = function (this: THREE.Material) {
-			return `${programKey.call(this)}|sdRanges`;
+			const key = `${programKey.call(this)}|sdRanges`;
+			// The patched line shader is another program than the plain line one.
+			return lineBatches.get(this)?.smooth
+				? `${key}|${SCREEN_LINE_PROGRAM_KEY}`
+				: key;
 		};
 		if (
 			"color" in batchMaterial &&
@@ -1297,7 +1390,12 @@ export class MaterialBatchManager {
 		// too. Its passes without the range shader (shadow depth, effects)
 		// then stay cheap. With the switch off, a blended batch is sorted
 		// and culled per member, as before SS-10682.
-		const ranges = mesh instanceof SDBatchedMesh && mesh.drawsRanges;
+		// A smooth line batch is blended but not transparent (opaque list,
+		// custom blending): its members are thin lines, so sorting and
+		// culling them per frame would cost more than it shows.
+		const ranges =
+			(mesh instanceof SDBatchedMesh && mesh.drawsRanges) ||
+			(mesh instanceof BatchedLines && mesh.smooth);
 		const transparent =
 			!ranges && (mesh.material as THREE.Material).transparent;
 		if (
@@ -1611,8 +1709,44 @@ export class MaterialBatchManager {
 		}
 	}
 
+	/** Draw static lines as smooth screen-space lines (default), or as GL lines. */
+	public get smoothLines(): boolean {
+		return this._smoothLines;
+	}
+
+	/**
+	 * Every line batch is dissolved and the lines are batched again in the new
+	 * mode: their members go back to their source meshes first, as in
+	 * `dissolve`, and a lone line that waited for a partner is looked at again.
+	 */
+	public setSmoothLines(on: boolean): void {
+		if (this._smoothLines === on) return;
+		this._smoothLines = on;
+		if (this._closed) return;
+		const released: BatchSource[] = [];
+		for (const batch of [...this._batches]) {
+			if (!(batch.mesh instanceof BatchedLines)) continue;
+			for (const member of batch.members) {
+				this._currentIds.delete(member.node.id);
+				this._touched.set(member.node.id, member.node);
+			}
+			this.disposeBatch(batch, released);
+		}
+		for (const [mesh, entry] of [...this._lone]) {
+			if (this.lineModeOf(mesh) === null) continue;
+			this._currentIds.delete(entry.node.id);
+			this._touched.set(entry.node.id, entry.node);
+			this.forgetLone(mesh);
+		}
+		this.rebuild();
+		for (const mesh of released)
+			if (mesh.visible)
+				this._renderingEngine.renderingManager.requestCompile(mesh);
+	}
+
 	private disposeBatchMesh(mesh: THREE.BatchedMesh): void {
 		if (mesh instanceof SDBatchedMesh) mesh.disposeRangeTextures();
+		if (mesh instanceof BatchedLines) mesh.disposeDepthMaterial();
 		const textures = mesh as THREE.BatchedMesh & {
 			_matricesTexture: {dispose(): void} | null;
 			_colorsTexture: {dispose(): void} | null;

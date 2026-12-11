@@ -259,6 +259,8 @@ test.describe("viewport", () => {
 			// a compile creates one program that never reports ready
 			compileForDraw: () => live.push({isReady: () => false}),
 			compileShadowDepth: () => {},
+			// no smooth line batches (SS-10875)
+			compileScreenLineDepth: () => {},
 			// the lights stay as they are: the fake has none
 			withLightsOff: (draw: () => void) => draw(),
 			// no post-processing chain to compile (SS-10519)
