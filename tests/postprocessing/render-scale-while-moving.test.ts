@@ -54,6 +54,8 @@ const setOptions = (
 	page: Page,
 	options: {
 		scale?: number;
+		/** renderScaleWhileMovingMin */
+		min?: number;
 		filter?: Filter;
 		taa?: boolean;
 		/** frames of the still image, averaged after the stop */
@@ -70,6 +72,8 @@ const setOptions = (
 			w.viewer.postProcessing.antiAliasingTechnique = options.technique;
 		if (options.scale !== undefined)
 			w.viewer.renderScaleWhileMoving = options.scale;
+		if (options.min !== undefined)
+			w.viewer.renderScaleWhileMovingMin = options.min;
 		if (options.filter !== undefined)
 			w.viewer.renderScaleFilter = options.filter;
 		if (options.taa !== undefined)
@@ -609,7 +613,8 @@ test.describe("Render scale while the camera moves", () => {
 					);
 				});
 				await page.mouse.up();
-				// at least 2 rounds of 8 moving frames: 0.7, 0.6, 0.5
+				// one decision reaches 0.5 (the first step jumps), after
+				// more than 20 moving frames in total
 				expect(widths.length).toBeGreaterThan(20);
 				const lowest = Math.round(canvas * Math.min(min, 0.7));
 				// never below the minimum, and it reaches it
@@ -618,6 +623,223 @@ test.describe("Render scale while the camera moves", () => {
 				expect(widths[widths.length - 1]).toBe(lowest);
 			});
 		});
+
+	// SS-10881: scale 1 with a lower minimum adapts: each move starts at full
+	// size, the first step down jumps to the scale the frame time asks for
+	test("renderScaleWhileMoving 1: slow moving frames step the scale down to renderScaleWhileMovingMin 0.5, and the frames after the stop are full size (SS-10881)", async ({
+		browser,
+	}) => {
+		await withScene(browser, async (page) => {
+			await setOptions(page, {scale: 1});
+			await page.evaluate(async () => {
+				const w = <any>window;
+				const viewer = w.viewer;
+				viewer.renderScaleWhileMovingMin = 0.5;
+				// cheap frames, also on a software renderer
+				viewer.maximumRenderingSize = {width: 64, height: 48};
+				await w.rendered();
+			});
+			const box = (await page.locator("#canvas").boundingBox())!;
+			const x = box.x + box.width / 2;
+			const y = box.y + box.height / 2;
+			// one drag with every frame held 30 ms, slower than the 22 ms limit
+			const slowDrag = async () => {
+				await page.evaluate(() => {
+					const w = <any>window;
+					w.viewer.preRenderingCallback = () => {
+						const end = performance.now() + 30;
+						while (performance.now() < end);
+					};
+					w.recorded = {down: true, moving: [], after: []};
+				});
+				await page.mouse.move(x, y);
+				await page.mouse.down();
+				// small steps without a pause: the camera never rests
+				for (let step = 1; step <= 60; step++)
+					await page.mouse.move(x + step, y + step * 0.5);
+				const moving = await page.evaluate(() => {
+					const w = <any>window;
+					w.recorded.down = false;
+					w.viewer.preRenderingCallback = () => {};
+					// the number of frames recorded when the camera ended (the
+					// last CAMERA_END counts: a stall can send one mid-drag)
+					w.cameraEndIndex = -1;
+					w.SDV.addListener(w.SDV.EVENTTYPE.CAMERA.CAMERA_END, () => {
+						w.cameraEndIndex =
+							w.recorded.moving.length + w.recorded.after.length;
+					});
+					return w.recorded.moving as [number, number][];
+				});
+				await page.mouse.up();
+				// the frames after the stop, until no further frame follows
+				const after = await page.evaluate(async () => {
+					const w = <any>window;
+					await new Promise<void>((resolve) => {
+						const check = () =>
+							performance.now() - w.lastFrame > 1000
+								? resolve()
+								: setTimeout(check, 100);
+						check();
+					});
+					return {
+						after: w.recorded.after as [number, number][],
+						endIndex: w.cameraEndIndex as number,
+					};
+				});
+				return {moving, after: after.after, endIndex: after.endIndex};
+			};
+			const {moving, after, endIndex} = await slowDrag();
+
+			// 2 skipped frames + 3 decisions of 8 moving frames each
+			expect(moving.length).toBeGreaterThan(26);
+			const canvas = moving[0][1];
+			const at = (scale: number) => Math.round(canvas * scale);
+			const widths = moving.map(([buffer]) => buffer);
+			// the move starts at full size
+			expect(widths[0]).toBe(canvas);
+			// never below the minimum, and it reaches it
+			for (const width of widths)
+				expect(width).toBeGreaterThanOrEqual(at(0.5));
+			expect(widths[widths.length - 1]).toBe(at(0.5));
+			// the first step down skips at least one 0.1 step (it jumps to
+			// the scale the frame time asks for; the frame time comes from
+			// the animation frame timestamps, so the exact value depends
+			// on the refresh rate) and stays in range
+			const firstChange = widths.findIndex((width) => width !== canvas);
+			expect(firstChange).toBeGreaterThan(0);
+			// frames of 30 ms or more ask for 0.7 at most
+			expect(widths[firstChange]).toBeLessThanOrEqual(at(0.7));
+			expect(widths[firstChange]).toBeGreaterThanOrEqual(at(0.5));
+			expect(widths).not.toContain(at(0.9));
+			// every frame from the camera end on is full size (the camera
+			// keeps moving with damping after the release, so the frames
+			// before CAMERA_END may still be small)
+			const all = [...moving, ...after];
+			expect(endIndex).toBeGreaterThan(0);
+			const stop = all.slice(endIndex);
+			expect(stop.length).toBeGreaterThan(0);
+			for (const [buffer, size] of stop) expect(buffer).toBe(size);
+			// a second move starts at full size again
+			const second = await slowDrag();
+			expect(second.moving.length).toBeGreaterThan(0);
+			expect(second.moving[0][0]).toBe(second.moving[0][1]);
+		});
+	});
+
+	test("renderScaleWhileMoving 1 with a lower min: fast moving frames stay full size and are neither upscaled nor sharpened (SS-10881)", async ({
+		browser,
+	}) => {
+		await withScene(browser, async (page) => {
+			await recordFrames(page);
+			await setOptions(page, {
+				scale: 1,
+				filter: "sharp",
+				taa: true,
+				accumulation: 16,
+			});
+			await page.evaluate(async () => {
+				const w = <any>window;
+				w.viewer.renderScaleWhileMovingMin = 0.5;
+				// recordFrames reads the whole canvas at every frame: a small
+				// drawing buffer keeps the frames fast enough for full size
+				w.viewer.maximumRenderingSize = {width: 160, height: 120};
+				await w.rendered();
+			});
+			// the pass stays in the chain at scale 1 with a lower minimum
+			expect(await lastPass(page)).toContain("BicubicUpscaleEffect");
+			await startFrames(page);
+			await drag(page);
+			const frames = await takeFrames(page);
+			const moving = frames.filter((f) => f.down);
+			expect(moving.length).toBeGreaterThan(5);
+			// the move starts at full size on any machine
+			expect(moving[0].buffer).toBe(moving[0].canvas);
+			// on a slow machine the scale may legitimately step down
+			test.skip(
+				frames.some((f) => f.buffer < f.canvas),
+				"a moving frame was small: the machine is too slow for full size",
+			);
+			// a movement without small frames is never upscaled or sharpened,
+			// also after the stop
+			for (const frame of frames) {
+				expect(frame.buffer).toBe(frame.canvas);
+				expect(frame.upscaleRan).toBe(false);
+				expect(frame.sharpUniform).toBe(0);
+			}
+		});
+	});
+
+	test("renderScaleWhileMoving 1: after a move whose last frames were small, the frames after the stop are sharpened (SS-10881)", async ({
+		browser,
+	}) => {
+		await withScene(browser, async (page) => {
+			await recordFrames(page);
+			await setOptions(page, {
+				scale: 1,
+				filter: "sharp",
+				taa: true,
+				accumulation: 16,
+			});
+			await page.evaluate(async () => {
+				const w = <any>window;
+				const viewer = w.viewer;
+				viewer.renderScaleWhileMovingMin = 0.5;
+				// cheap frames, also on a software renderer
+				viewer.maximumRenderingSize = {width: 64, height: 48};
+				await w.rendered();
+				// each frame is held 30 ms, slower than the 22 ms limit
+				viewer.preRenderingCallback = () => {
+					const end = performance.now() + 30;
+					while (performance.now() < end);
+				};
+				w.recorded = {down: true, moving: [], after: []};
+			});
+			await startFrames(page);
+			const box = (await page.locator("#canvas").boundingBox())!;
+			const x = box.x + box.width / 2;
+			const y = box.y + box.height / 2;
+			await page.mouse.move(x, y);
+			await page.mouse.down();
+			// small steps without a pause: the camera never rests
+			for (let step = 1; step <= 60; step++)
+				await page.mouse.move(x + step, y + step * 0.5);
+			// the frames stay slow until the camera ended (CAMERA_END comes
+			// after the damping), so the last moving frame is small on any
+			// refresh rate
+			await page.evaluate(() => {
+				const w = <any>window;
+				w.recorded.down = false;
+				const token = w.SDV.addListener(
+					w.SDV.EVENTTYPE.CAMERA.CAMERA_END,
+					() => {
+						w.viewer.preRenderingCallback = () => {};
+						w.SDV.removeListener(token);
+					},
+				);
+			});
+			await page.mouse.up();
+			await page.evaluate(async () => {
+				const w = <any>window;
+				await new Promise<void>((resolve) => {
+					const check = () =>
+						performance.now() - w.lastFrame > 1000
+							? resolve()
+							: setTimeout(check, 100);
+					check();
+				});
+			});
+			const frames = await takeFrames(page);
+			const lastSmall = frames
+				.map((f) => f.buffer < f.canvas)
+				.lastIndexOf(true);
+			expect(lastSmall).toBeGreaterThan(0);
+			// the frames after the last small one are the stop frames
+			const stop = frames.slice(lastSmall + 1);
+			expect(stop.length).toBeGreaterThan(0);
+			expect(stop[0].upscaleRan).toBe(true);
+			expect(stop[0].sharpUniform).toBeGreaterThan(0);
+		});
+	});
 
 	test("a change during the drag does not start the beauty rendering at the small size", async ({
 		browser,
@@ -1110,6 +1332,11 @@ test.describe("Render scale while the camera moves", () => {
 			name: "no filter, scale 1, HDR accumulation of 16 frames: no temporal pass",
 			options: {taa: false, scale: 1, accumulation: 16},
 			expected: null,
+		},
+		{
+			name: "no filter, scale 1 with a minimum of 0.5, HDR accumulation of 16 frames: a fade-only pass (SS-10881)",
+			options: {taa: false, scale: 1, min: 0.5, accumulation: 16},
+			expected: {fadeOnly: true},
 		},
 	];
 	for (const {name, options, expected} of temporalCases)
