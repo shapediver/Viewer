@@ -97,7 +97,13 @@ The counters are the same on Windows and on the Linux runner. If a counter turns
 | Performance: exact tests (SwiftShader) | `exact/` with `PERF_RENDERER=swiftshader`   | yes                            |
 | Performance: budgets (SwiftShader)     | `budgets/` with `PERF_RENDERER=swiftshader` | yes (summary and artifact too) |
 
-The exact tests run in three shards ("Performance: exact tests (SwiftShader) 1/3" to "3/3", split by test file). The job named "Performance: exact tests (SwiftShader)" only checks that every shard passed; it is the required check, so the shards can grow in number without a branch-protection change. Add a shard when one gets close to its 30-minute limit.
+The exact tests run in 10 shards ("Performance: exact tests (SwiftShader) 1/10" to "10/10") of about 3 minutes each; no shard should take longer than 5 minutes. `exact-shard.mjs` assigns whole files by their SwiftShader run time in `exact-durations.json` (Playwright's own `--shard` splits by test count, which is far off here). A new file counts as the median until the times are updated. The job named "Performance: exact tests (SwiftShader)" only checks that every shard passed; it is the required check, so the number of shards can change without a branch-protection change.
+
+When a shard gets close to 5 minutes, update the times from the CI logs of all shards and, if needed, raise the shard count in `pull-request.yml` (matrix and the `exact-shard.mjs` argument):
+
+```bash
+node tests/performance/exact-shard.mjs --update shard-1.log shard-2.log ...
+```
 
 `continue-on-error` on a job is the switch between blocking and reporting. Which checks are required is a branch-protection setting.
 
