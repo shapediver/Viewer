@@ -257,10 +257,14 @@ export class EnvironmentGeometryManager implements IManager {
 
 		this._initialized = true;
 		this._unsized.clear();
-		// The grid is shown by default. Without applied settings (no
-		// session settings mode) no setter ran: create it for the scene.
+		// The grid and the ground plane are shown by default. Without applied
+		// settings (no session settings mode) no setter ran: create them for
+		// the scene. The ground plane shadow and the contact shadow are off
+		// by default, so a setter already created them if they are on.
 		if (!this._grid && this._renderingEngine.gridVisibility)
 			this.setGridVisible(true);
+		if (!this._groundPlane && this._renderingEngine.groundPlaneVisibility)
+			this.setGroundPlaneVisible(true);
 		const sceneExtents = vec3.distance(bb.min, bb.max);
 		const {divisions, gridExtents} =
 			this.evaluateGridMeasurements(sceneExtents);
