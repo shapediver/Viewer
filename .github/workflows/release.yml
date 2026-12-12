@@ -136,12 +136,12 @@ jobs:
           pnpm config set @shapediver:registry https://npm.pkg.github.com
           pnpm config set //npm.pkg.github.com/:_authToken "${NODE_AUTH_TOKEN}"
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN }}
+          NODE_AUTH_TOKEN: ${{ github.token }}
 
       - name: Install dependencies
         shell: bash
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN }}
+          NODE_AUTH_TOKEN: ${{ github.token }}
         run: |
           pnpm install --frozen-lockfile && exit 0
           echo "GitHub Packages install failed, falling back to npmjs.org..."
@@ -342,12 +342,12 @@ jobs:
           pnpm config set @shapediver:registry https://npm.pkg.github.com
           pnpm config set //npm.pkg.github.com/:_authToken "${NODE_AUTH_TOKEN}"
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN }}
+          NODE_AUTH_TOKEN: ${{ github.token }}
 
       - name: Install dependencies
         shell: bash
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN }}
+          NODE_AUTH_TOKEN: ${{ github.token }}
         run: |
           pnpm install --frozen-lockfile && exit 0
           echo "GitHub Packages install failed, falling back to npmjs.org..."
