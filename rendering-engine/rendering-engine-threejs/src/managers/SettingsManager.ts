@@ -649,7 +649,6 @@ export class SettingsManager implements IManager {
 			renderScaleFilter?: "bilinear" | "bicubic" | "sharp";
 			renderScaleWhileMovingMin?: number;
 			settleReflectionsOverFrames?: boolean;
-			smoothLines?: boolean;
 		};
 		renderingAccumulation.ambientOcclusionWhileMoving =
 			this._renderingEngine.ambientOcclusionWhileMoving;
@@ -661,7 +660,6 @@ export class SettingsManager implements IManager {
 			this._renderingEngine.renderScaleWhileMovingMin;
 		renderingAccumulation.settleReflectionsOverFrames =
 			this._renderingEngine.settleReflectionsOverFrames;
-		renderingAccumulation.smoothLines = this._renderingEngine.smoothLines;
 		renderingAccumulation.softShadowsWhileMoving =
 			this._renderingEngine.softShadowsWhileMoving;
 		renderingAccumulation.shadowFilter = this._renderingEngine.shadowFilter;
@@ -784,7 +782,6 @@ export class SettingsManager implements IManager {
 				renderScaleFilter?: unknown;
 				renderScaleWhileMovingMin?: unknown;
 				settleReflectionsOverFrames?: unknown;
-				smoothLines?: unknown;
 			};
 			// a missing or invalid value is the old look (drawn while moving)
 			this._renderingEngine.ambientOcclusionWhileMoving =
@@ -810,8 +807,6 @@ export class SettingsManager implements IManager {
 					: 1;
 			this._renderingEngine.settleReflectionsOverFrames =
 				rendering.settleReflectionsOverFrames === true;
-			// a missing value is true: smooth lines
-			this._renderingEngine.smoothLines = rendering.smoothLines !== false;
 			this._renderingEngine.softShadowsWhileMoving =
 				rendering.softShadowsWhileMoving !== false;
 			// a missing or invalid value is the old look (smoothed)

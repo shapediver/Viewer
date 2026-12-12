@@ -2,7 +2,6 @@ import {expect, test} from "@playwright/test";
 import * as ShapeDiverViewer from "@shapediver/viewer";
 
 import {sdeuc1} from "../models.json";
-import {waitForSmoothFrames} from "../waitForSmoothFrames";
 
 const shelfTicket = sdeuc1.models["Shelf"].ticket;
 const materialPresetsTicket = sdeuc1.models["Material Presets"].ticket;
@@ -212,7 +211,6 @@ test.describe("API", () => {
 				setTimeout(resolve, 30000);
 			});
 		}, materialPresetsTicket);
-		await waitForSmoothFrames(page);
 		await expect(page).toHaveScreenshot(
 			name + "/envMapRotationHDR_Default.png",
 		);
@@ -363,7 +361,6 @@ test.describe("API", () => {
 			}, rotation);
 		};
 
-		await waitForSmoothFrames(page);
 		await expect(page).toHaveScreenshot(
 			name + "/envMapRotationLDR_Default.png",
 			screenshotOptions,
