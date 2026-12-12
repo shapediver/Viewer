@@ -185,9 +185,6 @@ const applyPreset = (page: import("@playwright/test").Page, preset: string) =>
 		const settings = (<any>SDV.defaultSettings)[preset]();
 		if (settings.settings_version !== "7.2")
 			throw new Error("The default settings are not version 7.2.");
-		// TODO: drop once the @shapediver/viewer.settings pin includes settings 7.2,
-		// the pinned version only validates up to 7.1 and keeps the 7.2 fields.
-		settings.settings_version = "7.1";
 		// the sections the platform applies when a preset is picked
 		await viewport.applyViewportSettings(settings, {
 			ar: true,
@@ -363,8 +360,6 @@ test.describe("Default settings", () => {
 				id: "myViewport",
 				canvas: <HTMLCanvasElement>document.getElementById("canvas"),
 			});
-			// TODO: drop once the @shapediver/viewer.settings pin includes settings 7.2
-			settings.settings_version = "7.1";
 			await target.applyViewportSettings(settings, {
 				ar: true,
 				camera: true,

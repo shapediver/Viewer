@@ -27,9 +27,6 @@ const effectsOfJewelryPreset = (page: Page) =>
 		SDV.sceneTree.addNode(node);
 		SDV.sceneTree.root.updateVersion();
 		const settings = (<any>SDV.defaultSettings).jewelry();
-		// TODO: drop once the @shapediver/viewer.settings pin includes settings 7.2,
-		// the pinned version only validates up to 7.1 and keeps the 7.2 fields.
-		settings.settings_version = "7.1";
 		await viewport.applyViewportSettings(settings, {
 			ar: true,
 			camera: true,
