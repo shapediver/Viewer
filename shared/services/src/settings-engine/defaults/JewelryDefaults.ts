@@ -163,12 +163,14 @@ export const JewelryDefaults: () => ISettings = () => {
 			// mirror highlights keep their brightness, as in the reference
 			// renderer (SS-10607)
 			accumulationMode: "hdr",
-			// SS-10762: frames drawn while the camera moves use a fraction
-			// of the pixels. 0.7 gives 45 f/s on a 4K head view where full
-			// size gives 24 f/s (measured on an NVIDIA Quadro T2000)
-			renderScaleWhileMoving: 0.7,
+			// SS-10762, SS-10881: each camera move starts at full size. The
+			// scale drops (to renderScaleWhileMovingMin) only while moving
+			// frames are slow. Full size gives about 60 f/s at pixel
+			// ratio 1 but 34 f/s at pixel ratio 2 (measured on an NVIDIA
+			// Quadro T2000), hence adaptive
+			renderScaleWhileMoving: 1,
 			renderScaleFilter: "sharp",
-			// SS-10743: the scale steps down to 0.5 while moving frames are slow
+			// SS-10743: the lowest scale while moving frames are slow
 			renderScaleWhileMovingMin: 0.5,
 			// SS-10767: no 66 to 88 ms hitch at each camera stop
 			settleReflectionsOverFrames: true,
