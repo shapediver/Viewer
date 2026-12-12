@@ -49,7 +49,6 @@ import {
 	SpecularGlossinessMaterial,
 	type SpecularGlossinessMaterialParameters,
 } from "../materials/SpecularGlossinessMaterial";
-import {applyScreenLineMaterialState} from "../objects/screenLines";
 import {SDColor} from "../objects/SDColor";
 import {RenderingEngine} from "../RenderingEngine";
 import {getShadow, main} from "../shaders/PCSS";
@@ -484,13 +483,6 @@ export class MaterialLoader implements ILoader {
 					material.userData.materialBatch = true;
 					if (shader) material.userData.shader = shader;
 					material.color.setRGB(1, 1, 1);
-					// copy reset the blending state of a smooth line batch
-					if (
-						this._renderingEngine.materialBatchManager.isSmoothLineMaterial(
-							material,
-						)
-					)
-						applyScreenLineMaterialState(material);
 					batches.push(material);
 				}
 			}
