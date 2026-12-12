@@ -1,8 +1,8 @@
 import {ISettings} from "@shapediver/viewer.settings";
-import {ISettingsV7_2, NEW_LOOK_V7_2, toSettings} from "./SettingsV7_2";
+import {NEW_LOOK_V7_2} from "./NewLookV7_2";
 
 export const FurnitureDefaults: () => ISettings = () => {
-	const s: ISettingsV7_2 = {
+	const s: ISettings = {
 		build_date: "",
 		build_version: "",
 		configuration: {},
@@ -174,5 +174,5 @@ export const FurnitureDefaults: () => ISettings = () => {
 		},
 	};
 
-	return toSettings(s);
+	return s;
 };

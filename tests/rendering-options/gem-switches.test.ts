@@ -69,8 +69,6 @@ const installGemMapHelper = () => {
 		const settings = JSON.parse(
 			JSON.stringify(viewer.getViewportSettings()),
 		);
-		// TODO: drop once the @shapediver/viewer.settings pin includes settings 7.2
-		settings.settings_version = "7.1";
 		settings.material.gemEnvironmentMap = map;
 		settings.material.gemEnvironmentMapRotation = rotation;
 		// without a map no task ends, so nothing may wait for (or listen to) one

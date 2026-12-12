@@ -53,7 +53,6 @@ test.describe("SS-10506 maximum rendering size in the viewer settings", () => {
 			const settings = viewport.getViewportSettings();
 			delete settings.rendering.maximumRenderingSize;
 			delete settings.rendering.maximumRenderingSizeMobile;
-			// TODO: drop once the @shapediver/viewer.settings pin includes settings 7.2
 			settings.settings_version = "7.1";
 			await viewport.applyViewportSettings(settings, {scene: true});
 		});
@@ -69,7 +68,6 @@ test.describe("SS-10506 maximum rendering size in the viewer settings", () => {
 			delete settings.rendering.maximumRenderingSize;
 			delete settings.rendering.maximumRenderingSizeMobile;
 			viewport.maximumRenderingSize = {width: 2200, height: 1300};
-			// TODO: drop once the @shapediver/viewer.settings pin includes settings 7.2
 			settings.settings_version = "7.1";
 			await viewport.applyViewportSettings(settings, {scene: true});
 		});
@@ -88,9 +86,6 @@ test.describe("SS-10506 maximum rendering size in the viewer settings", () => {
 			page.evaluate(async (preset) => {
 				const SDV = (window as any).SDV;
 				const settings = SDV.defaultSettings[preset]();
-				// TODO: drop once the @shapediver/viewer.settings pin includes settings 7.2,
-				// the pinned version only validates up to 7.1 and keeps the 7.2 fields.
-				settings.settings_version = "7.1";
 				await (window as any).__perf.viewport.applyViewportSettings(
 					settings,
 					{scene: true},
@@ -142,8 +137,6 @@ test.describe("SS-10506 maximum rendering size in the viewer settings", () => {
 				width: 640,
 				height: 360,
 			};
-			// TODO: drop once the @shapediver/viewer.settings pin includes settings 7.2
-			settings.settings_version = "7.1";
 			await viewport.applyViewportSettings(settings, {scene: true});
 		});
 		expect(await readSize(page)).toEqual({
@@ -171,7 +164,8 @@ test.describe("SS-10506 maximum rendering size in the viewer settings", () => {
 			const viewport = (window as any).__perf.viewport;
 			const settings = viewport.getViewportSettings();
 			settings.rendering.maximumRenderingSize = {width: 0, height: 100};
-			// TODO: drop once the @shapediver/viewer.settings pin includes settings 7.2
+			// the 7.2 schema rejects the value; as 7.1 it passes the check
+			// and the conversion keeps it, so it reaches the viewer
 			settings.settings_version = "7.1";
 			await viewport.applyViewportSettings(settings, {scene: true});
 		});

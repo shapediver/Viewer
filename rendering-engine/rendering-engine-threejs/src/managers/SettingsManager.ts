@@ -40,12 +40,6 @@ export const DEFAULT_MAXIMUM_RENDERING_SIZE: {
 	mobile: {width: 1280, height: 720},
 };
 
-// TODO: drop the type once the @shapediver/viewer.settings pin includes settings 7.2
-type IRenderingSizeSettings = {
-	maximumRenderingSize?: unknown;
-	maximumRenderingSizeMobile?: unknown;
-};
-
 /** Returns a copy of the size, or undefined if it is not a size of at least 1x1 pixels. */
 const toRenderingSize = (value: unknown): IRenderingSize | undefined => {
 	const size = value as Partial<IRenderingSize> | null | undefined;
@@ -132,25 +126,8 @@ export class SettingsManager implements IManager {
 		// and the scene is converted once the viewport is updated.
 		let applyGemEnvironmentMap: (() => void) | undefined;
 		if (sections.general) {
-			// TODO: drop the cast once the @shapediver/viewer.settings pin includes settings 7.2
 			// a missing or invalid value is the old look
-			const material = settingsEngine.material as {
-				physicalGemDispersion?: unknown;
-				physicalGemFresnel?: unknown;
-				gemExitRefraction?: unknown;
-				gemEnvironmentMapLookup?: unknown;
-				gemExitPointSearch?: unknown;
-				gemDispersionMode?: unknown;
-				gemInternalLight?: unknown;
-				gemLighting?: unknown;
-				gemSceneRefraction?: unknown;
-				gemEnvironmentMapIntensity?: unknown;
-				gemEnvironmentMap?: unknown;
-				gemEnvironmentMapRotation?: unknown;
-				gemClampColor?: unknown;
-				gemTracing?: unknown;
-				gemNormalMapResolution?: unknown;
-			};
+			const material = settingsEngine.material;
 			const fresnel =
 				typeof material.physicalGemFresnel === "boolean"
 					? material.physicalGemFresnel
@@ -313,14 +290,11 @@ export class SettingsManager implements IManager {
 									settingsEngine.environment.blurriness;
 								this._renderingEngine.environmentMapIntensity =
 									settingsEngine.environment.intensity;
-								// TODO: drop the cast once the @shapediver/viewer.settings pin includes settings 7.2
 								// a missing value is the old look
 								{
-									const mapOrientation = (
-										settingsEngine.environment as {
-											mapOrientation?: string;
-										}
-									).mapOrientation;
+									const mapOrientation =
+										settingsEngine.environment
+											.mapOrientation;
 									const orientation = Object.values(
 										ENVIRONMENT_MAP_ORIENTATION,
 									).includes(
@@ -419,14 +393,10 @@ export class SettingsManager implements IManager {
 						.catch((e) => reject(e));
 
 					// the filtering applies when the map below is loaded, so assign it without a reload
-					// TODO: drop the cast once the @shapediver/viewer.settings pin includes settings 7.2
 					// a missing value is the old look
 					{
-						const mapFiltering = (
-							settingsEngine!.environment as {
-								mapFiltering?: string;
-							}
-						).mapFiltering;
+						const mapFiltering =
+							settingsEngine!.environment.mapFiltering;
 						this._renderingEngine.assignEnvironmentMapFiltering(
 							Object.values(ENVIRONMENT_MAP_FILTERING).includes(
 								mapFiltering as ENVIRONMENT_MAP_FILTERING,
@@ -502,20 +472,15 @@ export class SettingsManager implements IManager {
 			this._renderingEngine.environmentMapBlurriness;
 		settingsEngine.environment.intensity =
 			this._renderingEngine.environmentMapIntensity;
-		// TODO: drop the cast once the @shapediver/viewer.settings pin includes settings 7.2
-		(settingsEngine.environment as {mapPbrMode?: string}).mapPbrMode =
+		settingsEngine.environment.mapPbrMode =
 			this._renderingEngine.environmentMapPbrMode;
-		(
-			settingsEngine.environment as {mapOrientation?: string}
-		).mapOrientation = this._renderingEngine.environmentMapOrientation;
-		(
-			settingsEngine.environment as {mapAnalyticDfg?: boolean}
-		).mapAnalyticDfg = this._renderingEngine.environmentMapAnalyticDfg;
-		(settingsEngine.environment as {mapFiltering?: string}).mapFiltering =
+		settingsEngine.environment.mapOrientation =
+			this._renderingEngine.environmentMapOrientation;
+		settingsEngine.environment.mapAnalyticDfg =
+			this._renderingEngine.environmentMapAnalyticDfg;
+		settingsEngine.environment.mapFiltering =
 			this._renderingEngine.environmentMapFiltering;
-		(
-			settingsEngine.environment as {mapSquaredRoughnessBend?: boolean}
-		).mapSquaredRoughnessBend =
+		settingsEngine.environment.mapSquaredRoughnessBend =
 			this._renderingEngine.environmentMapSquaredRoughnessBend;
 
 		settingsEngine.environmentGeometry.gridVisibility =
@@ -637,19 +602,7 @@ export class SettingsManager implements IManager {
 		settingsEngine.rendering.shadows = this._renderingEngine.shadows;
 		settingsEngine.rendering.softShadows =
 			this._renderingEngine.softShadows;
-		// TODO: drop the cast once the @shapediver/viewer.settings pin includes settings 7.2
-		const renderingAccumulation = settingsEngine.rendering as {
-			accumulationFrames?: number;
-			accumulationFramesMobile?: number;
-			accumulationMode?: "display" | "hdr";
-			ambientOcclusionWhileMoving?: boolean;
-			softShadowsWhileMoving?: boolean;
-			shadowFilter?: "smooth" | "hard";
-			renderScaleWhileMoving?: number;
-			renderScaleFilter?: "bilinear" | "bicubic" | "sharp";
-			renderScaleWhileMovingMin?: number;
-			settleReflectionsOverFrames?: boolean;
-		};
+		const renderingAccumulation = settingsEngine.rendering;
 		renderingAccumulation.ambientOcclusionWhileMoving =
 			this._renderingEngine.ambientOcclusionWhileMoving;
 		renderingAccumulation.renderScaleWhileMoving =
@@ -674,8 +627,7 @@ export class SettingsManager implements IManager {
 		// device kind is the one last applied, else the engine default. Not the
 		// value in the target settings: getViewportSettings saves into new
 		// default settings, which carry the new-look size.
-		const renderingSize =
-			settingsEngine.rendering as IRenderingSizeSettings;
+		const renderingSize = settingsEngine.rendering;
 		const current = this._renderingEngine.maximumRenderingSizeToSave;
 		const isMobile = this._systemInfo.isMobile === true;
 		const other = toRenderingSize(this._otherDeviceMaximumRenderingSize);
@@ -769,20 +721,8 @@ export class SettingsManager implements IManager {
 			this._renderingEngine.toneMappingExposure =
 				settingsEngine.rendering.toneMappingExposure;
 
-			// TODO: drop the cast once the @shapediver/viewer.settings pin includes settings 7.2
 			// a missing or invalid value is the old look (no accumulation)
-			const rendering = settingsEngine.rendering as {
-				accumulationFrames?: unknown;
-				accumulationFramesMobile?: unknown;
-				accumulationMode?: unknown;
-				ambientOcclusionWhileMoving?: unknown;
-				softShadowsWhileMoving?: unknown;
-				shadowFilter?: unknown;
-				renderScaleWhileMoving?: unknown;
-				renderScaleFilter?: unknown;
-				renderScaleWhileMovingMin?: unknown;
-				settleReflectionsOverFrames?: unknown;
-			};
+			const rendering = settingsEngine.rendering;
 			// a missing or invalid value is the old look (drawn while moving)
 			this._renderingEngine.ambientOcclusionWhileMoving =
 				rendering.ambientOcclusionWhileMoving !== false;
@@ -826,8 +766,7 @@ export class SettingsManager implements IManager {
 
 			// Settings without a maximum rendering size (saved before 7.2 and not
 			// converted) leave the value of the engine alone.
-			const renderingSize =
-				settingsEngine.rendering as IRenderingSizeSettings;
+			const renderingSize = settingsEngine.rendering;
 			const isMobile = this._systemInfo.isMobile === true;
 			const maximumRenderingSize = toRenderingSize(
 				isMobile
