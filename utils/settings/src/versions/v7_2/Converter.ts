@@ -3,92 +3,6 @@ import {type IGlobalSettings} from "../../interfaces/IGlobalSettings";
 import {type ISettings as ISettingsV7_1} from "../v7_1/ISettings";
 import {type ISettings as ISettingsV7_2} from "./ISettings";
 
-/**
- * Values that reproduce the look of settings before 7.2.
- * Add every new 7.2 rendering option here.
- */
-export const OLD_LOOK_V7_2 = {
-	/** `postprocessing.hdr` */
-	hdr: false,
-	/** `postprocessing.antiAliasingOnAccumulation` */
-	antiAliasingOnAccumulation: true,
-	/** `postprocessing.temporalAntiAliasing` */
-	temporalAntiAliasing: false,
-	/** `postprocessing.temporalAntiAliasingMobile` */
-	temporalAntiAliasingMobile: false,
-	/** bloom `properties.backgroundBloom` */
-	backgroundBloom: true,
-	/** bloom `properties.highlightsOnly` */
-	highlightsOnly: false,
-	/** HBAO/SSAO `properties.excludeGems` */
-	excludeGems: false,
-	/** `environment.mapPbrMode` */
-	mapPbrMode: "legacy",
-	/** `environment.mapOrientation` */
-	mapOrientation: "legacy",
-	/** `environment.mapAnalyticDfg` */
-	mapAnalyticDfg: false,
-	/** `environment.mapFiltering` */
-	mapFiltering: "ggx",
-	/** `environment.mapSquaredRoughnessBend` */
-	mapSquaredRoughnessBend: false,
-	/** `material.physicalGemDispersion` */
-	physicalGemDispersion: false,
-	/** `material.physicalGemFresnel` */
-	physicalGemFresnel: false,
-	/** `material.gemExitRefraction` */
-	gemExitRefraction: "legacy",
-	/** `material.gemEnvironmentMapLookup` */
-	gemEnvironmentMapLookup: "metal",
-	/** `material.gemExitPointSearch` */
-	gemExitPointSearch: "legacy",
-	/** `material.gemDispersionMode` */
-	gemDispersionMode: "path",
-	/** `material.gemInternalLight` */
-	gemInternalLight: "legacy",
-	/** `material.gemLighting` */
-	gemLighting: "all",
-	/** `material.gemSceneRefraction` */
-	gemSceneRefraction: false,
-	/** `material.gemEnvironmentMapIntensity` */
-	gemEnvironmentMapIntensity: 1,
-	/** `material.gemEnvironmentMap` */
-	gemEnvironmentMap: null as string | string[] | null,
-	/** `material.gemEnvironmentMapRotation` */
-	gemEnvironmentMapRotation: {x: 0, y: 0, z: 0, w: 1},
-	/** `material.gemClampColor` */
-	gemClampColor: true,
-	/** `material.gemTracing` */
-	gemTracing: "sphere",
-	/** `material.gemNormalMapResolution` */
-	gemNormalMapResolution: 1024,
-	/** `rendering.accumulationFrames` */
-	accumulationFrames: 0,
-	/** `rendering.accumulationFramesMobile` */
-	accumulationFramesMobile: 0,
-	/** `rendering.accumulationMode` */
-	accumulationMode: "display",
-	/** `rendering.ambientOcclusionWhileMoving` */
-	ambientOcclusionWhileMoving: true,
-	/** `rendering.softShadowsWhileMoving` */
-	softShadowsWhileMoving: true,
-	/** `rendering.shadowFilter` */
-	shadowFilter: "smooth",
-	/** `rendering.renderScaleWhileMoving` */
-	renderScaleWhileMoving: 1,
-	/** `rendering.renderScaleFilter` */
-	renderScaleFilter: "bilinear",
-	/** `rendering.renderScaleWhileMovingMin` */
-	renderScaleWhileMovingMin: 1,
-	/** `rendering.settleReflectionsOverFrames` */
-	settleReflectionsOverFrames: false,
-	// `rendering.smoothLines` is deliberately not here: a missing value means true, so older settings also get smooth lines
-	/** `rendering.maximumRenderingSize` */
-	maximumRenderingSize: {width: 1920, height: 1080},
-	/** `rendering.maximumRenderingSizeMobile` */
-	maximumRenderingSizeMobile: {width: 1280, height: 720},
-} as const;
-
 export const convertFromPrevious = (
 	s: IGlobalSettings,
 	v: versions,
@@ -96,6 +10,7 @@ export const convertFromPrevious = (
 	const oldSettings = <ISettingsV7_1>s;
 
 	// Fill the old-look value of every new option, so that existing models render unchanged.
+	// Add every new 7.2 option here, with the value that reproduces the look before 7.2.
 	// Only fill missing values: the Viewer already saves these keys into 7.1-labelled settings.
 	const effects = oldSettings.postprocessing.effects.map((effect) => {
 		if (effect.type === "bloom" && effect.properties) {
@@ -104,11 +19,8 @@ export const convertFromPrevious = (
 				...effect,
 				properties: {
 					...effect.properties,
-					backgroundBloom:
-						existing.backgroundBloom ??
-						OLD_LOOK_V7_2.backgroundBloom,
-					highlightsOnly:
-						existing.highlightsOnly ?? OLD_LOOK_V7_2.highlightsOnly,
+					backgroundBloom: existing.backgroundBloom ?? true,
+					highlightsOnly: existing.highlightsOnly ?? false,
 				},
 			};
 		}
@@ -121,8 +33,7 @@ export const convertFromPrevious = (
 				properties: {
 					...effect.properties,
 					excludeGems:
-						(effect.properties as any).excludeGems ??
-						OLD_LOOK_V7_2.excludeGems,
+						(effect.properties as any).excludeGems ?? false,
 				},
 			};
 		}
@@ -139,111 +50,76 @@ export const convertFromPrevious = (
 		settings_version: "7.2",
 		rendering: {
 			...oldSettings.rendering,
-			accumulationFrames:
-				oldRendering.accumulationFrames ??
-				OLD_LOOK_V7_2.accumulationFrames,
+			accumulationFrames: oldRendering.accumulationFrames ?? 0,
 			accumulationFramesMobile:
-				oldRendering.accumulationFramesMobile ??
-				OLD_LOOK_V7_2.accumulationFramesMobile,
-			accumulationMode:
-				oldRendering.accumulationMode ?? OLD_LOOK_V7_2.accumulationMode,
+				oldRendering.accumulationFramesMobile ?? 0,
+			accumulationMode: oldRendering.accumulationMode ?? "display",
 			ambientOcclusionWhileMoving:
-				oldRendering.ambientOcclusionWhileMoving ??
-				OLD_LOOK_V7_2.ambientOcclusionWhileMoving,
-			softShadowsWhileMoving:
-				oldRendering.softShadowsWhileMoving ??
-				OLD_LOOK_V7_2.softShadowsWhileMoving,
-			shadowFilter:
-				oldRendering.shadowFilter ?? OLD_LOOK_V7_2.shadowFilter,
-			renderScaleWhileMoving:
-				oldRendering.renderScaleWhileMoving ??
-				OLD_LOOK_V7_2.renderScaleWhileMoving,
-			renderScaleFilter:
-				oldRendering.renderScaleFilter ??
-				OLD_LOOK_V7_2.renderScaleFilter,
+				oldRendering.ambientOcclusionWhileMoving ?? true,
+			softShadowsWhileMoving: oldRendering.softShadowsWhileMoving ?? true,
+			shadowFilter: oldRendering.shadowFilter ?? "smooth",
+			renderScaleWhileMoving: oldRendering.renderScaleWhileMoving ?? 1,
+			renderScaleFilter: oldRendering.renderScaleFilter ?? "bilinear",
 			renderScaleWhileMovingMin:
-				oldRendering.renderScaleWhileMovingMin ??
-				OLD_LOOK_V7_2.renderScaleWhileMovingMin,
+				oldRendering.renderScaleWhileMovingMin ?? 1,
 			settleReflectionsOverFrames:
-				oldRendering.settleReflectionsOverFrames ??
-				OLD_LOOK_V7_2.settleReflectionsOverFrames,
+				oldRendering.settleReflectionsOverFrames ?? false,
+			smoothLines: oldRendering.smoothLines ?? true,
 			maximumRenderingSize: oldRendering.maximumRenderingSize ?? {
-				...OLD_LOOK_V7_2.maximumRenderingSize,
+				width: 1920,
+				height: 1080,
 			},
 			maximumRenderingSizeMobile:
 				oldRendering.maximumRenderingSizeMobile ?? {
-					...OLD_LOOK_V7_2.maximumRenderingSizeMobile,
+					width: 1280,
+					height: 720,
 				},
 		},
 		environment: {
 			...oldSettings.environment,
-			mapPbrMode: oldEnvironment.mapPbrMode ?? OLD_LOOK_V7_2.mapPbrMode,
-			mapOrientation:
-				oldEnvironment.mapOrientation ?? OLD_LOOK_V7_2.mapOrientation,
-			mapAnalyticDfg:
-				oldEnvironment.mapAnalyticDfg ?? OLD_LOOK_V7_2.mapAnalyticDfg,
-			mapFiltering:
-				oldEnvironment.mapFiltering ?? OLD_LOOK_V7_2.mapFiltering,
+			mapPbrMode: oldEnvironment.mapPbrMode ?? "legacy",
+			mapOrientation: oldEnvironment.mapOrientation ?? "legacy",
+			mapAnalyticDfg: oldEnvironment.mapAnalyticDfg ?? false,
+			mapFiltering: oldEnvironment.mapFiltering ?? "ggx",
 			mapSquaredRoughnessBend:
-				oldEnvironment.mapSquaredRoughnessBend ??
-				OLD_LOOK_V7_2.mapSquaredRoughnessBend,
+				oldEnvironment.mapSquaredRoughnessBend ?? false,
 		},
 		material: {
 			...oldSettings.material,
-			physicalGemDispersion:
-				oldMaterial.physicalGemDispersion ??
-				OLD_LOOK_V7_2.physicalGemDispersion,
-			physicalGemFresnel:
-				oldMaterial.physicalGemFresnel ??
-				OLD_LOOK_V7_2.physicalGemFresnel,
-			gemExitRefraction:
-				oldMaterial.gemExitRefraction ??
-				OLD_LOOK_V7_2.gemExitRefraction,
+			physicalGemDispersion: oldMaterial.physicalGemDispersion ?? false,
+			physicalGemFresnel: oldMaterial.physicalGemFresnel ?? false,
+			gemExitRefraction: oldMaterial.gemExitRefraction ?? "legacy",
 			gemEnvironmentMapLookup:
-				oldMaterial.gemEnvironmentMapLookup ??
-				OLD_LOOK_V7_2.gemEnvironmentMapLookup,
-			gemExitPointSearch:
-				oldMaterial.gemExitPointSearch ??
-				OLD_LOOK_V7_2.gemExitPointSearch,
-			gemDispersionMode:
-				oldMaterial.gemDispersionMode ??
-				OLD_LOOK_V7_2.gemDispersionMode,
-			gemInternalLight:
-				oldMaterial.gemInternalLight ?? OLD_LOOK_V7_2.gemInternalLight,
-			gemLighting: oldMaterial.gemLighting ?? OLD_LOOK_V7_2.gemLighting,
-			gemSceneRefraction:
-				oldMaterial.gemSceneRefraction ??
-				OLD_LOOK_V7_2.gemSceneRefraction,
+				oldMaterial.gemEnvironmentMapLookup ?? "metal",
+			gemExitPointSearch: oldMaterial.gemExitPointSearch ?? "legacy",
+			gemDispersionMode: oldMaterial.gemDispersionMode ?? "path",
+			gemInternalLight: oldMaterial.gemInternalLight ?? "legacy",
+			gemLighting: oldMaterial.gemLighting ?? "all",
+			gemSceneRefraction: oldMaterial.gemSceneRefraction ?? false,
 			gemEnvironmentMapIntensity:
-				oldMaterial.gemEnvironmentMapIntensity ??
-				OLD_LOOK_V7_2.gemEnvironmentMapIntensity,
-			gemEnvironmentMap:
-				oldMaterial.gemEnvironmentMap ??
-				OLD_LOOK_V7_2.gemEnvironmentMap,
+				oldMaterial.gemEnvironmentMapIntensity ?? 1,
+			gemEnvironmentMap: oldMaterial.gemEnvironmentMap ?? null,
 			gemEnvironmentMapRotation:
 				oldMaterial.gemEnvironmentMapRotation ?? {
-					...OLD_LOOK_V7_2.gemEnvironmentMapRotation,
+					x: 0,
+					y: 0,
+					z: 0,
+					w: 1,
 				},
-			gemClampColor:
-				oldMaterial.gemClampColor ?? OLD_LOOK_V7_2.gemClampColor,
-			gemTracing: oldMaterial.gemTracing ?? OLD_LOOK_V7_2.gemTracing,
-			gemNormalMapResolution:
-				oldMaterial.gemNormalMapResolution ??
-				OLD_LOOK_V7_2.gemNormalMapResolution,
+			gemClampColor: oldMaterial.gemClampColor ?? true,
+			gemTracing: oldMaterial.gemTracing ?? "sphere",
+			gemNormalMapResolution: oldMaterial.gemNormalMapResolution ?? 1024,
 		},
 		postprocessing: {
 			...oldSettings.postprocessing,
 			effects,
-			hdr: oldPostprocessing.hdr ?? OLD_LOOK_V7_2.hdr,
+			hdr: oldPostprocessing.hdr ?? false,
 			antiAliasingOnAccumulation:
-				oldPostprocessing.antiAliasingOnAccumulation ??
-				OLD_LOOK_V7_2.antiAliasingOnAccumulation,
+				oldPostprocessing.antiAliasingOnAccumulation ?? true,
 			temporalAntiAliasing:
-				oldPostprocessing.temporalAntiAliasing ??
-				OLD_LOOK_V7_2.temporalAntiAliasing,
+				oldPostprocessing.temporalAntiAliasing ?? false,
 			temporalAntiAliasingMobile:
-				oldPostprocessing.temporalAntiAliasingMobile ??
-				OLD_LOOK_V7_2.temporalAntiAliasingMobile,
+				oldPostprocessing.temporalAntiAliasingMobile ?? false,
 		},
 	};
 

@@ -60,29 +60,19 @@ export type ISettingsV7_2 = Omit<
 > & {
 	settings_version: "7.2";
 	rendering: ISettings["rendering"] & {
-		// not set = no frame accumulation
-		accumulationFrames?: number;
-		accumulationFramesMobile?: number;
-		// not set = "display", the frames are averaged on the canvas
-		accumulationMode?: "display" | "hdr";
-		// not set = true, the effects are drawn while the camera moves
-		ambientOcclusionWhileMoving?: boolean;
-		softShadowsWhileMoving?: boolean;
-		// not set = 1, the frames are drawn at full size while the camera moves
-		renderScaleWhileMoving?: number;
-		// not set = "bilinear"
-		renderScaleFilter?: "bilinear" | "bicubic" | "sharp";
-		// not set = 1, the scale stays at renderScaleWhileMoving
-		renderScaleWhileMovingMin?: number;
-		// not set = false, the first still frame is drawn six times in one frame
-		settleReflectionsOverFrames?: boolean;
-		// not set = true, lines are smooth screen-space lines
-		smoothLines?: boolean;
-		// not set = "smooth", the shadow edge is smoothed
-		shadowFilter?: "smooth" | "hard";
-		// Without the two values a viewport keeps its maximum rendering size.
-		maximumRenderingSize?: {width: number; height: number};
-		maximumRenderingSizeMobile?: {width: number; height: number};
+		accumulationFrames: number;
+		accumulationFramesMobile: number;
+		accumulationMode: "display" | "hdr";
+		ambientOcclusionWhileMoving: boolean;
+		softShadowsWhileMoving: boolean;
+		renderScaleWhileMoving: number;
+		renderScaleFilter: "bilinear" | "bicubic" | "sharp";
+		renderScaleWhileMovingMin: number;
+		settleReflectionsOverFrames: boolean;
+		smoothLines: boolean;
+		shadowFilter: "smooth" | "hard";
+		maximumRenderingSize: {width: number; height: number};
+		maximumRenderingSizeMobile: {width: number; height: number};
 	};
 	environment: ISettings["environment"] & {
 		mapPbrMode: "legacy" | "modern";
@@ -98,11 +88,9 @@ export type ISettingsV7_2 = Omit<
 			| IScreenSpaceReflectionEffect
 		)[];
 		hdr: boolean;
-		// not set = true, the SMAA/FXAA pass also runs on the accumulated still image
-		antiAliasingOnAccumulation?: boolean;
-		// not set = false, moving frames are not blended with the previous frame
-		temporalAntiAliasing?: boolean;
-		temporalAntiAliasingMobile?: boolean;
+		antiAliasingOnAccumulation: boolean;
+		temporalAntiAliasing: boolean;
+		temporalAntiAliasingMobile: boolean;
 	};
 	material: ISettings["material"] & {
 		physicalGemDispersion: boolean;

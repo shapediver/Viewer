@@ -325,7 +325,6 @@ import {
 import {
 	convertFromPrevious as convertFromPreviousV7_2,
 	convertToPrevious as convertToPreviousV7_2,
-	OLD_LOOK_V7_2,
 } from "./versions/v7_2/Converter";
 import {
 	type IAmbientOcclusionMode as IAmbientOcclusionModeV7_2,
@@ -357,7 +356,6 @@ export {
 	DefaultsV4_0,
 	DefaultsV4_1,
 	DefaultsV5,
-	OLD_LOOK_V7_2,
 };
 export type {
 	IAmbientLightPropertiesV3,
@@ -823,8 +821,8 @@ export const evaluateSettingsVersion = (viewerVersion?: string): versions => {
 			.filter(Boolean)
 			.map((match) => parseInt(match!));
 
-		if (upgradeVersions[1] >= 3 && upgradeVersions[2] >= 23) {
-			// starting from 3.3.23.0
+		if (upgradeVersions[1] >= 3 && upgradeVersions[2] >= 24) {
+			// starting from 3.3.24.0 (viewer 3.24)
 			return "7.2";
 		} else if (upgradeVersions[1] >= 3 && upgradeVersions[2] >= 16) {
 			// starting from 3.3.16.0

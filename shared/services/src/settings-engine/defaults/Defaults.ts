@@ -60,6 +60,9 @@ export const Defaults: () => ISettings = () => {
 			enablePostProcessingOnMobile: true,
 			ssaaSampleLevel: 2,
 			hdr: true,
+			antiAliasingOnAccumulation: true,
+			temporalAntiAliasing: false,
+			temporalAntiAliasingMobile: false,
 			effects: [
 				{
 					properties: {
@@ -96,6 +99,18 @@ export const Defaults: () => ISettings = () => {
 			textureEncoding: "srgb",
 			toneMapping: "aces_filmic",
 			toneMappingExposure: 1,
+			// no frame accumulation; moving frames at full size, with ambient occlusion and soft shadows
+			accumulationFrames: 0,
+			accumulationFramesMobile: 0,
+			accumulationMode: "display",
+			ambientOcclusionWhileMoving: true,
+			softShadowsWhileMoving: true,
+			shadowFilter: "smooth",
+			renderScaleWhileMoving: 1,
+			renderScaleFilter: "bilinear",
+			renderScaleWhileMovingMin: 1,
+			settleReflectionsOverFrames: false,
+			smoothLines: true,
 		},
 		session: {},
 		material: {
