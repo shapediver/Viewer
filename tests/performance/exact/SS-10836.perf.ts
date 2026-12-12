@@ -522,8 +522,6 @@ test("SS-10836 several viewport settings applied at once (a settings preset): no
 		// changed, not a preset: a preset would also change the grid, the
 		// ground plane, the lights and the gem tracing, which are other flows.
 		const settings = perf.viewport.getViewportSettings();
-		// TODO: drop once the @shapediver/viewer.settings pin includes settings 7.2
-		settings.settings_version = "7.1";
 		settings.material.gemExitPointSearch = "exact";
 		settings.material.gemDispersionMode = "exit";
 		settings.rendering.toneMapping =
@@ -571,8 +569,6 @@ test("SS-10836 the jewelry preset applied as a whole: no program links in a fram
 			const perf = (window as any).__perf;
 			const SDV = (window as any).SDV;
 			const settings = SDV.defaultSettings.jewelry();
-			// TODO: drop once the @shapediver/viewer.settings pin includes settings 7.2
-			settings.settings_version = "7.1";
 			settings.material.gemTracing = "facets";
 			// The environment section applies too (mapAnalyticDfg,
 			// mapSquaredRoughnessBend, the contact shadow, ...), but the map

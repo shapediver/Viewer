@@ -757,20 +757,11 @@ export class PostProcessingManager implements IManager {
 		this.ssaaSampleLevel =
 			settingsEngine.settings.postprocessing.ssaaSampleLevel;
 		// a missing value is the old look
-		// TODO: drop the cast once the @shapediver/viewer.settings pin includes settings 7.2
-		this.hdr =
-			(settingsEngine.settings.postprocessing as {hdr?: boolean}).hdr ??
-			false;
+		this.hdr = settingsEngine.settings.postprocessing.hdr ?? false;
 		this.antiAliasingOnAccumulation =
-			(
-				settingsEngine.settings.postprocessing as {
-					antiAliasingOnAccumulation?: boolean;
-				}
-			).antiAliasingOnAccumulation !== false;
-		const temporal = settingsEngine.settings.postprocessing as {
-			temporalAntiAliasing?: boolean;
-			temporalAntiAliasingMobile?: boolean;
-		};
+			settingsEngine.settings.postprocessing
+				.antiAliasingOnAccumulation !== false;
+		const temporal = settingsEngine.settings.postprocessing;
 		this.temporalAntiAliasing = temporal.temporalAntiAliasing === true;
 		this.temporalAntiAliasingMobile =
 			temporal.temporalAntiAliasingMobile === true;
@@ -2950,20 +2941,13 @@ export class PostProcessingManager implements IManager {
 			this.enablePostProcessingOnMobile;
 		settingsEngine.settings.postprocessing.ssaaSampleLevel =
 			this.ssaaSampleLevel;
-		// TODO: drop the cast once the @shapediver/viewer.settings pin includes settings 7.2
-		(settingsEngine.settings.postprocessing as {hdr?: boolean}).hdr =
-			this.hdr;
-		(
-			settingsEngine.settings.postprocessing as {
-				antiAliasingOnAccumulation?: boolean;
-			}
-		).antiAliasingOnAccumulation = this.antiAliasingOnAccumulation;
-		const temporal = settingsEngine.settings.postprocessing as {
-			temporalAntiAliasing?: boolean;
-			temporalAntiAliasingMobile?: boolean;
-		};
-		temporal.temporalAntiAliasing = this.temporalAntiAliasing;
-		temporal.temporalAntiAliasingMobile = this.temporalAntiAliasingMobile;
+		settingsEngine.settings.postprocessing.hdr = this.hdr;
+		settingsEngine.settings.postprocessing.antiAliasingOnAccumulation =
+			this.antiAliasingOnAccumulation;
+		settingsEngine.settings.postprocessing.temporalAntiAliasing =
+			this.temporalAntiAliasing;
+		settingsEngine.settings.postprocessing.temporalAntiAliasingMobile =
+			this.temporalAntiAliasingMobile;
 		const effects = this.getPostProcessingEffectsArray();
 		// delete the tokens as we don't want to save them
 		effects.forEach((e) => delete e.token);

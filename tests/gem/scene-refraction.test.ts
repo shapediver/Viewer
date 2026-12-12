@@ -329,8 +329,6 @@ test.describe("gem scene refraction", () => {
 			const w = <any>window;
 			const SDV = w.SDV;
 			const settings = SDV.defaultSettings.default();
-			// TODO: drop once the @shapediver/viewer.settings pin includes settings 7.2
-			settings.settings_version = "7.1";
 			settings.material.gemSceneRefraction = true;
 			await w.viewer.applyViewportSettings(settings, {
 				ar: false,

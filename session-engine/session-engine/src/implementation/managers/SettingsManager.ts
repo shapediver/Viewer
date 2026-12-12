@@ -265,23 +265,8 @@ export class SettingsManager {
 				settings.rendering.toneMapping;
 			currentSettings.rendering.toneMappingExposure =
 				settings.rendering.toneMappingExposure;
-			// TODO: drop the casts once the @shapediver/viewer.settings pin includes settings 7.2
-			const rendering = settings.rendering as {
-				accumulationFrames?: number;
-				accumulationFramesMobile?: number;
-				accumulationMode?: "display" | "hdr";
-				ambientOcclusionWhileMoving?: boolean;
-				softShadowsWhileMoving?: boolean;
-				shadowFilter?: "smooth" | "hard";
-				renderScaleWhileMoving?: number;
-				renderScaleFilter?: "bilinear" | "bicubic" | "sharp";
-				renderScaleWhileMovingMin?: number;
-				settleReflectionsOverFrames?: boolean;
-				maximumRenderingSize?: {width: number; height: number};
-				maximumRenderingSizeMobile?: {width: number; height: number};
-			};
-			const currentRendering =
-				currentSettings.rendering as typeof rendering;
+			const rendering = settings.rendering;
+			const currentRendering = currentSettings.rendering;
 			currentRendering.accumulationFrames = rendering.accumulationFrames;
 			currentRendering.accumulationFramesMobile =
 				rendering.accumulationFramesMobile;
@@ -311,30 +296,8 @@ export class SettingsManager {
 				settings.material.defaultMaterialColor;
 			currentSettings.material.materialOverrideType =
 				settings.material.materialOverrideType;
-			// TODO: drop the casts once the @shapediver/viewer.settings pin includes settings 7.2
-			const material = settings.material as {
-				physicalGemDispersion?: boolean;
-				physicalGemFresnel?: boolean;
-				gemExitRefraction?: string;
-				gemEnvironmentMapLookup?: string;
-				gemExitPointSearch?: string;
-				gemDispersionMode?: string;
-				gemInternalLight?: string;
-				gemLighting?: string;
-				gemSceneRefraction?: boolean;
-				gemEnvironmentMapIntensity?: number;
-				gemEnvironmentMap?: string | string[] | null;
-				gemEnvironmentMapRotation?: {
-					x: number;
-					y: number;
-					z: number;
-					w: number;
-				};
-				gemClampColor?: boolean;
-				gemTracing?: string;
-				gemNormalMapResolution?: number;
-			};
-			const currentMaterial = currentSettings.material as typeof material;
+			const material = settings.material;
+			const currentMaterial = currentSettings.material;
 			currentMaterial.physicalGemDispersion =
 				material.physicalGemDispersion;
 			currentMaterial.physicalGemFresnel = material.physicalGemFresnel;
@@ -376,31 +339,16 @@ export class SettingsManager {
 				settings.environment.blurriness;
 			currentSettings.environment.intensity =
 				settings.environment.intensity;
-			// TODO: drop the cast once the @shapediver/viewer.settings pin includes settings 7.2
-			(currentSettings.environment as {mapPbrMode?: string}).mapPbrMode =
-				(settings.environment as {mapPbrMode?: string}).mapPbrMode;
-			(
-				currentSettings.environment as {mapOrientation?: string}
-			).mapOrientation = (
-				settings.environment as {mapOrientation?: string}
-			).mapOrientation;
-			(
-				currentSettings.environment as {mapAnalyticDfg?: boolean}
-			).mapAnalyticDfg = (
-				settings.environment as {mapAnalyticDfg?: boolean}
-			).mapAnalyticDfg;
-			(
-				currentSettings.environment as {mapFiltering?: string}
-			).mapFiltering = (
-				settings.environment as {mapFiltering?: string}
-			).mapFiltering;
-			(
-				currentSettings.environment as {
-					mapSquaredRoughnessBend?: boolean;
-				}
-			).mapSquaredRoughnessBend = (
-				settings.environment as {mapSquaredRoughnessBend?: boolean}
-			).mapSquaredRoughnessBend;
+			currentSettings.environment.mapPbrMode =
+				settings.environment.mapPbrMode;
+			currentSettings.environment.mapOrientation =
+				settings.environment.mapOrientation;
+			currentSettings.environment.mapAnalyticDfg =
+				settings.environment.mapAnalyticDfg;
+			currentSettings.environment.mapFiltering =
+				settings.environment.mapFiltering;
+			currentSettings.environment.mapSquaredRoughnessBend =
+				settings.environment.mapSquaredRoughnessBend;
 		}
 	}
 
