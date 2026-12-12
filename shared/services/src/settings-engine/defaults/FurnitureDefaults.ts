@@ -166,7 +166,6 @@ export const FurnitureDefaults: () => ISettings = () => {
 			renderScaleFilter: "bilinear",
 			renderScaleWhileMovingMin: 1,
 			settleReflectionsOverFrames: false,
-			smoothLines: true,
 		},
 		session: {},
 		material: {

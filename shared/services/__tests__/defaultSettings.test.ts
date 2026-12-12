@@ -22,7 +22,6 @@ const OLD_LOOK_RENDERING = {
 	renderScaleFilter: "bilinear",
 	renderScaleWhileMovingMin: 1,
 	settleReflectionsOverFrames: false,
-	smoothLines: true,
 };
 const OLD_LOOK_POSTPROCESSING = {
 	antiAliasingOnAccumulation: true,
@@ -69,7 +68,6 @@ const EXPECTED: Record<
 			renderScaleFilter: "sharp",
 			renderScaleWhileMovingMin: 0.5,
 			settleReflectionsOverFrames: true,
-			smoothLines: true,
 		},
 		postprocessing: {
 			antiAliasingOnAccumulation: false,

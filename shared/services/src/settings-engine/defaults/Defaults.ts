@@ -110,7 +110,6 @@ export const Defaults: () => ISettings = () => {
 			renderScaleFilter: "bilinear",
 			renderScaleWhileMovingMin: 1,
 			settleReflectionsOverFrames: false,
-			smoothLines: true,
 		},
 		session: {},
 		material: {

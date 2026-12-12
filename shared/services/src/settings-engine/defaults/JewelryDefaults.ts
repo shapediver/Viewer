@@ -177,7 +177,6 @@ export const JewelryDefaults: () => ISettings = () => {
 			ambientOcclusionWhileMoving: true,
 			softShadowsWhileMoving: true,
 			shadowFilter: "smooth",
-			smoothLines: true,
 		},
 		session: {},
 		material: {

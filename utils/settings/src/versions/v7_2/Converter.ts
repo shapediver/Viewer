@@ -64,7 +64,6 @@ export const convertFromPrevious = (
 				oldRendering.renderScaleWhileMovingMin ?? 1,
 			settleReflectionsOverFrames:
 				oldRendering.settleReflectionsOverFrames ?? false,
-			smoothLines: oldRendering.smoothLines ?? true,
 			maximumRenderingSize: oldRendering.maximumRenderingSize ?? {
 				width: 1920,
 				height: 1080,
@@ -145,7 +144,7 @@ export const convertToPrevious = (
 	// - rendering.maximumRenderingSize, rendering.maximumRenderingSizeMobile
 	// - rendering.ambientOcclusionWhileMoving, rendering.softShadowsWhileMoving, rendering.shadowFilter
 	// - rendering.renderScaleWhileMoving, rendering.renderScaleFilter
-	// - rendering.renderScaleWhileMovingMin, rendering.settleReflectionsOverFrames, rendering.smoothLines
+	// - rendering.renderScaleWhileMovingMin, rendering.settleReflectionsOverFrames
 	// - bloom properties: backgroundBloom, highlightsOnly, highlightLimit, filter (mipmapBlur is required in 7.1)
 	// - HBAO/SSAO properties: mode, specularOcclusion, algorithm (SSAO), excludeGems
 	// - the SSR effect
@@ -210,7 +209,6 @@ export const convertToPrevious = (
 	delete rendering.renderScaleFilter;
 	delete rendering.renderScaleWhileMovingMin;
 	delete rendering.settleReflectionsOverFrames;
-	delete rendering.smoothLines;
 	delete rendering.maximumRenderingSize;
 	delete rendering.maximumRenderingSizeMobile;
 

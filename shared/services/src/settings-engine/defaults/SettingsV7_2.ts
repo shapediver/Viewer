@@ -69,7 +69,6 @@ export type ISettingsV7_2 = Omit<
 		renderScaleFilter: "bilinear" | "bicubic" | "sharp";
 		renderScaleWhileMovingMin: number;
 		settleReflectionsOverFrames: boolean;
-		smoothLines: boolean;
 		shadowFilter: "smooth" | "hard";
 		maximumRenderingSize: {width: number; height: number};
 		maximumRenderingSizeMobile: {width: number; height: number};

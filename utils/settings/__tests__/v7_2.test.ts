@@ -241,7 +241,6 @@ describe("settings V7.2", () => {
 			(s) => delete (s.rendering as any).renderScaleFilter,
 			(s) => delete (s.rendering as any).renderScaleWhileMovingMin,
 			(s) => delete (s.rendering as any).settleReflectionsOverFrames,
-			(s) => delete (s.rendering as any).smoothLines,
 			(s) => delete (s.rendering as any).maximumRenderingSize,
 			(s) => delete (s.rendering as any).maximumRenderingSizeMobile,
 			(s) =>
@@ -322,7 +321,6 @@ describe("settings V7.2", () => {
 			(s) => ((s.rendering as any).renderScaleWhileMovingMin = 1.5),
 			(s) => ((s.rendering as any).renderScaleWhileMovingMin = "0.5"),
 			(s) => ((s.rendering as any).settleReflectionsOverFrames = "true"),
-			(s) => ((s.rendering as any).smoothLines = "true"),
 			(s) => ((s.rendering as any).maximumRenderingSize = 1920),
 			(s) => ((s.rendering as any).maximumRenderingSize = {width: 1920}),
 			(s) =>
@@ -403,7 +401,6 @@ describe("settings V7.2", () => {
 		expect(converted.rendering.renderScaleFilter).toBe("bilinear");
 		expect(converted.rendering.renderScaleWhileMovingMin).toBe(1);
 		expect(converted.rendering.settleReflectionsOverFrames).toBe(false);
-		expect(converted.rendering.smoothLines).toBe(true);
 		expect(converted.rendering.maximumRenderingSize).toStrictEqual({
 			width: 1920,
 			height: 1080,
@@ -465,7 +462,6 @@ describe("settings V7.2", () => {
 		settingsV7_1.material.gemNormalMapResolution = 512;
 		settingsV7_1.rendering.accumulationFrames = 16;
 		settingsV7_1.rendering.accumulationFramesMobile = 4;
-		settingsV7_1.rendering.smoothLines = false;
 		settingsV7_1.environment.mapOrientation = "threejs";
 		settingsV7_1.rendering.maximumRenderingSizeMobile = {
 			width: 960,
@@ -531,7 +527,6 @@ describe("settings V7.2", () => {
 		expect(converted.material.gemNormalMapResolution).toBe(512);
 		expect(converted.rendering.accumulationFrames).toBe(16);
 		expect(converted.rendering.accumulationFramesMobile).toBe(4);
-		expect(converted.rendering.smoothLines).toBe(false);
 		expect(converted.rendering.accumulationMode).toBe("hdr");
 		expect(converted.rendering.ambientOcclusionWhileMoving).toBe(false);
 		expect(converted.rendering.softShadowsWhileMoving).toBe(false);
@@ -586,7 +581,6 @@ describe("settings V7.2", () => {
 
 	it("convert 7.2 -> 7.1 drops the new options", () => {
 		const settingsV7_2 = createSettingsV7_2();
-		settingsV7_2.rendering.smoothLines = false;
 		const before = JSON.stringify(settingsV7_2);
 
 		const converted = <ISettingsV7_1>convert(settingsV7_2, "7.1");
@@ -657,7 +651,6 @@ describe("settings V7.2", () => {
 		expect(converted.rendering).not.toHaveProperty(
 			"settleReflectionsOverFrames",
 		);
-		expect(converted.rendering).not.toHaveProperty("smoothLines");
 		expect(converted.rendering).not.toHaveProperty("maximumRenderingSize");
 		expect(converted.rendering).not.toHaveProperty(
 			"maximumRenderingSizeMobile",
@@ -797,8 +790,6 @@ describe("settings V7.2", () => {
 		settings.rendering.renderScaleWhileMovingMin = 0.5;
 
 		settings.rendering.settleReflectionsOverFrames = true;
-
-		settings.rendering.smoothLines = false;
 	};
 
 	const NEW_OPTION_KEYS = {
@@ -830,8 +821,6 @@ describe("settings V7.2", () => {
 			"renderScaleWhileMovingMin",
 
 			"settleReflectionsOverFrames",
-
-			"smoothLines",
 		],
 	} as const;
 
@@ -871,8 +860,6 @@ describe("settings V7.2", () => {
 		expect(back.rendering.renderScaleWhileMovingMin).toBe(1);
 
 		expect(back.rendering.settleReflectionsOverFrames).toBe(false);
-
-		expect(back.rendering.smoothLines).toBe(true);
 	});
 
 	it("round trip 7.2 -> 7.1 -> 7.2 keeps the options the 7.1 object still carries", () => {
@@ -929,7 +916,6 @@ describe("settings V7.2", () => {
 		settings.rendering.renderScaleFilter = "bicubic";
 		settings.rendering.renderScaleWhileMovingMin = 0.4;
 		settings.rendering.settleReflectionsOverFrames = true;
-		settings.rendering.smoothLines = false;
 		settings.rendering.maximumRenderingSize = {width: 2560, height: 1440};
 		settings.rendering.maximumRenderingSizeMobile = {
 			width: 960,
@@ -962,7 +948,6 @@ describe("settings V7.2", () => {
 		expect(converted.rendering.renderScaleFilter).toBe("bicubic");
 		expect(converted.rendering.renderScaleWhileMovingMin).toBe(0.4);
 		expect(converted.rendering.settleReflectionsOverFrames).toBe(true);
-		expect(converted.rendering.smoothLines).toBe(false);
 		const sharp = <ISettingsV7_2>JSON.parse(
 			JSON.stringify({
 				...roundTripped,
