@@ -28,6 +28,10 @@ import {
 import {RenderPass} from "postprocessing";
 import * as Stats from "stats.js";
 import * as THREE from "three";
+import {
+	isSoftwareRendererName,
+	registerSoftwareRenderer,
+} from "../loaders/SoftwarePrefilter";
 import {GemMaterial} from "../materials/GemMaterial";
 import {shadowShapeKey} from "../materials/shadowShape";
 import {BatchedLines} from "../objects/BatchedLines";
@@ -503,6 +507,9 @@ export class RenderingManager implements IManager {
 				const rendererInfo = context.getParameter(
 					debugInfo.UNMASKED_RENDERER_WEBGL,
 				);
+				// Register before any PMREM generator links its GGX program: a program linked earlier keeps 256 samples (SS-10892).
+				if (isSoftwareRendererName(rendererInfo))
+					registerSoftwareRenderer(renderer);
 				if (rendererInfo === "Google SwiftShader") {
 					this._usingSwiftShader = true;
 					this._logger.warn(
