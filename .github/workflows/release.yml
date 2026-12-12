@@ -114,12 +114,13 @@ jobs:
         with:
           version: 11.3.0
 
-      - name: Setup Node.js
+      - name: Setup Node.js for GitHub Packages
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 24.12.0
           cache: pnpm
-          registry-url: https://registry.npmjs.org
+          scope: "@shapediver"
+          registry-url: https://npm.pkg.github.com
 
       - name: Pin npm
         run: npm i -g npm@11.18.0
@@ -130,14 +131,22 @@ jobs:
           npm -v
           pnpm -v
 
-      - name: Install dependencies
-        # viewer.settings release candidates come from GitHub Packages: give the
-        # install read access there. All other packages still come from npmjs.
+      - name: Configure GitHub Packages registry
         run: |
-          echo '//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}' >> "${NPM_CONFIG_USERCONFIG:-$HOME/.npmrc}"
-          pnpm install --frozen-lockfile
+          pnpm config set @shapediver:registry https://npm.pkg.github.com
+          pnpm config set //npm.pkg.github.com/:_authToken "${NODE_AUTH_TOKEN}"
         env:
           NODE_AUTH_TOKEN: ${{ github.token }}
+
+      - name: Install dependencies
+        shell: bash
+        env:
+          NODE_AUTH_TOKEN: ${{ github.token }}
+        run: |
+          pnpm install --frozen-lockfile && exit 0
+          echo "GitHub Packages install failed, falling back to npmjs.org..."
+          pnpm config set @shapediver:registry https://registry.npmjs.org
+          pnpm install --frozen-lockfile
 
       - name: Typecheck workflow scripts
         run: npm run check:scripts
@@ -317,24 +326,33 @@ jobs:
         with:
           version: 11.3.0
 
-      - name: Setup Node.js
+      - name: Setup Node.js for GitHub Packages
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 24.12.0
           cache: pnpm
-          registry-url: https://registry.npmjs.org
+          scope: "@shapediver"
+          registry-url: https://npm.pkg.github.com
 
       - name: Pin npm
         run: npm i -g npm@11.18.0
 
-      - name: Install dependencies
-        # viewer.settings release candidates come from GitHub Packages: give the
-        # install read access there. All other packages still come from npmjs.
+      - name: Configure GitHub Packages registry
         run: |
-          echo '//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}' >> "${NPM_CONFIG_USERCONFIG:-$HOME/.npmrc}"
-          pnpm install --frozen-lockfile
+          pnpm config set @shapediver:registry https://npm.pkg.github.com
+          pnpm config set //npm.pkg.github.com/:_authToken "${NODE_AUTH_TOKEN}"
         env:
           NODE_AUTH_TOKEN: ${{ github.token }}
+
+      - name: Install dependencies
+        shell: bash
+        env:
+          NODE_AUTH_TOKEN: ${{ github.token }}
+        run: |
+          pnpm install --frozen-lockfile && exit 0
+          echo "GitHub Packages install failed, falling back to npmjs.org..."
+          pnpm config set @shapediver:registry https://registry.npmjs.org
+          pnpm install --frozen-lockfile
 
       - name: Install Playwright browser
         run: npm run test-install
