@@ -19,6 +19,7 @@ on:
 
 permissions:
     contents: read
+    packages: read
 
 concurrency:
     group: pull-request-${{ github.ref }}
@@ -41,14 +42,30 @@ jobs:
               with:
                   version: 11.3.0
 
-            - name: Setup Node.js
+            - name: Setup Node.js for GitHub Packages
               uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
               with:
                   node-version: 24.12.0
                   cache: pnpm
+                  scope: "@shapediver"
+                  registry-url: https://npm.pkg.github.com
+
+            - name: Configure GitHub Packages registry
+              run: |
+                  pnpm config set @shapediver:registry https://npm.pkg.github.com
+                  pnpm config set //npm.pkg.github.com/:_authToken "${NODE_AUTH_TOKEN}"
+              env:
+                  NODE_AUTH_TOKEN: ${{ github.token }}
 
             - name: Install dependencies
-              run: pnpm install --frozen-lockfile
+              shell: bash
+              env:
+                  NODE_AUTH_TOKEN: ${{ github.token }}
+              run: |
+                  pnpm install --frozen-lockfile && exit 0
+                  echo "GitHub Packages install failed, falling back to npmjs.org..."
+                  pnpm config set @shapediver:registry https://registry.npmjs.org
+                  pnpm install --frozen-lockfile
 
             - name: Build packages
               run: pnpm build
@@ -91,14 +108,30 @@ jobs:
               with:
                   version: 11.3.0
 
-            - name: Setup Node.js
+            - name: Setup Node.js for GitHub Packages
               uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
               with:
                   node-version: 24.12.0
                   cache: pnpm
+                  scope: "@shapediver"
+                  registry-url: https://npm.pkg.github.com
+
+            - name: Configure GitHub Packages registry
+              run: |
+                  pnpm config set @shapediver:registry https://npm.pkg.github.com
+                  pnpm config set //npm.pkg.github.com/:_authToken "${NODE_AUTH_TOKEN}"
+              env:
+                  NODE_AUTH_TOKEN: ${{ github.token }}
 
             - name: Install dependencies
-              run: pnpm install --frozen-lockfile
+              shell: bash
+              env:
+                  NODE_AUTH_TOKEN: ${{ github.token }}
+              run: |
+                  pnpm install --frozen-lockfile && exit 0
+                  echo "GitHub Packages install failed, falling back to npmjs.org..."
+                  pnpm config set @shapediver:registry https://registry.npmjs.org
+                  pnpm install --frozen-lockfile
 
             # utils/settings is not part of the pnpm workspace.
             - name: Install utils/settings dependencies
@@ -150,14 +183,30 @@ jobs:
               with:
                   version: 11.3.0
 
-            - name: Setup Node.js
+            - name: Setup Node.js for GitHub Packages
               uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
               with:
                   node-version: 24.12.0
                   cache: pnpm
+                  scope: "@shapediver"
+                  registry-url: https://npm.pkg.github.com
+
+            - name: Configure GitHub Packages registry
+              run: |
+                  pnpm config set @shapediver:registry https://npm.pkg.github.com
+                  pnpm config set //npm.pkg.github.com/:_authToken "${NODE_AUTH_TOKEN}"
+              env:
+                  NODE_AUTH_TOKEN: ${{ github.token }}
 
             - name: Install dependencies
-              run: pnpm install --frozen-lockfile
+              shell: bash
+              env:
+                  NODE_AUTH_TOKEN: ${{ github.token }}
+              run: |
+                  pnpm install --frozen-lockfile && exit 0
+                  echo "GitHub Packages install failed, falling back to npmjs.org..."
+                  pnpm config set @shapediver:registry https://registry.npmjs.org
+                  pnpm install --frozen-lockfile
 
             - name: Download build output
               uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -214,14 +263,30 @@ jobs:
               with:
                   version: 11.3.0
 
-            - name: Setup Node.js
+            - name: Setup Node.js for GitHub Packages
               uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
               with:
                   node-version: 24.12.0
                   cache: pnpm
+                  scope: "@shapediver"
+                  registry-url: https://npm.pkg.github.com
+
+            - name: Configure GitHub Packages registry
+              run: |
+                  pnpm config set @shapediver:registry https://npm.pkg.github.com
+                  pnpm config set //npm.pkg.github.com/:_authToken "${NODE_AUTH_TOKEN}"
+              env:
+                  NODE_AUTH_TOKEN: ${{ github.token }}
 
             - name: Install dependencies
-              run: pnpm install --frozen-lockfile
+              shell: bash
+              env:
+                  NODE_AUTH_TOKEN: ${{ github.token }}
+              run: |
+                  pnpm install --frozen-lockfile && exit 0
+                  echo "GitHub Packages install failed, falling back to npmjs.org..."
+                  pnpm config set @shapediver:registry https://registry.npmjs.org
+                  pnpm install --frozen-lockfile
 
             - name: Download build output
               uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
