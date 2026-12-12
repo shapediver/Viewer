@@ -150,9 +150,9 @@ export const postProcessingSettingsSchema = z.object({
 	ssaaSampleLevel: zNumOrInf,
 	effects: postProcessingSchema,
 	hdr: z.boolean(),
-	antiAliasingOnAccumulation: z.boolean(),
-	temporalAntiAliasing: z.boolean(),
-	temporalAntiAliasingMobile: z.boolean(),
+	antiAliasingOnAccumulation: z.boolean().optional(),
+	temporalAntiAliasing: z.boolean().optional(),
+	temporalAntiAliasingMobile: z.boolean().optional(),
 });
 
 export const environmentSettingsSchemaV7_2 = environmentSettingsSchema.extend({
@@ -171,16 +171,16 @@ const renderingSizeSchema = z
 	.strict();
 
 export const renderingSettingsSchemaV7_2 = renderingSettingsSchema.extend({
-	accumulationFrames: z.number().int().min(0),
-	accumulationFramesMobile: z.number().int().min(0),
-	accumulationMode: z.enum(["display", "hdr"]),
-	ambientOcclusionWhileMoving: z.boolean(),
-	softShadowsWhileMoving: z.boolean(),
-	shadowFilter: z.enum(["smooth", "hard"]),
-	renderScaleWhileMoving: z.number().min(0.25).max(1),
-	renderScaleFilter: z.enum(["bilinear", "bicubic", "sharp"]),
-	renderScaleWhileMovingMin: z.number().min(0.25).max(1),
-	settleReflectionsOverFrames: z.boolean(),
+	accumulationFrames: z.number().int().min(0).optional(),
+	accumulationFramesMobile: z.number().int().min(0).optional(),
+	accumulationMode: z.enum(["display", "hdr"]).optional(),
+	ambientOcclusionWhileMoving: z.boolean().optional(),
+	softShadowsWhileMoving: z.boolean().optional(),
+	shadowFilter: z.enum(["smooth", "hard"]).optional(),
+	renderScaleWhileMoving: z.number().min(0.25).max(1).optional(),
+	renderScaleFilter: z.enum(["bilinear", "bicubic", "sharp"]).optional(),
+	renderScaleWhileMovingMin: z.number().min(0.25).max(1).optional(),
+	settleReflectionsOverFrames: z.boolean().optional(),
 	smoothLines: z.boolean().optional(),
 	maximumRenderingSize: renderingSizeSchema,
 	maximumRenderingSizeMobile: renderingSizeSchema,

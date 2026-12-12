@@ -250,12 +250,38 @@ describe("settings V7.2", () => {
 		expect(() => validate(settings, "7.2")).toThrow();
 	});
 
+	it("validate - the options the viewer falls back on are optional", () => {
+		const settings = createSettingsV7_2();
+		for (const key of [
+			"antiAliasingOnAccumulation",
+			"temporalAntiAliasing",
+			"temporalAntiAliasingMobile",
+		]) {
+			delete (settings.postprocessing as any)[key];
+		}
+		for (const key of [
+			"accumulationFrames",
+			"accumulationFramesMobile",
+			"accumulationMode",
+			"ambientOcclusionWhileMoving",
+			"softShadowsWhileMoving",
+			"shadowFilter",
+			"renderScaleWhileMoving",
+			"renderScaleFilter",
+			"renderScaleWhileMovingMin",
+			"settleReflectionsOverFrames",
+		]) {
+			delete (settings.rendering as any)[key];
+		}
+		expect(() => validate(settings, "7.2")).not.toThrow();
+
+		(settings.rendering as any).shadowFilter = "blurry";
+		expect(() => validate(settings, "7.2")).toThrow();
+	});
+
 	it("validate - missing new options fail", () => {
 		const missing: ((s: ISettingsV7_2) => void)[] = [
 			(s) => delete (s.postprocessing as any).hdr,
-			(s) => delete (s.postprocessing as any).antiAliasingOnAccumulation,
-			(s) => delete (s.postprocessing as any).temporalAntiAliasing,
-			(s) => delete (s.postprocessing as any).temporalAntiAliasingMobile,
 			(s) => delete (s.environment as any).mapPbrMode,
 			(s) => delete (s.environment as any).mapOrientation,
 			(s) => delete (s.environment as any).mapAnalyticDfg,
@@ -276,16 +302,6 @@ describe("settings V7.2", () => {
 			(s) => delete (s.material as any).gemClampColor,
 			(s) => delete (s.material as any).gemTracing,
 			(s) => delete (s.material as any).gemNormalMapResolution,
-			(s) => delete (s.rendering as any).accumulationFrames,
-			(s) => delete (s.rendering as any).accumulationFramesMobile,
-			(s) => delete (s.rendering as any).accumulationMode,
-			(s) => delete (s.rendering as any).ambientOcclusionWhileMoving,
-			(s) => delete (s.rendering as any).softShadowsWhileMoving,
-			(s) => delete (s.rendering as any).shadowFilter,
-			(s) => delete (s.rendering as any).renderScaleWhileMoving,
-			(s) => delete (s.rendering as any).renderScaleFilter,
-			(s) => delete (s.rendering as any).renderScaleWhileMovingMin,
-			(s) => delete (s.rendering as any).settleReflectionsOverFrames,
 			(s) => delete (s.rendering as any).maximumRenderingSize,
 			(s) => delete (s.rendering as any).maximumRenderingSizeMobile,
 			(s) =>
