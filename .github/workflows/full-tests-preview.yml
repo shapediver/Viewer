@@ -5,6 +5,7 @@ on:
 
 permissions:
     contents: read
+    packages: read
 
 concurrency:
     group: full-tests-preview-${{ github.ref }}
@@ -15,6 +16,7 @@ jobs:
         name: Prepare
         runs-on: ubuntu-latest
         permissions:
+            packages: read
             contents: read
             id-token: write
         environment: tests
@@ -46,7 +48,13 @@ jobs:
               run: npm i -g npm@11.6.2
 
             - name: Install dependencies
-              run: pnpm install --frozen-lockfile
+              # viewer.settings release candidates come from GitHub Packages: give the
+              # install read access there. All other packages still come from npmjs.
+              run: |
+                  echo '//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}' >> "${NPM_CONFIG_USERCONFIG:-$HOME/.npmrc}"
+                  pnpm install --frozen-lockfile
+              env:
+                  NODE_AUTH_TOKEN: ${{ github.token }}
 
             - name: Typecheck workflow scripts
               run: npm run check:scripts
@@ -137,7 +145,13 @@ jobs:
               run: npm i -g npm@11.6.2
 
             - name: Install dependencies
-              run: pnpm install --frozen-lockfile
+              # viewer.settings release candidates come from GitHub Packages: give the
+              # install read access there. All other packages still come from npmjs.
+              run: |
+                  echo '//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}' >> "${NPM_CONFIG_USERCONFIG:-$HOME/.npmrc}"
+                  pnpm install --frozen-lockfile
+              env:
+                  NODE_AUTH_TOKEN: ${{ github.token }}
 
             # tests/unit imports workspace packages, which resolve to dist/.
             - name: Build packages used by tests/unit
@@ -197,7 +211,13 @@ jobs:
               run: npm i -g npm@11.6.2
 
             - name: Install dependencies
-              run: pnpm install --frozen-lockfile
+              # viewer.settings release candidates come from GitHub Packages: give the
+              # install read access there. All other packages still come from npmjs.
+              run: |
+                  echo '//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}' >> "${NPM_CONFIG_USERCONFIG:-$HOME/.npmrc}"
+                  pnpm install --frozen-lockfile
+              env:
+                  NODE_AUTH_TOKEN: ${{ github.token }}
 
             - name: Install Playwright browser
               run: npm run test-install

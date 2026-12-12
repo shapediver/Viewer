@@ -14,6 +14,7 @@ on:
 
 permissions:
   contents: read
+  packages: read
 
 concurrency:
   group: development-${{ github.ref }}
@@ -25,6 +26,7 @@ jobs:
     if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[skip ci]')
     runs-on: ubuntu-latest
     permissions:
+      packages: read
       contents: read
       id-token: write
     environment: development
@@ -72,7 +74,13 @@ jobs:
           pnpm -v
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        # viewer.settings release candidates come from GitHub Packages: give the
+        # install read access there. All other packages still come from npmjs.
+        run: |
+          echo '//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}' >> "${NPM_CONFIG_USERCONFIG:-$HOME/.npmrc}"
+          pnpm install --frozen-lockfile
+        env:
+          NODE_AUTH_TOKEN: ${{ github.token }}
 
       - name: Typecheck workflow scripts
         run: npm run check:scripts
@@ -202,6 +210,7 @@ jobs:
     if: inputs.skip_tests != true && (github.event_name != 'push' || !contains(github.event.head_commit.message, '[skip tests]'))
     runs-on: ubuntu-latest
     permissions:
+      packages: read
       contents: read
     strategy:
       fail-fast: true
@@ -242,7 +251,13 @@ jobs:
         run: npm i -g npm@11.6.2
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        # viewer.settings release candidates come from GitHub Packages: give the
+        # install read access there. All other packages still come from npmjs.
+        run: |
+          echo '//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}' >> "${NPM_CONFIG_USERCONFIG:-$HOME/.npmrc}"
+          pnpm install --frozen-lockfile
+        env:
+          NODE_AUTH_TOKEN: ${{ github.token }}
 
       - name: Install Playwright browser
         run: npm run test-install
@@ -326,7 +341,13 @@ jobs:
         run: npm i -g npm@11.6.2
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        # viewer.settings release candidates come from GitHub Packages: give the
+        # install read access there. All other packages still come from npmjs.
+        run: |
+          echo '//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}' >> "${NPM_CONFIG_USERCONFIG:-$HOME/.npmrc}"
+          pnpm install --frozen-lockfile
+        env:
+          NODE_AUTH_TOKEN: ${{ github.token }}
 
       - name: Typecheck workflow scripts
         run: npm run check:scripts
