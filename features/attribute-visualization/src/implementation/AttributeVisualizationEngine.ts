@@ -14,7 +14,11 @@ import {
 	SDTFItemData,
 	SDTFOverviewData,
 } from "@shapediver/viewer.shared.node-tree";
-import {EVENTTYPE, UuidGenerator} from "@shapediver/viewer.shared.services";
+import {
+	callListener,
+	EVENTTYPE,
+	UuidGenerator,
+} from "@shapediver/viewer.shared.services";
 import {
 	type IMaterialAbstractData,
 	type ISDTFItemData,
@@ -162,7 +166,12 @@ export class AttributeVisualizationEngine implements IAttributeVisualizationEngi
 			this.assignVisualizationCallback();
 			if (recolourAll) this.constructAttributeVisualization();
 
-			for (const l in this.#listeners) this.#listeners[l]();
+			for (const l in this.#listeners)
+				callListener(
+					"AttributeVisualizationEngine",
+					"attribute visualization update",
+					this.#listeners[l],
+				);
 		};
 
 		addListener(EVENTTYPE.SESSION.SESSION_CUSTOMIZED, () => cb());
@@ -475,13 +484,17 @@ export class AttributeVisualizationEngine implements IAttributeVisualizationEngi
 				"unlit|" +
 				JSON.stringify(material.color) +
 				"|" +
-				material.opacity;
+				material.opacity +
+				"|" +
+				material.depthWrite;
 		else if (material instanceof MaterialStandardData)
 			key =
 				"standard|" +
 				JSON.stringify(material.color) +
 				"|" +
-				material.opacity;
+				material.opacity +
+				"|" +
+				material.depthWrite;
 		else return material;
 		const existing = this.#materials.get(key);
 		if (existing) return existing;
@@ -536,13 +549,15 @@ export class AttributeVisualizationEngine implements IAttributeVisualizationEngi
 				} else {
 					return {
 						matrix: IDENTITY_MATRIX,
-						material: this.createMaterial(
-							this.#layerMaterialType,
-							this.#defaultMaterial.color,
-							this.#defaultLayer.enabled
-								? this.#defaultLayer.opacity *
-										this.#defaultMaterial.opacity
-								: 0,
+						material: this.ghost(
+							this.createMaterial(
+								this.#layerMaterialType,
+								this.#defaultMaterial.color,
+								this.#defaultLayer.enabled
+									? this.#defaultLayer.opacity *
+											this.#defaultMaterial.opacity
+									: 0,
+							),
 						),
 					};
 				}
@@ -566,7 +581,7 @@ export class AttributeVisualizationEngine implements IAttributeVisualizationEngi
 				mat.opacity = 0;
 				return {
 					matrix: IDENTITY_MATRIX,
-					material: mat,
+					material: this.ghost(mat),
 				};
 			}
 
@@ -674,7 +689,7 @@ export class AttributeVisualizationEngine implements IAttributeVisualizationEngi
 				mat.opacity *= layer.opacity;
 				return {
 					matrix: IDENTITY_MATRIX,
-					material: mat,
+					material: this.ghost(mat),
 				};
 			}
 		};
@@ -720,6 +735,25 @@ export class AttributeVisualizationEngine implements IAttributeVisualizationEngi
 				);
 		}
 		return layer + "\u0000-1";
+	}
+
+	/**
+	 * A ghost (a part drawn with the default material) whose opacity is
+	 * between 0 and 1 takes the default material's `depthWrite`, or `false`
+	 * when it is unset. Without depth write, ghosts that reuse one material
+	 * (same kind and opacity, see `reuseMaterial`) are drawn in one static
+	 * batch instead of one by one (SS-10880). Hidden ghosts (opacity 0, e.g. of a disabled layer) and
+	 * ghosts the caller made opaque (`transparent: false`) are left as they were: an opaque material
+	 * must write depth, and an attribute refresh does not turn it back on.
+	 */
+	private ghost(material: IMaterialAbstractData): IMaterialAbstractData {
+		if (
+			material.opacity > 0 &&
+			material.opacity < 1 &&
+			material.transparent !== false
+		)
+			material.depthWrite = this.#defaultMaterial.depthWrite ?? false;
+		return material;
 	}
 
 	private createMaterialCopy(

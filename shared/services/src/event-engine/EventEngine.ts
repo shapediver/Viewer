@@ -1,9 +1,11 @@
 import {
 	EVENTTYPE,
 	type IEvent,
-	type MainEventTypes} from "@shapediver/viewer.shared.types";
+	type MainEventTypes,
+} from "@shapediver/viewer.shared.types";
 import {Logger} from "../logger/Logger";
 import {UuidGenerator} from "../uuid-generator/UuidGenerator";
+import {callListener} from "./callListener";
 import {type ICallback} from "./interfaces/ICallback";
 import {type IListener} from "./interfaces/IListener";
 
@@ -78,7 +80,9 @@ export class EventEngine {
 		) {
 			const cbs = this._eventListeners[typeString]!.map((el) => el.cb);
 			for (let i = 0; i < cbs.length; i++) {
-				cbs[i](event);
+				callListener("EventEngine.emitEvent", typeString, () =>
+					cbs[i](event),
+				);
 			}
 		}
 

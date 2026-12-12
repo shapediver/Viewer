@@ -277,6 +277,7 @@ export class SettingsManager {
 				renderScaleFilter?: "bilinear" | "bicubic" | "sharp";
 				renderScaleWhileMovingMin?: number;
 				settleReflectionsOverFrames?: boolean;
+				smoothLines?: boolean;
 				maximumRenderingSize?: {width: number; height: number};
 				maximumRenderingSizeMobile?: {width: number; height: number};
 			};
@@ -298,6 +299,7 @@ export class SettingsManager {
 				rendering.renderScaleWhileMovingMin;
 			currentRendering.settleReflectionsOverFrames =
 				rendering.settleReflectionsOverFrames;
+			currentRendering.smoothLines = rendering.smoothLines;
 			currentRendering.maximumRenderingSize =
 				rendering.maximumRenderingSize;
 			currentRendering.maximumRenderingSizeMobile =

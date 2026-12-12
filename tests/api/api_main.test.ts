@@ -2,6 +2,7 @@ import {expect, test} from "@playwright/test";
 import * as ShapeDiverViewer from "@shapediver/viewer";
 
 import {sdeuc1} from "../models.json";
+import {waitForSmoothFrames} from "../waitForSmoothFrames";
 
 const shelfTicket = sdeuc1.models["Shelf"].ticket;
 const materialPresetsTicket = sdeuc1.models["Material Presets"].ticket;
@@ -9,9 +10,7 @@ const name = "api";
 
 test.describe("API", () => {
 	test.beforeEach(async ({page}) => {
-		await page.goto(
-			"test-cdn/index.html",
-		);
+		await page.goto("test-cdn/index.html");
 	});
 
 	test("envMapBlur", async ({page}) => {
@@ -213,6 +212,7 @@ test.describe("API", () => {
 				setTimeout(resolve, 30000);
 			});
 		}, materialPresetsTicket);
+		await waitForSmoothFrames(page);
 		await expect(page).toHaveScreenshot(
 			name + "/envMapRotationHDR_Default.png",
 		);
@@ -342,7 +342,10 @@ test.describe("API", () => {
 				setTimeout(resolve, 30000);
 			});
 		}, materialPresetsTicket);
-		const screenshotOptions = {animations: "allow" as const, timeout: 60_000};
+		const screenshotOptions = {
+			animations: "allow" as const,
+			timeout: 60_000,
+		};
 		const setEnvironmentMapRotation = async (rotation: number[]) => {
 			await page.evaluate(async (rotation: number[]) => {
 				const SDV: typeof ShapeDiverViewer = (<any>window).SDV;
@@ -360,6 +363,7 @@ test.describe("API", () => {
 			}, rotation);
 		};
 
+		await waitForSmoothFrames(page);
 		await expect(page).toHaveScreenshot(
 			name + "/envMapRotationLDR_Default.png",
 			screenshotOptions,

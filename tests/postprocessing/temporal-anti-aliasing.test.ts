@@ -365,7 +365,8 @@ test.describe("Temporal anti-aliasing while the camera moves", () => {
 			// the frames of the drag went through the filter (a stall of the
 			// machine may start a still phase in between)
 			expect(on.movingFiltered).toBeGreaterThan(on.moving * 0.8);
-			// the jitter and the moving image are averaged over the frames.
+			// the moving image is averaged over the frames (not jittered,
+			// SS-10874).
 			// SS-10872: with the noise fixed, the filter no longer averages
 			// changing noise patterns (measured 0.84 to 0.89 of the grain
 			// without the filter, below 0.8 before)

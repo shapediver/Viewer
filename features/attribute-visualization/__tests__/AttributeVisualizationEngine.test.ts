@@ -230,6 +230,171 @@ describe("AttributeVisualizationEngine materials (SS-10774)", () => {
 	});
 });
 
+describe("AttributeVisualizationEngine ghosts (SS-10880)", () => {
+	const other = {other: {typeHint: "string", value: "x"}};
+
+	test("a ghost below opacity 1 does not write depth", async () => {
+		const {engine, visualize} = createEngine();
+		engine.updateDefaultMaterial(
+			new MaterialUnlitData({color: "#ff0000", opacity: 0.1}),
+		);
+		engine.updateAttributes([ZONE]);
+		await settle();
+
+		const ghost = visualize(other);
+		expect(ghost.depthWrite).toBe(false);
+		expect(ghost.opacity).toBe(0.1);
+	});
+
+	test("the fallback without item data does not write depth", async () => {
+		const {engine, visualize} = createEngine();
+		engine.updateDefaultMaterial(
+			new MaterialUnlitData({color: "#ff0000", opacity: 0.1}),
+		);
+		engine.updateAttributes([ZONE]);
+		await settle();
+
+		const ghost = visualize();
+		expect(ghost.depthWrite).toBe(false);
+		expect(ghost.opacity).toBe(0.1);
+	});
+
+	test("a disabled layer ghost (opacity 0) is left as it was", async () => {
+		const {engine, visualize} = createEngine();
+		engine.updateDefaultMaterial(
+			new MaterialUnlitData({color: "#ff0000", opacity: 0.1}),
+		);
+		engine.updateLayers({
+			z: {color: "#ff0000", opacity: 1, enabled: false},
+		});
+		engine.updateAttributes([ZONE]);
+		await settle();
+
+		const hidden = visualize({layer: {typeHint: "string", value: "z"}});
+		expect(hidden.opacity).toBe(0);
+		expect(hidden.depthWrite).toBeUndefined();
+	});
+
+	test("a depthWrite of the default material is kept", async () => {
+		const {engine, visualize} = createEngine();
+		engine.updateDefaultMaterial(
+			new MaterialUnlitData({
+				color: "#ff0000",
+				opacity: 0.1,
+				depthWrite: true,
+			}),
+		);
+		engine.updateAttributes([ZONE]);
+		await settle();
+
+		expect(visualize(other).depthWrite).toBe(true);
+		expect(visualize().depthWrite).toBe(true);
+	});
+
+	test("an opaque default material (transparent false) keeps depthWrite unset", async () => {
+		const {engine, visualize} = createEngine();
+		engine.updateDefaultMaterial(
+			new MaterialUnlitData({
+				color: "#ff0000",
+				opacity: 0.1,
+				transparent: false,
+			}),
+		);
+		engine.updateAttributes([ZONE]);
+		await settle();
+
+		const ghost = visualize(other);
+		expect(ghost.transparent).toBe(false);
+		expect(ghost.depthWrite).toBeUndefined();
+	});
+
+	test("shown values keep depthWrite unset", async () => {
+		const {engine, visualize} = createEngine();
+		engine.updateDefaultMaterial(
+			new MaterialUnlitData({color: "#ff0000", opacity: 0.1}),
+		);
+		engine.updateLayers({
+			x: {color: "#00ff00", opacity: 0.5, enabled: true},
+		});
+		engine.updateAttributes([ZONE, LOAD]);
+		await settle();
+
+		// see-through values (layer opacity 0.5) are not ghosts
+		const layer = {layer: {typeHint: "string", value: "x"}};
+		const zone = visualize({
+			...layer,
+			zone: {typeHint: "string", value: "a"},
+		});
+		const load = visualize({
+			...layer,
+			load: {typeHint: "double", value: 3},
+		});
+		for (const material of [zone, load]) {
+			expect(material.opacity).toBeLessThan(1);
+			expect(material.depthWrite).toBeUndefined();
+		}
+
+		// an opacity visualization: the factor is the opacity
+		engine.updateAttributes([
+			<INumberAttribute>{
+				...LOAD,
+				visualization: ATTRIBUTE_VISUALIZATION.OPACITY,
+			},
+		]);
+		await settle();
+		const faded = visualize({load: {typeHint: "double", value: 3}});
+		expect(faded.opacity).toBeLessThan(1);
+		expect(faded.depthWrite).toBeUndefined();
+	});
+
+	test("a default opacity of 1 leaves ghosts with depthWrite unset", async () => {
+		const {engine, visualize} = createEngine();
+		engine.updateAttributes([ZONE]);
+		await settle();
+
+		expect(visualize(other).depthWrite).toBeUndefined();
+		expect(visualize().depthWrite).toBeUndefined();
+	});
+
+	test.each([["ghost first"], ["shown first"]])(
+		"a ghost and a shown value with the same look do not share (%s)",
+		async (order) => {
+			const {engine, visualize} = createEngine();
+			engine.updateDefaultMaterial(
+				new MaterialUnlitData({color: "#ff0000", opacity: 0.1}),
+			);
+			engine.updateLayers({
+				x: {color: "#00ff00", opacity: 0.1, enabled: true},
+			});
+			engine.updateAttributes([
+				{
+					key: "tag",
+					type: SDTF_TYPEHINT.BOOLEAN,
+					color: "#ff0000",
+				} as any,
+			]);
+			await settle();
+
+			// shown: the default attribute colour at the layer opacity 0.1
+			const showValue = () =>
+				visualize({
+					layer: {typeHint: "string", value: "x"},
+					tag: {typeHint: SDTF_TYPEHINT.BOOLEAN, value: true},
+				});
+			// the ghost: the fallback without item data (unlit, default
+			// colour, default layer opacity 1 * default material opacity 0.1)
+			const early = order === "shown first" ? showValue() : undefined;
+			const ghost = visualize();
+			const shown = early ?? showValue();
+			expect(shown.color).toEqual(ghost.color);
+			expect(shown.opacity).toBe(ghost.opacity);
+			expect(shown.depthWrite).toBeUndefined();
+			expect(ghost.depthWrite).toBe(false);
+			expect(shown).not.toBe(ghost);
+		},
+	);
+});
+
 describe("AttributeVisualizationEngine unchanged updates (SS-10792)", () => {
 	const zoneA = {zone: {typeHint: "string", value: "a"}};
 
@@ -441,5 +606,28 @@ describe("AttributeVisualizationEngine unchanged updates (SS-10792)", () => {
 		});
 		await settle();
 		expect(visualize()).not.toBe(before);
+	});
+
+	test("a throwing update listener does not stop the others", () => {
+		const reportError = jest.fn();
+		const globalWithReport = globalThis as {reportError?: unknown};
+		globalWithReport.reportError = reportError;
+		const {engine} = createEngine();
+		const error = new Error("boom");
+		const second = jest.fn();
+		engine.addListener(() => {
+			throw error;
+		});
+		engine.addListener(second);
+
+		try {
+			expect(() => customize()).not.toThrow();
+		} finally {
+			delete globalWithReport.reportError;
+		}
+
+		// customize() runs both session listeners of the engine
+		expect(second).toHaveBeenCalled();
+		expect(reportError).toHaveBeenCalledWith(error);
 	});
 });
