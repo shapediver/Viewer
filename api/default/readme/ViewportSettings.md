@@ -55,6 +55,12 @@
 >
 > With false, that frame is drawn six times within one frame. With true, it is drawn twice and then once more on each of the next 4 frames, each reflecting the one before: no long frame at the camera stop, the same still image, 4 frames later.
 
+### smoothLines
+
+> Whether lines are drawn as smooth screen-space lines. (default: true)
+>
+> With true, lines are 1 CSS pixel wide at every device pixel ratio and smooth their own edges, so they crawl much less while the camera moves. In a screenshot with an explicit resolution, the line width scales with the image: the width in image pixels is 1 CSS pixel times image height over viewport height. A line in front of glass or of a later-drawn object stays in front of it, unless the line is transparent and does not write depth (blend alpha mode). With false, lines are drawn as before: one pixel of the drawing buffer wide, smoothed only by the canvas anti-aliasing, which post-processing effects turn off. Some lines are always drawn as before, for example highlighted lines (hover, selection), the node being dragged, dashed lines, transparent lines that write depth, lines that cast shadows and very large line objects.
+
 ### renderScaleFilter
 
 > How the smaller frames of {@link renderScaleWhileMoving} are enlarged. (default: "bilinear")

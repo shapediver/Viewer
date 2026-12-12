@@ -19,6 +19,7 @@ import {
 import {Converter} from "./converter/Converter";
 import {DomEventEngine} from "./dom-event-engine/DomEventEngine";
 import {IDomEventListener} from "./dom-event-engine/IDomEventListener";
+import {callListener} from "./event-engine/callListener";
 import {EventEngine} from "./event-engine/EventEngine";
 import {HashCreator} from "./hash-creator/HashCreator";
 import {HttpClient} from "./http-client/HttpClient";
@@ -94,6 +95,7 @@ import {UuidGenerator} from "./uuid-generator/UuidGenerator";
 export {
 	atobCustom,
 	btoaCustom,
+	callListener,
 	Converter,
 	defaultSettings,
 	DomEventEngine,

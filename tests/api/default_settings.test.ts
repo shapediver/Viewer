@@ -59,6 +59,7 @@ const readOptions = () => {
 		renderScaleFilter: viewport.renderScaleFilter,
 		renderScaleWhileMovingMin: viewport.renderScaleWhileMovingMin,
 		settleReflectionsOverFrames: viewport.settleReflectionsOverFrames,
+		smoothLines: viewport.smoothLines,
 		aoExcludeGems: [...properties("ssao"), ...properties("hbao")].map(
 			(p) => p.excludeGems === true,
 		),
@@ -124,6 +125,8 @@ const OLD_LOOK = {
 	renderScaleFilter: "bilinear",
 	renderScaleWhileMovingMin: 1,
 	settleReflectionsOverFrames: false,
+	// not part of the old look: a missing value is true (SS-10875)
+	smoothLines: true,
 };
 
 const NEW_LOOK = {
@@ -141,6 +144,7 @@ const NEW_LOOK = {
 	renderScaleFilter: "bilinear",
 	renderScaleWhileMovingMin: 1,
 	settleReflectionsOverFrames: false,
+	smoothLines: true,
 	environmentMapPbrMode: "modern",
 	environmentMapOrientation: "threejs",
 	// only the jewelry preset uses the analytic DFG
@@ -324,7 +328,7 @@ test.describe("Default settings", () => {
 		});
 	});
 
-	test("ambientOcclusionWhileMoving, softShadowsWhileMoving and shadowFilter survive saving and applying the settings", async ({
+	test("ambientOcclusionWhileMoving, softShadowsWhileMoving, shadowFilter and smoothLines survive saving and applying the settings", async ({
 		page,
 	}) => {
 		const result = await page.evaluate(async () => {
@@ -338,6 +342,7 @@ test.describe("Default settings", () => {
 			source.shadowFilter = "hard";
 			source.renderScaleWhileMoving = 0.5;
 			source.renderScaleFilter = "bicubic";
+			source.smoothLines = false;
 			source.postProcessing.antiAliasingOnAccumulation = false;
 			source.postProcessing.temporalAntiAliasing = true;
 			source.postProcessing.temporalAntiAliasingMobile = true;
@@ -351,6 +356,7 @@ test.describe("Default settings", () => {
 				renderScaleWhileMoving:
 					settings.rendering.renderScaleWhileMoving,
 				renderScaleFilter: settings.rendering.renderScaleFilter,
+				smoothLines: settings.rendering.smoothLines,
 				antiAliasingOnAccumulation:
 					settings.postprocessing.antiAliasingOnAccumulation,
 				temporalAntiAliasing:
@@ -383,6 +389,7 @@ test.describe("Default settings", () => {
 					shadowFilter: target.shadowFilter,
 					renderScaleWhileMoving: target.renderScaleWhileMoving,
 					renderScaleFilter: target.renderScaleFilter,
+					smoothLines: target.smoothLines,
 					antiAliasingOnAccumulation:
 						target.postProcessing.antiAliasingOnAccumulation,
 					temporalAntiAliasing:
@@ -398,11 +405,46 @@ test.describe("Default settings", () => {
 			shadowFilter: "hard",
 			renderScaleWhileMoving: 0.5,
 			renderScaleFilter: "bicubic",
+			smoothLines: false,
 			antiAliasingOnAccumulation: false,
 			temporalAntiAliasing: true,
 			temporalAntiAliasingMobile: true,
 		};
 		expect(result).toEqual({stored: off, applied: off});
+	});
+
+	test("applying settings without smoothLines turns it on", async ({
+		page,
+	}) => {
+		const result = await page.evaluate(async () => {
+			const SDV: typeof ShapeDiverViewer = (<any>window).SDV;
+			const source = await SDV.createViewport({
+				id: "source",
+				canvas: <HTMLCanvasElement>document.getElementById("canvas"),
+			});
+			const settings: any = source.getViewportSettings();
+			delete settings.rendering.smoothLines;
+			await source.close();
+			const target = await SDV.createViewport({
+				id: "myViewport",
+				canvas: <HTMLCanvasElement>document.getElementById("canvas"),
+			});
+			target.smoothLines = false;
+			// TODO: drop once the @shapediver/viewer.settings pin includes settings 7.2
+			settings.settings_version = "7.1";
+			await target.applyViewportSettings(settings, {
+				ar: true,
+				camera: true,
+				environment: true,
+				general: true,
+				light: true,
+				postprocessing: true,
+				scene: true,
+			});
+			return target.smoothLines;
+		});
+		// a missing value means true
+		expect(result).toBe(true);
 	});
 
 	test("a model with settings from before 7.2 keeps the old look", async ({

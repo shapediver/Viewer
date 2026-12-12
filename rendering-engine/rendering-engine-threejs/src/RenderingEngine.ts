@@ -231,6 +231,12 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 		width: number;
 		height: number;
 	};
+	/**
+	 * CSS height of the canvas before an explicit-resolution screenshot resized
+	 * it (SS-10875). Smooth lines scale their width with image height over this
+	 * height, so they keep their on-screen thickness relative to the image.
+	 */
+	private _lineReferenceCssHeight?: number;
 	private _pause: boolean = false;
 	private _physicalGemDispersion: boolean = false;
 	private _physicalGemFresnel: boolean = false;
@@ -1646,6 +1652,11 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 		return this._renderer;
 	}
 
+	/** See `_lineReferenceCssHeight`: set only while an explicit-resolution screenshot is taken. */
+	public get lineReferenceCssHeight(): number | undefined {
+		return this._lineReferenceCssHeight;
+	}
+
 	public get renderingManager(): RenderingManager {
 		return this._renderingManager;
 	}
@@ -1721,6 +1732,21 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	public set batchDrawRanges(value: boolean) {
 		if (this._materialBatchManager.drawRanges === value) return;
 		this._materialBatchManager.setDrawRanges(value);
+		this._renderingManager.render();
+	}
+
+	/**
+	 * Draw static lines as smooth screen-space lines (SS-10875). Default true;
+	 * false draws them as GL lines, as before. Changing it dissolves the line
+	 * batches and batches the lines again in the new mode.
+	 */
+	public get smoothLines(): boolean {
+		return this._materialBatchManager.smoothLines;
+	}
+
+	public set smoothLines(value: boolean) {
+		if (this._materialBatchManager.smoothLines === value) return;
+		this._materialBatchManager.setSmoothLines(value);
 		this._renderingManager.render();
 	}
 
@@ -2140,6 +2166,9 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 		// change the resolution if requested
 		if (resolution) {
 			this.automaticResizing = false;
+			this._lineReferenceCssHeight = this.renderer.getSize(
+				new THREE.Vector2(),
+			).y;
 			// An explicitly requested screenshot resolution describes output
 			// pixels, not CSS pixels. Ignore the device pixel ratio temporarily.
 			this._renderingManager.pixelRatioOverride = 1;
@@ -2323,6 +2352,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 				originalMaximumRenderingSize,
 			);
 			this._maximumRenderingSizeBeforeScreenshot = undefined;
+			this._lineReferenceCssHeight = undefined;
 		}
 
 		if (screenshotCameraPose) {

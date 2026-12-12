@@ -550,28 +550,43 @@ export class RenderPass extends Pass {
 		return {meshes, gems: new Set(list.gems)};
 	}
 
+	/** Whether the list of this pass holds gems; {@link renderGemMask} uses the same list. */
+	hasGems(): boolean {
+		this._frameList ??= this.acquireList();
+		if (this._frameList.gems.length > 0) return true;
+		// no gem mask follows that would drop the list of this frame
+		this._frameList = null;
+		return false;
+	}
+
 	/**
 	 * Marks the pixels covered by gems with the given material, from the
 	 * list of this pass. Call right after {@link render}.
+	 *
+	 * @returns whether the scene has gems, so the draw ran
 	 */
 	renderGemMask(
 		renderer: WebGLRenderer,
 		maskMaterial: Material,
 		renderTarget: WebGLRenderTarget,
-	) {
+	): boolean {
 		this._frameList ??= this.acquireList();
+		let drew = false;
 		for (let attempt = 0; attempt < 2; attempt++) {
 			const list = this._frameList;
 			if (list.gems.length === 0) break;
+			drew = true;
 			if (!this.drawGems(renderer, list, maskMaterial, renderTarget))
 				break;
 			if (attempt > 0 || !this._frameReused) break;
 			// the normal draw used the same stale list: draw both again
 			this.staleDetected++;
 			this.buildList(list.cut);
-			this.drawWithState(renderer, false);
+			// SS-10872: a pass that only draws the gem mask has no normal draw
+			if (this._inputBuffer) this.drawWithState(renderer, false);
 		}
 		this._frameList = null;
+		return drew;
 	}
 
 	/** @returns whether the draw met an object that is not a listed gem */

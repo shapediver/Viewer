@@ -13,6 +13,8 @@ const resolveFragmentShader = /* glsl */ `
 uniform sampler2D tFrame;
 uniform sampler2D tHistory;
 uniform sampler2D tDepth;
+uniform sampler2D tGemMask;
+uniform float useGemMask;
 uniform mat4 historyClipFromClip;
 uniform vec2 texelSize;
 uniform float frameWeight;
@@ -69,6 +71,12 @@ void main() {
 	// still view: from the filtered image to the mean of the still frames
 	gl_FragColor = mix(texture2D(tHistory, vUv), frame, fade);
 #else
+	// SS-10872: the light inside a gem moves differently from its surface, so
+	// a gem pixel (alpha 0 in the mask) takes no history
+	if (useGemMask > 0.5 && texture2D(tGemMask, vUv).a < 0.5) {
+		gl_FragColor = vec4(clamp(frame.rgb, vec3(0.0), vec3(60000.0)), frame.a);
+		return;
+	}
 	// where this pixel was in the previous frame
 	float depth = texture2D(tDepth, vUv).r;
 	vec4 clip = historyClipFromClip * vec4(vec3(vUv, depth) * 2.0 - 1.0, 1.0);
@@ -100,7 +108,7 @@ void main() {
 	// inside the range is kept as it is
 	if (any(notEqual(clamped, compressed))) history = expand(clamped);
 	// SS-10765: blended in linear HDR. A mean in the compressed range pulls a
-	// small glint that the jitter hits in some frames only far below its mean
+	// small glint that shows in some frames only far below its mean
 	// light, so the bloom was weaker while moving and grew back after a stop.
 	frame.rgb = clamp(frame.rgb, vec3(0.0), vec3(60000.0));
 	gl_FragColor = mix(history, frame, frameWeight);
@@ -111,10 +119,19 @@ void main() {
 /** How a frame of the render loop goes through the filter. */
 export type TemporalFrameMode = "moving" | "still";
 
+/**
+ * Draws or returns the gem mask of the current frame (alpha 0 on gems), or
+ * null when the scene has no gems.
+ */
+export type GemMaskProvider = (
+	renderer: THREE.WebGLRenderer,
+	inputBuffer: THREE.WebGLRenderTarget,
+	depthTexture: THREE.Texture | null,
+	camera: THREE.Camera,
+) => THREE.Texture | null;
+
 /** The share of the new frame in the filtered image. */
 const FRAME_WEIGHT = 0.1;
-/** The jitter repeats after this many frames. */
-const JITTER_FRAMES = 8;
 /** A camera turn above this angle between two frames is a jump (radians). */
 const JUMP_ANGLE = Math.PI / 6;
 
@@ -122,8 +139,10 @@ const JUMP_ANGLE = Math.PI / 6;
  * Temporal anti-aliasing for the frames drawn while the camera moves
  * (SS-10744).
  *
- * A "moving" frame is rendered with a sub-pixel jitter and blended with the
- * filtered image of the frames before it. That image is read where each pixel
+ * A "moving" frame is blended with the filtered image of the frames before
+ * it. SS-10874: it is not jittered (like the reference renderer, which
+ * jitters only after the stop); its edges are smoothed by the SMAA, FXAA or
+ * SSAA pass, if one runs. The filtered image is read where each pixel
  * was in the previous frame, found through the depth and the previous camera,
  * so a static scene stays sharp under a moving camera. A previous colour
  * outside the colours around the pixel in the new frame is clamped to them.
@@ -132,7 +151,7 @@ const JUMP_ANGLE = Math.PI / 6;
  *
  * A "still" frame is drawn after the camera stopped. While the HDR mean of the
  * still frames (see HdrAccumulationPass, the pass before this one) holds one
- * frame, it is filtered like a moving frame, without a jitter of its own. From
+ * frame, it is filtered like a moving frame. From
  * the second frame on the pass shows a cross-fade from the filtered image to
  * the mean, and from `fadeFrames` frames on it leaves the mean alone: the
  * settled image is the one drawn without this pass.
@@ -146,7 +165,7 @@ const JUMP_ANGLE = Math.PI / 6;
  * resize drops it.
  *
  * In fade-only mode (`fadeOnly`, without the option for the filter) there is
- * no jitter and no blending: the history is a copy of the last "moving" frame,
+ * no blending: the history is a copy of the last "moving" frame,
  * which is returned as it is. The "still" frames never change the history and
  * cross-fade from it to the mean, the first one already partly.
  */
@@ -166,14 +185,12 @@ export class TemporalAntiAliasingPass extends Pass {
 	private readonly _unjitteredProjection = new THREE.Matrix4();
 	private readonly _unjitteredProjectionInverse = new THREE.Matrix4();
 
-	private _aspect?: number;
 	private _camera?: THREE.Camera;
 	private _depthTexture: THREE.Texture | null = null;
 	private _fadeFrames = 0;
+	private _gemMaskProvider?: GemMaskProvider;
 	private _hasHistory = false;
 	private _hasLast = false;
-	private _jitterIndex = 0;
-	private _jittered = false;
 	private _mode?: TemporalFrameMode;
 	private _filtered = false;
 	private _hadHistory = false;
@@ -206,6 +223,8 @@ export class TemporalAntiAliasingPass extends Pass {
 			tFrame: {value: null},
 			tHistory: {value: null},
 			tDepth: {value: null},
+			tGemMask: {value: null},
+			useGemMask: {value: 0},
 			historyClipFromClip: {value: new THREE.Matrix4()},
 			texelSize: {value: new THREE.Vector2()},
 			frameWeight: {value: FRAME_WEIGHT},
@@ -277,9 +296,9 @@ export class TemporalAntiAliasingPass extends Pass {
 	// #region Public Methods (9)
 
 	/**
-	 * Filters the frames rendered from now on, until {@link end}. A "moving"
-	 * frame jitters the camera; call {@link end} after drawing to remove the
-	 * jitter. Call it before another jitter is applied to the camera.
+	 * Filters the frames rendered from now on, until {@link end}. The pass does
+	 * not change the camera. Call it before the still-frame accumulator
+	 * applies its jitter to the camera.
 	 *
 	 * @param fadeFrames "still": the number of frames in the mean of the still
 	 * frames from which the mean is shown alone
@@ -316,7 +335,6 @@ export class TemporalAntiAliasingPass extends Pass {
 			this._hasHistory = false;
 		}
 		this._unjitteredProjection.copy(camera.projectionMatrix);
-		if (mode === "moving" && !this._fadeOnly) this.jitter(camera);
 	}
 
 	/**
@@ -359,20 +377,10 @@ export class TemporalAntiAliasingPass extends Pass {
 		super.dispose();
 	}
 
-	/** Stops filtering and removes the jitter of {@link begin}. */
-	public end(camera: THREE.Camera): void {
+	/** Stops filtering after the frame of {@link begin}. */
+	// eslint-disable-next-line @typescript-eslint/no-unused-vars
+	public end(_camera: THREE.Camera): void {
 		this._mode = undefined;
-		if (!this._jittered) return;
-		this._jittered = false;
-		const viewCamera = camera as
-			| THREE.PerspectiveCamera
-			| THREE.OrthographicCamera;
-		viewCamera.clearViewOffset();
-		if (this._aspect !== undefined) {
-			(viewCamera as THREE.PerspectiveCamera).aspect = this._aspect;
-			viewCamera.updateProjectionMatrix();
-		}
-		this._aspect = undefined;
 	}
 
 	public render(
@@ -446,14 +454,24 @@ export class TemporalAntiAliasingPass extends Pass {
 			uniforms.tFrame.value = inputBuffer.texture;
 			uniforms.tHistory.value = read.texture;
 			uniforms.tDepth.value = this._depthTexture;
+			// SS-10872: the gem mask of this frame, none without gems
+			const gemMask =
+				this._gemMaskProvider?.(
+					renderer,
+					inputBuffer,
+					this._depthTexture,
+					camera,
+				) ?? null;
+			uniforms.tGemMask.value = gemMask;
+			uniforms.useGemMask.value = gemMask ? 1 : 0;
 			uniforms.texelSize.value.set(
 				1 / inputBuffer.width,
 				1 / inputBuffer.height,
 			);
-			// the frame was rendered with the jittered projection, the
-			// filtered image belongs to the camera without a jitter: the
-			// pixel is unprojected without the jitter, or a still camera
-			// would read the history shifted by the jitter
+			// the projection copied in begin() is the one without the
+			// still-frame jitter of the accumulator, which may jitter the
+			// camera after begin(): the filtered image belongs to the camera
+			// without that jitter, so the pixel is unprojected without it
 			camera.updateMatrixWorld();
 			(uniforms.historyClipFromClip.value as THREE.Matrix4)
 				.multiplyMatrices(this._prevProjection, this._prevView)
@@ -515,6 +533,15 @@ export class TemporalAntiAliasingPass extends Pass {
 
 	public setDepthTexture(depthTexture: THREE.Texture): void {
 		this._depthTexture = depthTexture;
+	}
+
+	/**
+	 * SS-10872: sets the source of the gem mask of the current frame (alpha 0
+	 * on gem pixels) for the filter; it is called before each resolve. A
+	 * provider that returns null switches the mask off for that frame.
+	 */
+	public setGemMask(provider?: GemMaskProvider): void {
+		this._gemMaskProvider = provider;
 	}
 
 	public setSize(): void {
@@ -601,36 +628,6 @@ export class TemporalAntiAliasingPass extends Pass {
 		return keep;
 	}
 
-	/** Moves the projection by a part of a pixel, another one per frame. */
-	private jitter(camera: THREE.Camera): void {
-		const viewCamera = camera as
-			| THREE.PerspectiveCamera
-			| THREE.OrthographicCamera;
-		const size = this._targets
-			? new THREE.Vector2(this._targets[0].width, this._targets[0].height)
-			: undefined;
-		// no size before the first frame, and a view offset may be in use
-		if (!size || !viewCamera.setViewOffset || viewCamera.view?.enabled)
-			return;
-
-		this._jitterIndex = (this._jitterIndex % JITTER_FRAMES) + 1;
-		// Halton (2, 3), centred on the pixel
-		const x = halton(this._jitterIndex, 2) - 0.5;
-		const y = halton(this._jitterIndex, 3) - 0.5;
-		// setViewOffset replaces the aspect of a perspective camera with the
-		// ratio of the size, and clearViewOffset does not restore it
-		const perspective = viewCamera as THREE.PerspectiveCamera;
-		this._aspect = perspective.isPerspectiveCamera
-			? perspective.aspect
-			: undefined;
-		viewCamera.setViewOffset(size.x, size.y, x, y, size.x, size.y);
-		if (this._aspect !== undefined) {
-			perspective.aspect = this._aspect;
-			perspective.updateProjectionMatrix();
-		}
-		this._jittered = true;
-	}
-
 	private passThrough(
 		renderer: THREE.WebGLRenderer,
 		inputBuffer: THREE.WebGLRenderTarget,
@@ -644,16 +641,3 @@ export class TemporalAntiAliasingPass extends Pass {
 
 	// #endregion Private Methods (4)
 }
-
-/** Element `index` (1-based) of the Halton sequence of `base`, in [0, 1). */
-export const halton = (index: number, base: number): number => {
-	let result = 0;
-	let fraction = 1 / base;
-	let i = index;
-	while (i > 0) {
-		result += fraction * (i % base);
-		i = Math.floor(i / base);
-		fraction /= base;
-	}
-	return result;
-};

@@ -40,7 +40,11 @@ export interface IAttributeVisualizationEngine {
 	updateAttributes(attributes: IAttribute[]): void;
 
 	/**
-	 * Update the default material that is used to visualize objects without attributes.
+	 * Update the material of parts that do not show a visualized attribute ("ghosts").
+	 * When a ghost is see-through (the opacity of this material times its layer's opacity is between
+	 * 0 and 1), and neither `depthWrite` nor `transparent: false` is set here, it is drawn without
+	 * depth write, so ghosts are batched.
+	 * Set `depthWrite: true` to keep ghosts writing depth (each drawn on its own).
 	 * @param material
 	 */
 	updateDefaultMaterial(material: IMaterialAbstractData): void;

@@ -95,6 +95,7 @@ import {
 	TemporalAntiAliasingPass,
 	type TemporalFrameMode,
 } from "./postprocessing/TemporalAntiAliasingPass";
+import {GemMaskPass} from "./postprocessing/utils/GemMaskPass";
 
 /**
  * The blend function of a bloom: an explicit one wins; in a half-float (HDR)
@@ -279,6 +280,9 @@ export class PostProcessingManager implements IManager {
 	private _temporalAntiAliasing: boolean = false;
 	private _temporalAntiAliasingMobile: boolean = false;
 	private _temporalAntiAliasingPass?: TemporalAntiAliasingPass;
+	/** SS-10872: the gem mask of the temporal filter without an AO mask. */
+	private _gemMaskPass?: GemMaskPass;
+	private _reflectionNoiseFixed = false;
 	private _temporalFramePass?: TemporalAntiAliasingPass;
 	private _toneMappingEffect?: ToneMappingEffect;
 	private _continuousRenderingToken?: string;
@@ -508,7 +512,7 @@ export class PostProcessingManager implements IManager {
 	/**
 	 * Filters the frames rendered from now on over time, until
 	 * {@link endTemporalFrame}: "moving" for a frame of a moving camera (it is
-	 * jittered, except in fade-only mode), "still" for a frame of the HDR mean after the camera stopped,
+	 * not jittered), "still" for a frame of the HDR mean after the camera stopped,
 	 * which is cross-faded from the filtered image until the mean holds
 	 * `fadeFrames` frames. The scene itself must not have moved.
 	 */
@@ -517,8 +521,8 @@ export class PostProcessingManager implements IManager {
 		mode: TemporalFrameMode,
 		fadeFrames = 0,
 	): void {
-		// the pass that jitters the camera also removes the jitter, even
-		// when the passes are rebuilt while the frame is drawn
+		// the pass that began the frame also ends it, even when the passes
+		// are rebuilt while the frame is drawn
 		this._temporalFramePass = this._temporalAntiAliasingPass;
 		this._temporalFramePass?.begin(camera, mode, fadeFrames);
 	}
@@ -598,6 +602,8 @@ export class PostProcessingManager implements IManager {
 			this._hdrAccumulationPass = undefined;
 			this._temporalAntiAliasingPass?.dispose();
 			this._temporalAntiAliasingPass = undefined;
+			this._gemMaskPass?.dispose();
+			this._gemMaskPass = undefined;
 			this._renderingEngine.materialLoader.setScreenSpaceAmbientOcclusion(
 				false,
 			);
@@ -820,6 +826,8 @@ export class PostProcessingManager implements IManager {
 			}
 			this._hdrAccumulationPass = undefined;
 			this._temporalAntiAliasingPass = undefined;
+			this._gemMaskPass?.dispose();
+			this._gemMaskPass = undefined;
 			// SS-10762: no passes are built, so none is the upscale pass
 			this._hasUpscalePass = false;
 			this._temporalMode = "off";
@@ -1373,6 +1381,8 @@ export class PostProcessingManager implements IManager {
 										: "view",
 							}),
 						};
+						this._ssrEffect.effect.fixedNoise =
+							this._reflectionNoiseFixed;
 					}
 					break;
 
@@ -1709,6 +1719,8 @@ export class PostProcessingManager implements IManager {
 		// accumulation of more than 1 frame still gets the pass in fade-only
 		// mode, which needs no depth.
 		this._temporalAntiAliasingPass = undefined;
+		this._gemMaskPass?.dispose();
+		this._gemMaskPass = undefined;
 		if (temporalMode !== "off") {
 			const scenePass =
 				antiAliasingTechnique === ANTI_ALIASING_TECHNIQUE.SSAA
@@ -1732,6 +1744,16 @@ export class PostProcessingManager implements IManager {
 						(this._hdrAccumulationPass ? 1 : 0),
 				);
 				this._temporalAntiAliasingPass = pass;
+				if (temporalMode !== "fade")
+					pass.setGemMask(
+						(renderer, inputBuffer, depthTexture, camera) =>
+							this.gemMask(
+								renderer,
+								inputBuffer,
+								depthTexture,
+								camera,
+							),
+					);
 			}
 		}
 
@@ -1776,7 +1798,8 @@ export class PostProcessingManager implements IManager {
 						!this._antiAliasingOnAccumulation &&
 						!aliasedAfterMean &&
 						// SS-10744: not while the mean is cross-faded from
-						// the filtered image, which is anti-aliased
+						// the filtered image, which is not jittered and
+						// needs the pass (SS-10874)
 						!this._temporalAntiAliasingPass?.filtered &&
 						this._hdrAccumulationActive &&
 						(this._hdrAccumulationPass?.count ?? 0) >= 2,
@@ -1947,7 +1970,65 @@ export class PostProcessingManager implements IManager {
 		composer.outputBuffer.depthTexture = null;
 		draws.renderTargets.push(composer.inputBuffer, composer.outputBuffer);
 		if (depthRenderTarget) draws.renderTargets.push(depthRenderTarget);
+		// SS-10872: the gem mask of the temporal filter, only when no AO
+		// normal pass with a gem mask serves, or AO is off while moving
+		const aoMask = [
+			this._shadingAOEffect?.effect,
+			...this._effects.map((e) => e.effect),
+		].some(
+			(effect) =>
+				effect instanceof AOEffect &&
+				effect.excludeGems &&
+				effect.normalPass,
+		);
+		if (
+			this._temporalAntiAliasingPass &&
+			this._temporalMode === "taa" &&
+			(!aoMask || !this._renderingEngine.ambientOcclusionWhileMoving)
+		) {
+			this._gemMaskPass ??= new GemMaskPass();
+			draws.normals.push(
+				this._gemMaskPass.compileDraws(this._renderingEngine.scene),
+			);
+		}
 		return draws;
+	}
+
+	/**
+	 * SS-10872: the gem mask of the current frame for the temporal filter
+	 * (alpha 0 on gems), or null when the scene has no gems. Reuses the
+	 * normal target of an ambient occlusion that leaves gems out: the one of
+	 * the "shading" mode, which is drawn before the scene and already holds
+	 * this frame, then the composited one, which draws it early. Otherwise
+	 * draws a gem-only mask.
+	 */
+	private gemMask(
+		renderer: THREE.WebGLRenderer,
+		inputBuffer: THREE.WebGLRenderTarget,
+		depthTexture: THREE.Texture | null,
+		camera: THREE.Camera,
+	): THREE.Texture | null {
+		const shading = this._shadingAOEffect?.effect;
+		if (shading?.excludeGems && shading.normalPass && !shading.suspended)
+			return shading.normalPass.texture ?? null;
+		for (const e of this._effects) {
+			const effect = e.effect;
+			if (
+				effect instanceof AOEffect &&
+				effect.excludeGems &&
+				effect.normalPass &&
+				!effect.suspended
+			)
+				return effect.renderNormalsEarly(renderer);
+		}
+		this._gemMaskPass ??= new GemMaskPass();
+		return this._gemMaskPass.render(
+			renderer,
+			this._renderingEngine.scene,
+			camera,
+			inputBuffer,
+			depthTexture,
+		);
 	}
 
 	/** Disposes the built effects and forgets them. */
@@ -2595,6 +2676,15 @@ export class PostProcessingManager implements IManager {
 	 * set by the rendering manager while the camera moves).
 	 */
 	public ambientOcclusionSuspended = false;
+
+	/**
+	 * SS-10872: whether the reflection noise stays fixed in the next frames
+	 * (set by the rendering manager while the camera moves).
+	 */
+	public set reflectionNoiseFixed(value: boolean) {
+		this._reflectionNoiseFixed = value;
+		if (this._ssrEffect) this._ssrEffect.effect.fixedNoise = value;
+	}
 
 	/**
 	 * SS-10762: sets the fraction of the drawing buffer the next frames are

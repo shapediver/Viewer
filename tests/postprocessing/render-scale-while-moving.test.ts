@@ -1273,7 +1273,7 @@ test.describe("Render scale while the camera moves", () => {
 				expect(full[full.length - 1].upscaleRan).toBe(false);
 				// the image shows no dip: the edge contrast of a frame is never
 				// much below the one before. The steps measured are up to 7.4 %
-				// (the jitter of the temporal filter and the switch to the full
+				// (the jitter of the still frames and the switch to the full
 				// size); the whole sharpening is worth 7 %, so this only catches
 				// a gross drop, the weight above is the exact check.
 				let dip = 0;

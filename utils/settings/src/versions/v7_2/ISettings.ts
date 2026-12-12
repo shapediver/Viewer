@@ -180,6 +180,12 @@ export interface ISettings extends IGlobalSettings {
 		 */
 		settleReflectionsOverFrames: boolean;
 		/**
+		 * Draws lines as smooth screen-space lines, 1 CSS pixel wide (default: true).
+		 * false: GL lines, one pixel of the drawing buffer wide.
+		 * Not set = true. Settings converted from before 7.2 stay unset.
+		 */
+		smoothLines?: boolean;
+		/**
 		 * The largest drawing buffer on desktop devices, in physical pixels
 		 * (after the device pixel ratio). A larger viewport is rendered at this size and scaled up.
 		 * Settings converted from before 7.2 use 1920x1080.
