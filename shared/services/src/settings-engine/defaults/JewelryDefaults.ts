@@ -174,6 +174,9 @@ export const JewelryDefaults: () => ISettings = () => {
 			renderScaleWhileMovingMin: 0.5,
 			// SS-10767: no 66 to 88 ms hitch at each camera stop
 			settleReflectionsOverFrames: true,
+			ambientOcclusionWhileMoving: true,
+			softShadowsWhileMoving: true,
+			shadowFilter: "smooth",
 		},
 		session: {},
 		material: {

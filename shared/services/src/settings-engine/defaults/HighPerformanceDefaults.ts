@@ -91,6 +91,9 @@ export const HighPerformanceDefaults: () => ISettings = () => {
 			ssaaSampleLevel: 2,
 			// no effects and no tone mapping: an HDR buffer only costs memory bandwidth
 			hdr: false,
+			antiAliasingOnAccumulation: true,
+			temporalAntiAliasing: false,
+			temporalAntiAliasingMobile: false,
 			effects: [],
 		},
 		rendering: {
@@ -108,6 +111,17 @@ export const HighPerformanceDefaults: () => ISettings = () => {
 			textureEncoding: "srgb",
 			toneMapping: "none",
 			toneMappingExposure: 1,
+			// no frame accumulation; moving frames at full size, with ambient occlusion and soft shadows
+			accumulationFrames: 0,
+			accumulationFramesMobile: 0,
+			accumulationMode: "display",
+			ambientOcclusionWhileMoving: true,
+			softShadowsWhileMoving: true,
+			shadowFilter: "smooth",
+			renderScaleWhileMoving: 1,
+			renderScaleFilter: "bilinear",
+			renderScaleWhileMovingMin: 1,
+			settleReflectionsOverFrames: false,
 		},
 		session: {},
 		material: {

@@ -4,7 +4,6 @@ import {
 	ISettingsV7_1,
 	ISettingsV7_2,
 	latestVersion,
-	OLD_LOOK_V7_2,
 	validate,
 } from "../src";
 
@@ -51,50 +50,6 @@ const createSettingsV7_2 = (): ISettingsV7_2 => {
 describe("settings V7.2", () => {
 	it("latest version is 7.2", () => {
 		expect(latestVersion).toBe("7.2");
-	});
-
-	it("old look values", () => {
-		expect(OLD_LOOK_V7_2).toStrictEqual({
-			hdr: false,
-			antiAliasingOnAccumulation: true,
-			temporalAntiAliasing: false,
-			temporalAntiAliasingMobile: false,
-			backgroundBloom: true,
-			highlightsOnly: false,
-			excludeGems: false,
-			mapPbrMode: "legacy",
-			mapOrientation: "legacy",
-			mapAnalyticDfg: false,
-			mapFiltering: "ggx",
-			mapSquaredRoughnessBend: false,
-			physicalGemDispersion: false,
-			physicalGemFresnel: false,
-			gemExitRefraction: "legacy",
-			gemEnvironmentMapLookup: "metal",
-			gemExitPointSearch: "legacy",
-			gemDispersionMode: "path",
-			gemInternalLight: "legacy",
-			gemLighting: "all",
-			gemSceneRefraction: false,
-			gemEnvironmentMapIntensity: 1,
-			gemEnvironmentMap: null,
-			gemEnvironmentMapRotation: {x: 0, y: 0, z: 0, w: 1},
-			gemClampColor: true,
-			gemTracing: "sphere",
-			gemNormalMapResolution: 1024,
-			accumulationFrames: 0,
-			accumulationFramesMobile: 0,
-			accumulationMode: "display",
-			ambientOcclusionWhileMoving: true,
-			softShadowsWhileMoving: true,
-			shadowFilter: "smooth",
-			renderScaleWhileMoving: 1,
-			renderScaleFilter: "bilinear",
-			renderScaleWhileMovingMin: 1,
-			settleReflectionsOverFrames: false,
-			maximumRenderingSize: {width: 1920, height: 1080},
-			maximumRenderingSizeMobile: {width: 1280, height: 720},
-		});
 	});
 
 	it("validate - HBAO and SSAO mode", () => {
@@ -250,38 +205,12 @@ describe("settings V7.2", () => {
 		expect(() => validate(settings, "7.2")).toThrow();
 	});
 
-	it("validate - the options the viewer falls back on are optional", () => {
-		const settings = createSettingsV7_2();
-		for (const key of [
-			"antiAliasingOnAccumulation",
-			"temporalAntiAliasing",
-			"temporalAntiAliasingMobile",
-		]) {
-			delete (settings.postprocessing as any)[key];
-		}
-		for (const key of [
-			"accumulationFrames",
-			"accumulationFramesMobile",
-			"accumulationMode",
-			"ambientOcclusionWhileMoving",
-			"softShadowsWhileMoving",
-			"shadowFilter",
-			"renderScaleWhileMoving",
-			"renderScaleFilter",
-			"renderScaleWhileMovingMin",
-			"settleReflectionsOverFrames",
-		]) {
-			delete (settings.rendering as any)[key];
-		}
-		expect(() => validate(settings, "7.2")).not.toThrow();
-
-		(settings.rendering as any).shadowFilter = "blurry";
-		expect(() => validate(settings, "7.2")).toThrow();
-	});
-
 	it("validate - missing new options fail", () => {
 		const missing: ((s: ISettingsV7_2) => void)[] = [
 			(s) => delete (s.postprocessing as any).hdr,
+			(s) => delete (s.postprocessing as any).antiAliasingOnAccumulation,
+			(s) => delete (s.postprocessing as any).temporalAntiAliasing,
+			(s) => delete (s.postprocessing as any).temporalAntiAliasingMobile,
 			(s) => delete (s.environment as any).mapPbrMode,
 			(s) => delete (s.environment as any).mapOrientation,
 			(s) => delete (s.environment as any).mapAnalyticDfg,
@@ -302,6 +231,16 @@ describe("settings V7.2", () => {
 			(s) => delete (s.material as any).gemClampColor,
 			(s) => delete (s.material as any).gemTracing,
 			(s) => delete (s.material as any).gemNormalMapResolution,
+			(s) => delete (s.rendering as any).accumulationFrames,
+			(s) => delete (s.rendering as any).accumulationFramesMobile,
+			(s) => delete (s.rendering as any).accumulationMode,
+			(s) => delete (s.rendering as any).ambientOcclusionWhileMoving,
+			(s) => delete (s.rendering as any).softShadowsWhileMoving,
+			(s) => delete (s.rendering as any).shadowFilter,
+			(s) => delete (s.rendering as any).renderScaleWhileMoving,
+			(s) => delete (s.rendering as any).renderScaleFilter,
+			(s) => delete (s.rendering as any).renderScaleWhileMovingMin,
+			(s) => delete (s.rendering as any).settleReflectionsOverFrames,
 			(s) => delete (s.rendering as any).maximumRenderingSize,
 			(s) => delete (s.rendering as any).maximumRenderingSizeMobile,
 			(s) =>
@@ -382,7 +321,6 @@ describe("settings V7.2", () => {
 			(s) => ((s.rendering as any).renderScaleWhileMovingMin = 1.5),
 			(s) => ((s.rendering as any).renderScaleWhileMovingMin = "0.5"),
 			(s) => ((s.rendering as any).settleReflectionsOverFrames = "true"),
-			(s) => ((s.rendering as any).smoothLines = "true"),
 			(s) => ((s.rendering as any).maximumRenderingSize = 1920),
 			(s) => ((s.rendering as any).maximumRenderingSize = {width: 1920}),
 			(s) =>
@@ -463,8 +401,6 @@ describe("settings V7.2", () => {
 		expect(converted.rendering.renderScaleFilter).toBe("bilinear");
 		expect(converted.rendering.renderScaleWhileMovingMin).toBe(1);
 		expect(converted.rendering.settleReflectionsOverFrames).toBe(false);
-		// not filled: a missing value means true
-		expect(converted.rendering).not.toHaveProperty("smoothLines");
 		expect(converted.rendering.maximumRenderingSize).toStrictEqual({
 			width: 1920,
 			height: 1080,
@@ -473,10 +409,6 @@ describe("settings V7.2", () => {
 			width: 1280,
 			height: 720,
 		});
-		// the converted object does not share the constant
-		expect(converted.rendering.maximumRenderingSize).not.toBe(
-			OLD_LOOK_V7_2.maximumRenderingSize,
-		);
 		expect(converted.postprocessing.effects).toStrictEqual([
 			{
 				type: "hbao",
@@ -529,6 +461,12 @@ describe("settings V7.2", () => {
 		settingsV7_1.material.gemTracing = "facets";
 		settingsV7_1.material.gemNormalMapResolution = 512;
 		settingsV7_1.rendering.accumulationFrames = 16;
+		settingsV7_1.rendering.accumulationFramesMobile = 4;
+		settingsV7_1.environment.mapOrientation = "threejs";
+		settingsV7_1.rendering.maximumRenderingSizeMobile = {
+			width: 960,
+			height: 540,
+		};
 		settingsV7_1.rendering.ambientOcclusionWhileMoving = false;
 		settingsV7_1.rendering.softShadowsWhileMoving = false;
 		settingsV7_1.rendering.shadowFilter = "hard";
@@ -543,6 +481,7 @@ describe("settings V7.2", () => {
 		};
 		settingsV7_1.postprocessing.effects = [
 			{type: "hbao", properties: {intensity: 2, excludeGems: true}},
+			{type: "ssao", properties: {intensity: 1, excludeGems: true}},
 			{
 				type: "bloom",
 				properties: {
@@ -562,7 +501,7 @@ describe("settings V7.2", () => {
 		expect(converted.postprocessing.temporalAntiAliasing).toBe(true);
 		expect(converted.postprocessing.temporalAntiAliasingMobile).toBe(true);
 		expect(converted.environment.mapPbrMode).toBe("modern");
-		expect(converted.environment.mapOrientation).toBe("legacy");
+		expect(converted.environment.mapOrientation).toBe("threejs");
 		expect(converted.environment.mapAnalyticDfg).toBe(true);
 		expect(converted.environment.mapFiltering).toBe("gaussian");
 		expect(converted.environment.mapSquaredRoughnessBend).toBe(true);
@@ -587,7 +526,7 @@ describe("settings V7.2", () => {
 		expect(converted.material.gemTracing).toBe("facets");
 		expect(converted.material.gemNormalMapResolution).toBe(512);
 		expect(converted.rendering.accumulationFrames).toBe(16);
-		expect(converted.rendering.accumulationFramesMobile).toBe(0);
+		expect(converted.rendering.accumulationFramesMobile).toBe(4);
 		expect(converted.rendering.accumulationMode).toBe("hdr");
 		expect(converted.rendering.ambientOcclusionWhileMoving).toBe(false);
 		expect(converted.rendering.softShadowsWhileMoving).toBe(false);
@@ -601,11 +540,12 @@ describe("settings V7.2", () => {
 			height: 2160,
 		});
 		expect(converted.rendering.maximumRenderingSizeMobile).toStrictEqual({
-			width: 1280,
-			height: 720,
+			width: 960,
+			height: 540,
 		});
 		expect(converted.postprocessing.effects).toStrictEqual([
 			{type: "hbao", properties: {intensity: 2, excludeGems: true}},
+			{type: "ssao", properties: {intensity: 1, excludeGems: true}},
 			{
 				type: "bloom",
 				properties: {
@@ -641,7 +581,6 @@ describe("settings V7.2", () => {
 
 	it("convert 7.2 -> 7.1 drops the new options", () => {
 		const settingsV7_2 = createSettingsV7_2();
-		settingsV7_2.rendering.smoothLines = false;
 		const before = JSON.stringify(settingsV7_2);
 
 		const converted = <ISettingsV7_1>convert(settingsV7_2, "7.1");
@@ -712,7 +651,6 @@ describe("settings V7.2", () => {
 		expect(converted.rendering).not.toHaveProperty(
 			"settleReflectionsOverFrames",
 		);
-		expect(converted.rendering).not.toHaveProperty("smoothLines");
 		expect(converted.rendering).not.toHaveProperty("maximumRenderingSize");
 		expect(converted.rendering).not.toHaveProperty(
 			"maximumRenderingSizeMobile",
@@ -826,7 +764,137 @@ describe("settings V7.2", () => {
 		expect(() => validate(back, "7.0")).not.toThrow();
 	});
 
-	it("a 7.2 object with new-look values survives conversion unchanged", () => {
+	const setNewOptions = (settings: ISettingsV7_2) => {
+		settings.postprocessing.antiAliasingOnAccumulation = false;
+
+		settings.postprocessing.temporalAntiAliasing = true;
+
+		settings.postprocessing.temporalAntiAliasingMobile = true;
+
+		settings.rendering.accumulationFrames = 32;
+
+		settings.rendering.accumulationFramesMobile = 8;
+
+		settings.rendering.accumulationMode = "hdr";
+
+		settings.rendering.ambientOcclusionWhileMoving = false;
+
+		settings.rendering.softShadowsWhileMoving = false;
+
+		settings.rendering.shadowFilter = "hard";
+
+		settings.rendering.renderScaleWhileMoving = 0.7;
+
+		settings.rendering.renderScaleFilter = "sharp";
+
+		settings.rendering.renderScaleWhileMovingMin = 0.5;
+
+		settings.rendering.settleReflectionsOverFrames = true;
+	};
+
+	const NEW_OPTION_KEYS = {
+		postprocessing: [
+			"antiAliasingOnAccumulation",
+
+			"temporalAntiAliasing",
+
+			"temporalAntiAliasingMobile",
+		],
+
+		rendering: [
+			"accumulationFrames",
+
+			"accumulationFramesMobile",
+
+			"accumulationMode",
+
+			"ambientOcclusionWhileMoving",
+
+			"softShadowsWhileMoving",
+
+			"shadowFilter",
+
+			"renderScaleWhileMoving",
+
+			"renderScaleFilter",
+
+			"renderScaleWhileMovingMin",
+
+			"settleReflectionsOverFrames",
+		],
+	} as const;
+
+	it("round trip 7.2 -> 7.1 -> 7.2 falls back to the old look for the dropped options", () => {
+		const settings = createSettingsV7_2();
+
+		setNewOptions(settings);
+
+		const older = <ISettingsV7_1>convert(settings, "7.1");
+
+		const back = <ISettingsV7_2>convert(older, "7.2");
+
+		expect(() => validate(back, "7.2")).not.toThrow();
+
+		expect(back.postprocessing.antiAliasingOnAccumulation).toBe(true);
+
+		expect(back.postprocessing.temporalAntiAliasing).toBe(false);
+
+		expect(back.postprocessing.temporalAntiAliasingMobile).toBe(false);
+
+		expect(back.rendering.accumulationFrames).toBe(0);
+
+		expect(back.rendering.accumulationFramesMobile).toBe(0);
+
+		expect(back.rendering.accumulationMode).toBe("display");
+
+		expect(back.rendering.ambientOcclusionWhileMoving).toBe(true);
+
+		expect(back.rendering.softShadowsWhileMoving).toBe(true);
+
+		expect(back.rendering.shadowFilter).toBe("smooth");
+
+		expect(back.rendering.renderScaleWhileMoving).toBe(1);
+
+		expect(back.rendering.renderScaleFilter).toBe("bilinear");
+
+		expect(back.rendering.renderScaleWhileMovingMin).toBe(1);
+
+		expect(back.rendering.settleReflectionsOverFrames).toBe(false);
+	});
+
+	it("round trip 7.2 -> 7.1 -> 7.2 keeps the options the 7.1 object still carries", () => {
+		const settings = createSettingsV7_2();
+
+		setNewOptions(settings);
+
+		const older: any = convert(settings, "7.1");
+
+		for (const key of NEW_OPTION_KEYS.postprocessing)
+			older.postprocessing[key] = settings.postprocessing[key];
+
+		for (const key of NEW_OPTION_KEYS.rendering)
+			older.rendering[key] = settings.rendering[key];
+
+		const back = <ISettingsV7_2>convert(older, "7.2");
+
+		expect(() => validate(back, "7.2")).not.toThrow();
+
+		for (const key of NEW_OPTION_KEYS.postprocessing)
+			expect([key, back.postprocessing[key]]).toEqual([
+				key,
+
+				settings.postprocessing[key],
+			]);
+
+		for (const key of NEW_OPTION_KEYS.rendering)
+			expect([key, back.rendering[key]]).toEqual([
+				key,
+
+				settings.rendering[key],
+			]);
+	});
+
+	it("converting a 7.2 object to 7.2 returns it unchanged", () => {
 		const settings = createSettingsV7_2();
 		settings.postprocessing.hdr = true;
 		settings.postprocessing.antiAliasingOnAccumulation = false;
@@ -848,7 +916,6 @@ describe("settings V7.2", () => {
 		settings.rendering.renderScaleFilter = "bicubic";
 		settings.rendering.renderScaleWhileMovingMin = 0.4;
 		settings.rendering.settleReflectionsOverFrames = true;
-		settings.rendering.smoothLines = false;
 		settings.rendering.maximumRenderingSize = {width: 2560, height: 1440};
 		settings.rendering.maximumRenderingSizeMobile = {
 			width: 960,
@@ -881,7 +948,6 @@ describe("settings V7.2", () => {
 		expect(converted.rendering.renderScaleFilter).toBe("bicubic");
 		expect(converted.rendering.renderScaleWhileMovingMin).toBe(0.4);
 		expect(converted.rendering.settleReflectionsOverFrames).toBe(true);
-		expect(converted.rendering.smoothLines).toBe(false);
 		const sharp = <ISettingsV7_2>JSON.parse(
 			JSON.stringify({
 				...roundTripped,

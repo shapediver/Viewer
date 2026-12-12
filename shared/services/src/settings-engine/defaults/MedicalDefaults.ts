@@ -61,6 +61,9 @@ export const MedicalDefaults: () => ISettings = () => {
 			ssaaSampleLevel: 2,
 			// no tone mapping: an HDR buffer would be clipped at the output anyway
 			hdr: false,
+			antiAliasingOnAccumulation: true,
+			temporalAntiAliasing: false,
+			temporalAntiAliasingMobile: false,
 			effects: [
 				{
 					properties: {
@@ -97,6 +100,17 @@ export const MedicalDefaults: () => ISettings = () => {
 			textureEncoding: "srgb",
 			toneMapping: "none",
 			toneMappingExposure: 1,
+			// no frame accumulation; moving frames at full size, with ambient occlusion and soft shadows
+			accumulationFrames: 0,
+			accumulationFramesMobile: 0,
+			accumulationMode: "display",
+			ambientOcclusionWhileMoving: true,
+			softShadowsWhileMoving: true,
+			shadowFilter: "smooth",
+			renderScaleWhileMoving: 1,
+			renderScaleFilter: "bilinear",
+			renderScaleWhileMovingMin: 1,
+			settleReflectionsOverFrames: false,
 		},
 		session: {},
 		material: {
