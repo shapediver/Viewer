@@ -182,14 +182,17 @@ export interface IViewportApi {
 	/**
 	 * The fraction of the drawing buffer's width and height the frames are rendered at while the
 	 * camera moves, 0.25 to 1 (default: 1, full size; the property clamps other values, settings outside the range fail validation). (SS-10762)
-	 * Smaller values draw fewer pixels and enlarge the frame with {@link renderScaleFilter} in the
-	 * last pass. The drawing buffer, the canvas size and screenshots stay at full size. After the
+	 * It is the scale of the first frames of each camera move and the top of the adaptive range
+	 * of {@link renderScaleWhileMovingMin}. The jewelry preset uses 1, with a minimum of 0.5.
+	 * Smaller scales (this value or the adaptive scale) draw fewer pixels and are enlarged with
+	 * {@link renderScaleFilter} in the last pass. The drawing buffer, the canvas size and screenshots stay at full size. After the
 	 * camera stops (the `CAMERA_END` event), the frames return to full size right away, but keep the
 	 * moving settings (for example {@link ambientOcclusionWhileMoving}) until the beauty rendering
 	 * starts ({@link beautyRenderDelay} later). When the viewer fades from a copy of the last moving
 	 * frame (HDR accumulation without temporal anti-aliasing, see below), they stay small until the
 	 * beauty rendering starts.
-	 * An autorotating camera counts as moving and stays at the smaller size.
+	 * An autorotating camera counts as moving: it uses the smaller size and adapts the scale like a
+	 * drag.
 	 * With the post-processing option `temporalAntiAliasing` (`temporalAntiAliasingMobile` on mobile) on,
 	 * its anti-aliased image is kept when the size switches. With `accumulationMode = "hdr"` and more
 	 * than 1 accumulation frame, the beauty rendering fades in from the last moving frame over its first
@@ -210,15 +213,24 @@ export interface IViewportApi {
 	 * "bicubic" is sharper and adds a pass at the end of the post-processing.
 	 * "sharp" is "bicubic" plus a sharpening in the same pass (fixed strength 0.5; the sharpening never
 	 * pushes a pixel past its brightest or darkest neighbour), applied to the smaller frames while the camera moves.
-	 * With `accumulationMode = "hdr"` and more than 1 accumulation frame it fades out over the frames
-	 * after the stop; otherwise it ends at the stop. Screenshots are not sharpened. The jewelry preset uses "sharp".
+	 * Moving frames at full size are neither enlarged nor sharpened. With `accumulationMode = "hdr"`
+	 * and more than 1 accumulation frame it fades out over the frames after the stop when the last
+	 * moving frame was smaller than full size; otherwise it ends at the stop. Screenshots are not sharpened. The jewelry preset uses "sharp".
 	 */
 	renderScaleFilter: "bilinear" | "bicubic" | "sharp";
 	/**
 	 * The lowest render scale while the camera moves, 0.25 to 1 (default: 1; the property clamps other values, settings outside the range fail validation). (SS-10743)
-	 * When below {@link renderScaleWhileMoving}, the scale steps down by 0.1 while moving frames come
-	 * slower than about 22 ms each, and back up while they are faster than 14 ms.
+	 * When below {@link renderScaleWhileMoving} (also when that is 1), the scale adapts to the frame
+	 * time: each camera move starts at {@link renderScaleWhileMoving} (a drag that starts while the
+	 * camera still glides, or right after it stops, continues that move), the scale drops while the median
+	 * of 8 moving frames is slower than about 22 ms (if the first check of a move finds slow frames, the
+	 * scale jumps straight to the value expected to reach about 16 ms per frame, at least one 0.1 step;
+	 * after that it moves in 0.1 steps) and rises again while it is faster than 14 ms, up to
+	 * {@link renderScaleWhileMoving}. Autorotation counts as one long move: it adapts too, and starts
+	 * again at {@link renderScaleWhileMoving} on any redraw request, for example a scene, settings or
+	 * canvas size change, or a hover highlight.
 	 * 1 (or any value >= {@link renderScaleWhileMoving}): the scale stays at {@link renderScaleWhileMoving}.
+	 * The jewelry preset uses 0.5.
 	 * Settings converted from before 7.2 use 1.
 	 */
 	renderScaleWhileMovingMin: number;
