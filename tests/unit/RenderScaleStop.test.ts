@@ -14,11 +14,17 @@ function fakeManager(options: {
 	autoRotate?: boolean;
 	adaptiveScale?: number;
 	fadeOnly?: boolean;
+	min?: number;
 }) {
 	const proto = RenderingManager.prototype as any;
 	const manager = {
 		_renderingEngine: {
 			renderScaleWhileMoving: options.scale ?? SCALE,
+			scalesWhileMoving:
+				Math.max(
+					0.25,
+					Math.min(options.scale ?? SCALE, options.min ?? 1),
+				) < 1,
 			postProcessingManager: {
 				temporalFadeOnly: options.fadeOnly ?? false,
 			},
@@ -99,11 +105,36 @@ test.describe("renderScale", () => {
 			expect(renderScale(fakeManager({motion}), false)).toBe(1);
 	});
 
-	test("is full size when renderScaleWhileMoving is 1", () => {
+	test("is full size when renderScaleWhileMoving and the min are 1", () => {
 		for (const motion of ["none", "moving", "stopping"] as Motion[])
 			for (const autoRotate of [false, true])
 				expect(
-					renderScale(fakeManager({motion, scale: 1, autoRotate})),
+					renderScale(
+						fakeManager({motion, scale: 1, min: 1, autoRotate}),
+					),
 				).toBe(1);
+	});
+
+	test("with max 1 and a lower min, is the adaptive scale while the camera moves", () => {
+		expect(
+			renderScale(
+				fakeManager({
+					motion: "moving",
+					scale: 1,
+					min: 0.5,
+					adaptiveScale: 0.8,
+				}),
+			),
+		).toBe(0.8);
+		expect(
+			renderScale(fakeManager({motion: "moving", scale: 1, min: 0.5})),
+		).toBe(1);
+	});
+
+	test("with max 1 and a lower min, is full size while stopping and when still", () => {
+		for (const motion of ["stopping", "none"] as Motion[])
+			expect(renderScale(fakeManager({motion, scale: 1, min: 0.5}))).toBe(
+				1,
+			);
 	});
 });
