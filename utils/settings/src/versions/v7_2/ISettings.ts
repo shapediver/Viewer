@@ -82,67 +82,67 @@ export interface ISettings extends IGlobalSettings {
 		 * Whether the SMAA/FXAA anti-aliasing pass also runs on the averaged still image of `rendering.accumulationMode` "hdr" once it holds two or more frames.
 		 * false skips the pass there (the jittered frames already anti-alias the image); the first frame and frames drawn while the camera moves keep it.
 		 * No effect with other accumulation modes, nor with an HBAO/SSAO effect in "composite" mode or an outline effect (drawn after the averaging, they keep the pass).
-		 * Settings converted from before 7.2 use true.
+		 * Settings converted from before 7.2 use true. Not set = true.
 		 */
-		antiAliasingOnAccumulation: boolean;
+		antiAliasingOnAccumulation?: boolean;
 		/**
 		 * Whether each frame drawn while the camera moves is blended with the reprojected previous frame (temporal anti-aliasing).
 		 * Noise that changes per frame (screen-space reflections, ambient occlusion) and edge crawl are averaged over time; the image is slightly softer in motion.
 		 * Frames in which the scene itself moves are not filtered. Needs post-processing.
-		 * Settings converted from before 7.2 use false.
+		 * Settings converted from before 7.2 use false. Not set = false.
 		 */
-		temporalAntiAliasing: boolean;
+		temporalAntiAliasing?: boolean;
 		/**
 		 * Like `temporalAntiAliasing`, for mobile devices.
-		 * Settings converted from before 7.2 use false.
+		 * Settings converted from before 7.2 use false. Not set = false.
 		 */
-		temporalAntiAliasingMobile: boolean;
+		temporalAntiAliasingMobile?: boolean;
 	};
 	rendering: ISettingsV7_1["rendering"] & {
 		/**
 		 * The number of jittered frames averaged while nothing changes (desktop).
 		 * 0 and 1 turn the accumulation off.
-		 * Settings converted from before 7.2 use 0.
+		 * Settings converted from before 7.2 use 0. Not set = 0.
 		 */
-		accumulationFrames: number;
+		accumulationFrames?: number;
 		/**
 		 * The number of jittered frames averaged while nothing changes on mobile devices.
 		 * 0 and 1 turn the accumulation off.
-		 * Settings converted from before 7.2 use 0.
+		 * Settings converted from before 7.2 use 0. Not set = 0.
 		 */
-		accumulationFramesMobile: number;
+		accumulationFramesMobile?: number;
 		/**
 		 * Where the jittered frames are averaged, see {@link IAccumulationMode}.
-		 * Settings converted from before 7.2 use "display".
+		 * Settings converted from before 7.2 use "display". Not set = "display".
 		 */
-		accumulationMode: IAccumulationMode;
+		accumulationMode?: IAccumulationMode;
 		/**
 		 * Whether ambient occlusion is drawn while the camera moves.
 		 * false: it returns when the beauty rendering starts after the camera stopped.
-		 * Settings converted from before 7.2 use true.
+		 * Settings converted from before 7.2 use true. Not set = true.
 		 */
-		ambientOcclusionWhileMoving: boolean;
+		ambientOcclusionWhileMoving?: boolean;
 		/**
 		 * Whether soft shadows are drawn while the camera moves.
 		 * false: hard shadows while the camera moves, the soft shadows fade in after it stopped.
-		 * Settings converted from before 7.2 use true.
+		 * Settings converted from before 7.2 use true. Not set = true.
 		 */
-		softShadowsWhileMoving: boolean;
+		softShadowsWhileMoving?: boolean;
 		/**
 		 * How the shadow of a light is filtered.
 		 * "smooth": the shadow edge is smoothed (3×3 filter, 16 shadow-map reads per pixel).
 		 * "hard": one shadow-map read per pixel, a hard (aliased) edge, and no soft shadows;
 		 * `softShadows` has no effect then. The programs are smaller and faster to compile.
-		 * Settings converted from before 7.2 use "smooth".
+		 * Settings converted from before 7.2 use "smooth". Not set = "smooth".
 		 */
-		shadowFilter: "smooth" | "hard";
+		shadowFilter?: "smooth" | "hard";
 		/**
 		 * The fraction of the drawing buffer's width and height the frames are rendered at while
 		 * the camera moves, 0.25 to 1. 1: full size. The frames are enlarged in the last pass of
 		 * the post-processing; the drawing buffer and screenshots keep their size.
-		 * Settings converted from before 7.2 use 1.
+		 * Settings converted from before 7.2 use 1. Not set = 1.
 		 */
-		renderScaleWhileMoving: number;
+		renderScaleWhileMoving?: number;
 		/**
 		 * How the smaller frames of `renderScaleWhileMoving` are enlarged.
 		 * "bicubic" is sharper and adds a pass at the end of the post-processing.
@@ -150,25 +150,25 @@ export interface ISettings extends IGlobalSettings {
 		 * pushes a pixel past its brightest or darkest neighbour), applied to the smaller frames while the
 		 * camera moves. With `accumulationMode = "hdr"` and more than 1 accumulation frame it fades
 		 * out over the frames after the stop; otherwise it ends at the stop. Screenshots are not sharpened.
-		 * Settings converted from before 7.2 use "bilinear".
+		 * Settings converted from before 7.2 use "bilinear". Not set = "bilinear".
 		 */
-		renderScaleFilter: "bilinear" | "bicubic" | "sharp";
+		renderScaleFilter?: "bilinear" | "bicubic" | "sharp";
 		/**
 		 * The lowest render scale while the camera moves, 0.25 to 1. When below
 		 * `renderScaleWhileMoving`, the scale steps down by 0.1 while moving frames come slower
 		 * than about 22 ms each, and back up while they are faster than 14 ms.
 		 * 1 (or any value >= `renderScaleWhileMoving`): the scale stays at `renderScaleWhileMoving`.
-		 * Settings converted from before 7.2 use 1.
+		 * Settings converted from before 7.2 use 1. Not set = 1.
 		 */
-		renderScaleWhileMovingMin: number;
+		renderScaleWhileMovingMin?: number;
 		/**
 		 * The first frame of a still image is drawn again over the next frames until its
 		 * screen-space reflections settle, instead of six times within one frame. Removes a
 		 * 66 to 88 ms hitch at each camera stop; the still image starts about 4 frames later.
 		 * false: drawn six times in one frame.
-		 * Settings converted from before 7.2 use false.
+		 * Settings converted from before 7.2 use false. Not set = false.
 		 */
-		settleReflectionsOverFrames: boolean;
+		settleReflectionsOverFrames?: boolean;
 		/**
 		 * Draws lines as smooth screen-space lines, 1 CSS pixel wide (default: true).
 		 * false: GL lines, one pixel of the drawing buffer wide.

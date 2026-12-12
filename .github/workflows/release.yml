@@ -134,6 +134,9 @@ jobs:
       - name: Typecheck workflow scripts
         run: npm run check:scripts
 
+      - name: Check the settings package is published
+        run: npx ts-node -T scripts/release/check-settings-package.ts
+
       - name: Configure git user
         shell: bash
         run: |
