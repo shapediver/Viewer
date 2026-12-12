@@ -740,6 +740,30 @@ test.describe("Render scale while the camera moves", () => {
 		});
 	});
 
+	// SS-10873: the settled image does not change with the option, also with
+	// the temporal filter and the HDR accumulation.
+	test("TAA with HDR accumulation: the settled image is the one without the option", async ({
+		browser,
+	}) => {
+		await withScene(browser, async (page) => {
+			await setOptions(page, {
+				scale: 0.5,
+				filter: "bilinear",
+				taa: true,
+				accumulation: 16,
+			});
+			await drag(page);
+			const on = await page.locator("#canvas").screenshot();
+
+			// the same camera, without the option
+			await setOptions(page, {scale: 1});
+			const now = await page.locator("#canvas").screenshot();
+			expect(
+				await largestDifference(page, toDataUrl(on), toDataUrl(now)),
+			).toBe(0);
+		});
+	});
+
 	test("bicubic adds its pass only below scale 1, and the frames are still half size", async ({
 		browser,
 	}) => {
@@ -810,6 +834,58 @@ test.describe("Render scale while the camera moves", () => {
 				expect(jump).toBeLessThan(1.45);
 			});
 		});
+
+	// SS-10873: the countdown to the beauty rendering draws full-size frames
+	// that keep the moving look.
+	test("the frames after the stop are full size before the beauty rendering starts (SS-10873)", async ({
+		browser,
+	}) => {
+		await withScene(browser, async (page) => {
+			await recordFrames(page);
+			await setOptions(page, {scale: 0.5, taa: true});
+			await page.evaluate(() => {
+				const w = <any>window;
+				w.viewer.beautyRenderDelay = 400;
+				w.cameraEndedAt = undefined;
+				w.SDV.addListener(w.SDV.EVENTTYPE.CAMERA.CAMERA_END, () => {
+					// the LAST CAMERA_END counts: a stall can send one mid-drag
+					w.cameraEndedAt = performance.now();
+				});
+				// stamp every recorded frame with its time
+				const previous = w.viewer.postRenderingCallback;
+				w.viewer.postRenderingCallback = (...args: unknown[]) => {
+					previous(...args);
+					const log = w.frameLog;
+					if (!log || !log.length) return;
+					log[log.length - 1].time = performance.now();
+				};
+			});
+			await startFrames(page);
+			await drag(page);
+			const lastEnd = <number>(
+				await page.evaluate(() => (<any>window).cameraEndedAt)
+			);
+			expect(lastEnd).toBeDefined();
+			const frames = (<(Frame & {time: number})[]>(
+				await takeFrames(page)
+			)).map((f) => ({...f, sinceEnd: f.time - lastEnd}));
+
+			// frames drawn after the last stop, with the button up
+			const after = frames.filter((f) => !f.down && f.sinceEnd > 0);
+			// the countdown is 400 ms: a frame drawn within 300 ms of the
+			// stop is certainly drawn before the beauty rendering starts
+			const countdown = after.filter((f) => f.sinceEnd < 300);
+			expect(countdown.length).toBeGreaterThan(0);
+			for (const frame of after) expect(frame.buffer).toBe(frame.canvas);
+			// the frames before the stop are small
+			expect(frames.some((f) => f.down && f.buffer < f.canvas)).toBe(
+				true,
+			);
+			// the first frame of the countdown keeps the moving image
+			expect(after[0].hadHistory).toBe(true);
+			expect(after[0].filtered).toBe(true);
+		});
+	});
 
 	test("a canvas resize during the drag still drops the history of the temporal pass", async ({
 		browser,

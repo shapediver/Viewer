@@ -183,14 +183,17 @@ export interface IViewportApi {
 	 * The fraction of the drawing buffer's width and height the frames are rendered at while the
 	 * camera moves, 0.25 to 1 (default: 1, full size; the property clamps other values, settings outside the range fail validation). (SS-10762)
 	 * Smaller values draw fewer pixels and enlarge the frame with {@link renderScaleFilter} in the
-	 * last pass. The drawing buffer, the canvas size and screenshots stay at full size. The frames
-	 * return to full size when the beauty rendering starts after the camera stopped
-	 * (that is, {@link beautyRenderDelay} after the stop), as for {@link ambientOcclusionWhileMoving}.
+	 * last pass. The drawing buffer, the canvas size and screenshots stay at full size. After the
+	 * camera stops (the `CAMERA_END` event), the frames return to full size right away, but keep the
+	 * moving settings (for example {@link ambientOcclusionWhileMoving}) until the beauty rendering
+	 * starts ({@link beautyRenderDelay} later). When the viewer fades from a copy of the last moving
+	 * frame (HDR accumulation without temporal anti-aliasing, see below), they stay small until the
+	 * beauty rendering starts.
 	 * An autorotating camera counts as moving and stays at the smaller size.
 	 * With the post-processing option `temporalAntiAliasing` (`temporalAntiAliasingMobile` on mobile) on,
 	 * its anti-aliased image is kept when the size switches. With `accumulationMode = "hdr"` and more
-	 * than 1 accumulation frame, the frames after the stop fade to the still image over the first 7 frames
-	 * (fewer with fewer accumulation frames).
+	 * than 1 accumulation frame, the beauty rendering fades in from the last moving frame over its first
+	 * 7 frames (fewer with fewer accumulation frames).
 	 * Otherwise the still image replaces the last moving frame at once. With `accumulationMode = "hdr"` and
 	 * more than 1 accumulation frame but without temporal anti-aliasing (off, or with "ssaa" and no
 	 * screen-space reflection or background-masked bloom), the viewer keeps a copy of the last moving

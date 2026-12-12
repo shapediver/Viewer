@@ -496,6 +496,14 @@ export class PostProcessingManager implements IManager {
 		return this._temporalAntiAliasingPass !== undefined;
 	}
 
+	/**
+	 * SS-10873: whether the temporal pass only keeps the last moving frame for
+	 * the cross-fade after the stop (no filter, so no image to resample).
+	 */
+	public get temporalFadeOnly(): boolean {
+		return this._temporalMode === "fade";
+	}
+
 	/** SS-10796: the fraction of the drawing buffer the frames render at. */
 	public get renderScale(): number {
 		return this._renderScale;
