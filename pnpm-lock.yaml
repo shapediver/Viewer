@@ -250,8 +250,8 @@ importers:
         specifier: workspace:*
         version: link:../../rendering-engine/rendering-engine-threejs
       '@shapediver/viewer.settings':
-        specifier: 1.3.3
-        version: 1.3.3
+        specifier: 1.4.0-rc.0
+        version: 1.4.0-rc.0
       '@shapediver/viewer.shared.build-data':
         specifier: workspace:*
         version: link:../../shared/build-data
@@ -292,8 +292,8 @@ importers:
         specifier: workspace:*
         version: link:../../session-engine/session-engine
       '@shapediver/viewer.settings':
-        specifier: 1.3.3
-        version: 1.3.3
+        specifier: 1.4.0-rc.0
+        version: 1.4.0-rc.0
       '@shapediver/viewer.shared.build-data':
         specifier: workspace:*
         version: link:../../shared/build-data
@@ -313,8 +313,8 @@ importers:
         specifier: workspace:*
         version: link:../../rendering-engine/rendering-engine-threejs
       '@shapediver/viewer.settings':
-        specifier: 1.3.3
-        version: 1.3.3
+        specifier: 1.4.0-rc.0
+        version: 1.4.0-rc.0
       '@shapediver/viewer.shared.math':
         specifier: workspace:*
         version: link:../../shared/math
@@ -1003,8 +1003,8 @@ importers:
         specifier: workspace:*
         version: link:../rendering-engine
       '@shapediver/viewer.settings':
-        specifier: 1.3.3
-        version: 1.3.3
+        specifier: 1.4.0-rc.0
+        version: 1.4.0-rc.0
       '@shapediver/viewer.shared.math':
         specifier: workspace:*
         version: link:../../shared/math
@@ -1111,8 +1111,8 @@ importers:
         specifier: workspace:*
         version: link:../rendering-engine
       '@shapediver/viewer.settings':
-        specifier: 1.3.3
-        version: 1.3.3
+        specifier: 1.4.0-rc.0
+        version: 1.4.0-rc.0
       '@shapediver/viewer.shared.node-tree':
         specifier: workspace:*
         version: link:../../shared/node-tree
@@ -1216,8 +1216,8 @@ importers:
         specifier: 4.2.2
         version: 4.2.2
       '@shapediver/viewer.settings':
-        specifier: 1.3.3
-        version: 1.3.3
+        specifier: 1.4.0-rc.0
+        version: 1.4.0-rc.0
       '@shapediver/viewer.shared.build-data':
         specifier: workspace:*
         version: link:../../shared/build-data
@@ -1302,8 +1302,8 @@ importers:
         specifier: 4.2.2
         version: 4.2.2
       '@shapediver/viewer.settings':
-        specifier: 1.3.3
-        version: 1.3.3
+        specifier: 1.4.0-rc.0
+        version: 1.4.0-rc.0
       '@shapediver/viewer.shared.build-data':
         specifier: workspace:*
         version: link:../build-data
@@ -2423,27 +2423,27 @@ packages:
         optional: true
 
   '@shapediver/sdk.geometry-api-sdk-v2@4.2.2':
-    resolution: {integrity: sha512-Eqz3xuVFgeTiGncI5ZzjxLs39scaffndzEGv6dyT/4nULBlVR1pdU/d7SRAcawhl/5UcTFlJExVlorwv/d/Lug==}
+    resolution: {integrity: sha512-Eqz3xuVFgeTiGncI5ZzjxLs39scaffndzEGv6dyT/4nULBlVR1pdU/d7SRAcawhl/5UcTFlJExVlorwv/d/Lug==, tarball: https://npm.pkg.github.com/download/@shapediver/sdk.geometry-api-sdk-v2/4.2.2/66d485d9335fd510273a1d693b648a28288f934a}
 
   '@shapediver/sdk.sdtf-core@1.7.4':
-    resolution: {integrity: sha512-izDtWUa34fBqKoTNfBFMNPzkuvO6R9JbMCURxLY9VdseAhDdldMhLKf7Kyy/8Dhpxqwl2qkGrcMxVz3qpjs79g==}
+    resolution: {integrity: sha512-izDtWUa34fBqKoTNfBFMNPzkuvO6R9JbMCURxLY9VdseAhDdldMhLKf7Kyy/8Dhpxqwl2qkGrcMxVz3qpjs79g==, tarball: https://npm.pkg.github.com/download/@shapediver/sdk.sdtf-core/1.7.4/e33ae6e56965d0c96947d47766bf8ed925ab203f}
 
   '@shapediver/sdk.sdtf-geometry@1.7.4':
-    resolution: {integrity: sha512-Lsh5KkBCW8FMhKi7/fjsfsFJU+1qHO32B5kWuwfLz9qDjTLnF4wf77WfEUonai8NHqysLC+m29FYLfJ+8YIavA==}
+    resolution: {integrity: sha512-Lsh5KkBCW8FMhKi7/fjsfsFJU+1qHO32B5kWuwfLz9qDjTLnF4wf77WfEUonai8NHqysLC+m29FYLfJ+8YIavA==, tarball: https://npm.pkg.github.com/download/@shapediver/sdk.sdtf-geometry/1.7.4/d95bad3ebead30570fa815a1b38c2c90d39c14b4}
 
   '@shapediver/sdk.sdtf-primitives@1.7.4':
-    resolution: {integrity: sha512-8e0yUxJf6oUbTdeqqVDA+hJA+0Ms8OcHcQLnpNyxHz0wsHLa0s1xRctcTm63HXhXIzXWdQAmoxQ3dzVcqaloNA==}
+    resolution: {integrity: sha512-8e0yUxJf6oUbTdeqqVDA+hJA+0Ms8OcHcQLnpNyxHz0wsHLa0s1xRctcTm63HXhXIzXWdQAmoxQ3dzVcqaloNA==, tarball: https://npm.pkg.github.com/download/@shapediver/sdk.sdtf-primitives/1.7.4/f830560988fcf88da04f9459559716ea2102f719}
 
   '@shapediver/sdk.sdtf-v1@1.9.0':
-    resolution: {integrity: sha512-4krbcrC10Sgbydllz4PhqTBn5eUx0vguN6Dyzl2tCNo6zjiCsdpHsdhM0o3nEBtqTVNjMQ/mW0PdSEP3M7V75g==}
+    resolution: {integrity: sha512-4krbcrC10Sgbydllz4PhqTBn5eUx0vguN6Dyzl2tCNo6zjiCsdpHsdhM0o3nEBtqTVNjMQ/mW0PdSEP3M7V75g==, tarball: https://npm.pkg.github.com/download/@shapediver/sdk.sdtf-v1/1.9.0/0387706ec80410a414e8c6662c223d70952eed8e}
     engines: {node: '>=18'}
     hasBin: true
 
-  '@shapediver/viewer.settings@1.3.3':
-    resolution: {integrity: sha512-d3pWiKguYFM5tjHYrrCM1ZkHzhFOAAq5EFbwUTsnq4vYOT60NvrBwoC/fYJr2G4ZYszF39cgLMt4htbqygzdYg==}
+  '@shapediver/viewer.settings@1.4.0-rc.0':
+    resolution: {integrity: sha512-RMzFtUrBfhw4GcvVBA0DhEO/NYB3iDBDiTulEyyoZ8VTZds2kK5KCXoOt3TLIY9uBm0YcH5kt+OiyEj6kSUp+Q==, tarball: https://npm.pkg.github.com/download/@shapediver/viewer.settings/1.4.0-rc.0/6945f5ff484b8b4482b887802fd7db82a58b14a8}
 
   '@shapediver/viewer.utils.mime-type@1.1.0':
-    resolution: {integrity: sha512-KssQEsaUYiLkMCtbW/vd0CxjmP/8REAUejKL+fvjOrp1Z98MED31wYPeVbOXstFOtrCOdhMGM6mFIN2I4DMzfw==}
+    resolution: {integrity: sha512-KssQEsaUYiLkMCtbW/vd0CxjmP/8REAUejKL+fvjOrp1Z98MED31wYPeVbOXstFOtrCOdhMGM6mFIN2I4DMzfw==, tarball: https://npm.pkg.github.com/download/@shapediver/viewer.utils.mime-type/1.1.0/9bb9eb82ce3b2c71836a370d50aa570abcc65ec6}
 
   '@shikijs/engine-oniguruma@3.23.0':
     resolution: {integrity: sha512-1nWINwKXxKKLqPibT5f4pAFLej9oZzQTsby8942OTlsJzOBZ0MWKiwzMsd+jhzu8YPCHAswGnnN1YtQfirL35g==}
@@ -7724,7 +7724,7 @@ snapshots:
       '@shapediver/sdk.sdtf-primitives': 1.7.4
       browser-or-node: 3.0.0
 
-  '@shapediver/viewer.settings@1.3.3':
+  '@shapediver/viewer.settings@1.4.0-rc.0':
     dependencies:
       uuid: 14.0.0
       zod: 4.6.7
