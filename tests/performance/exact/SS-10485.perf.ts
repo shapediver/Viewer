@@ -546,6 +546,11 @@ test("SS-10485 9: a node change moves the node in both viewports", async ({
 			id: "second",
 			visibility: SDV.VISIBILITY_MODE.MANUAL,
 		});
+		// engine values from before SS-10903 (tests/legacyEngineValues.ts)
+		(window as any).__applyLegacyEngineValues(second, {
+			grid: true,
+			groundPlane: true,
+		});
 		second.shadows = false;
 		second.update();
 		second.show = true;

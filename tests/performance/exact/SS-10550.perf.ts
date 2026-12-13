@@ -567,6 +567,11 @@ test("SS-10550 two viewports: a pick in the second one follows a change made thr
 			id: "second",
 			visibility: SDV.VISIBILITY_MANUAL ?? SDV.VISIBILITY_MODE.MANUAL,
 		});
+		// engine values from before SS-10903 (tests/legacyEngineValues.ts)
+		(window as any).__applyLegacyEngineValues(second, {
+			grid: true,
+			groundPlane: true,
+		});
 		const pick = (viewport: any) =>
 			viewport
 				.raytraceScene([0.2, 0.2, 10], [0, 0, -1])
@@ -624,6 +629,11 @@ test("SS-10550 a camera is found by its own viewport only", async ({page}) => {
 			canvas,
 			id: "second",
 			visibility: SDV.VISIBILITY_MODE.MANUAL,
+		});
+		// engine values from before SS-10903 (tests/legacyEngineValues.ts)
+		(window as any).__applyLegacyEngineValues(second, {
+			grid: true,
+			groundPlane: true,
 		});
 		tools.triangle("A", 0);
 		tools.update();

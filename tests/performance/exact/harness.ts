@@ -1,6 +1,7 @@
 import {test as base, type Page} from "@playwright/test";
 import * as fs from "fs";
 import * as path from "path";
+import {installLegacyEngineValues} from "../../legacyEngineValues";
 import {isSoftwareRenderer} from "../budgets/harness";
 
 /**
@@ -170,6 +171,9 @@ export function installApi() {
 			visibilitySessionIds: settings.visibilitySessionIds,
 			branding: {backgroundColor: "#101010"},
 		});
+		// the engine values from before SS-10903; first, later lines win
+		// (source: tests/legacyEngineValues.ts, installed by `open`)
+		(window as any).__applyLegacyEngineValues(viewport);
 		viewport.shadows = settings.shadows ?? false;
 		viewport.softShadows = settings.softShadows ?? false;
 		viewport.gridVisibility = false;
@@ -216,6 +220,7 @@ export async function skipOnSoftwareRenderer(page: Page, reason: string) {
 export async function open(page: Page) {
 	await page.goto("/index.html");
 	await page.waitForFunction(() => Boolean((window as any).SDV));
+	await installLegacyEngineValues(page);
 	await page.evaluate(installApi);
 }
 

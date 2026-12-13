@@ -294,6 +294,8 @@ async function firstLoad(
 			visibility: SDV.VISIBILITY_MODE.SESSIONS,
 			visibilitySessionIds: ["unlisted"],
 		});
+		// engine values from before SS-10903 (tests/legacyEngineValues.ts)
+		(window as any).__applyLegacyEngineValues(state.second);
 	}
 	await SDV.createSession({
 		id: "fake",

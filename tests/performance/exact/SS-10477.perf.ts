@@ -773,6 +773,11 @@ test("SS-10477 a change in one viewport updates both viewports", async ({
 			id: "second",
 			visibility: SDV.VISIBILITY_MODE.MANUAL,
 		});
+		// engine values from before SS-10903 (tests/legacyEngineValues.ts)
+		(window as any).__applyLegacyEngineValues(second, {
+			grid: true,
+			groundPlane: true,
+		});
 		second.shadows = false;
 		const nodes = b.twoBatches(6);
 		perf.viewport.update();
