@@ -439,6 +439,10 @@ async function createViewport(page: Page) {
 				id: "perf",
 				visibility: w.SDV.VISIBILITY_MODE.MANUAL,
 			});
+			// Except the ground plane: switched off before content, it is
+			// never created, so the snapshot counts leave it out (without
+			// a session it would be created on the first bounds).
+			viewport.groundPlaneVisibility = false;
 			w.__viewport = viewport;
 		} finally {
 			delete (Object.prototype as any).perf;
