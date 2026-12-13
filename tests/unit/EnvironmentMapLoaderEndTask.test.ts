@@ -11,11 +11,16 @@ function setup() {
 	};
 	const internals = loader as any;
 	// counts how often the viewport's environmentMapLoaded is resolved
-	const resolved = {count: 0};
+	const resolved = {count: 0, values: [] as boolean[]};
 	internals._stateEngine = {
 		viewportEngines: {
 			viewport: {
-				environmentMapLoaded: {resolve: () => resolved.count++},
+				environmentMapLoaded: {
+					resolve: (value: boolean) => {
+						resolved.count++;
+						resolved.values.push(value);
+					},
+				},
 			},
 		},
 	};
@@ -51,7 +56,43 @@ test("only a load of the viewport map resolves environmentMapLoaded", () => {
 	// control: the stub is reached by the regular end of a load
 	notify("viewport-map");
 	expect(events).toHaveLength(2);
-	expect(resolved.count).toBe(1);
+	expect(resolved.values).toEqual([true]);
+});
+
+/** Lets `load` run without three.js: each call waits for its own rejection. */
+function stubLoads(loader: EnvironmentMapLoader) {
+	const internals = loader as any;
+	internals._renderingEngine = {
+		id: "viewport",
+		loadingProgressManager: {addWork: () => {}},
+	};
+	const rejects: ((e: Error) => void)[] = [];
+	internals.loadEnvMap = (name: string) => ({name, type: "hdr"});
+	internals.assignEnvironmentMap = () =>
+		new Promise<void>((_, reject) => rejects.push(reject));
+	return rejects;
+}
+
+test("a failed load of the viewport map still settles environmentMapLoaded", async () => {
+	const {loader, resolved} = setup();
+	const rejects = stubLoads(loader);
+	const load = loader.load("map");
+	rejects[0](new Error("download failed"));
+	await expect(load).rejects.toThrow();
+	expect(resolved.values).toEqual([false]);
+});
+
+test("a failed load that a newer load replaced does not settle environmentMapLoaded", async () => {
+	const {loader, resolved} = setup();
+	const rejects = stubLoads(loader);
+	const older = loader.load("older");
+	const newer = loader.load("newer");
+	rejects[0](new Error("download failed"));
+	await expect(older).rejects.toThrow();
+	expect(resolved.count).toBe(0);
+	rejects[1](new Error("download failed"));
+	await expect(newer).rejects.toThrow();
+	expect(resolved.values).toEqual([false]);
 });
 
 test("ending a task after its cancel emits nothing", () => {

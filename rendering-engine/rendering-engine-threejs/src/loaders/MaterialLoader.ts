@@ -170,7 +170,7 @@ export class MaterialLoader implements ILoader {
 	private _envMapType: ENVIRONMENT_MAP_TYPE = ENVIRONMENT_MAP_TYPE.NULL;
 	private _environmentMapAnalyticDfg: boolean = false;
 	private _environmentMapPbrMode: ENVIRONMENT_MAP_PBR_MODE =
-		ENVIRONMENT_MAP_PBR_MODE.LEGACY;
+		ENVIRONMENT_MAP_PBR_MODE.MODERN;
 	private _environmentMapSquaredRoughnessBend: boolean = false;
 	private _environmentMapIrradianceMirror: boolean = true;
 	private _environmentMapRotationEuler: THREE.Euler = new THREE.Euler();
@@ -188,16 +188,16 @@ export class MaterialLoader implements ILoader {
 		IMaterialAbstractData
 	> = new WeakMap();
 	private _height: number = 1020;
-	private _physicalGemDispersion: boolean = false;
-	private _physicalGemFresnel: boolean = false;
+	private _physicalGemDispersion: boolean = true;
+	private _physicalGemFresnel: boolean = true;
 	private _gemExitRefraction: GemExitRefraction = "legacy";
 	private _gemEnvironmentMapLookup: GemEnvironmentMapLookup = "metal";
 	private _gemExitPointSearch: GemExitPointSearch = "legacy";
 	private _gemDispersionMode: GemDispersionMode = "path";
 	private _gemInternalLight: GemInternalLight = "legacy";
-	private _gemLighting: GemLighting = "all";
+	private _gemLighting: GemLighting = "environment";
 	private _gemSceneRefraction: boolean = false;
-	private _gemEnvironmentMapIntensity: number = 1;
+	private _gemEnvironmentMapIntensity: number = 1.2;
 	private _lightSizeUV: number = 0.025;
 	private _materialOverrideType: MATERIAL_TYPE | undefined = undefined;
 	private _materialCache: {

@@ -61,6 +61,27 @@ import {updateMorphWeights} from "./sceneTree/SceenTreeManagerUtils";
 import {SHADOW_MAP_CHANNEL_INDICES} from "./sceneTree/sceneState";
 import {SceneTreeManager} from "./SceneTreeManager";
 
+/** The three.js tone mapping of an engine tone mapping. */
+const toThreeToneMapping = (value: TONE_MAPPING): THREE.ToneMapping => {
+	switch (value) {
+		case TONE_MAPPING.LINEAR:
+			return THREE.LinearToneMapping;
+		case TONE_MAPPING.REINHARD:
+			return THREE.ReinhardToneMapping;
+		case TONE_MAPPING.CINEON:
+			return THREE.CineonToneMapping;
+		case TONE_MAPPING.ACES_FILMIC:
+			return THREE.ACESFilmicToneMapping;
+		case TONE_MAPPING.AGX:
+			return THREE.AgXToneMapping;
+		case TONE_MAPPING.NEUTRAL:
+			return THREE.NeutralToneMapping;
+		case TONE_MAPPING.NONE:
+		default:
+			return THREE.NoToneMapping;
+	}
+};
+
 /** Objects waiting for a compile at which the set is first pruned. */
 const COMPILE_SET_PRUNE = 1024;
 
@@ -537,7 +558,9 @@ export class RenderingManager implements IManager {
 			this._minimalRendering = true;
 
 		renderer.outputColorSpace = THREE.SRGBColorSpace;
-		renderer.toneMapping = THREE.NoToneMapping;
+		renderer.toneMapping = toThreeToneMapping(
+			this._renderingEngine.toneMapping,
+		);
 		renderer.shadowMap.enabled = true;
 		renderer.shadowMap.needsUpdate = true;
 		renderer.shadowMap.type = THREE.BasicShadowMap;
@@ -553,7 +576,14 @@ export class RenderingManager implements IManager {
 		// SS-10835: sort each list starting from its previous order
 		installSeededRenderListSort(renderer);
 		renderer.setSize(canvas.width, canvas.height);
-		renderer.setClearColor(new THREE.Color("#ffffff"), 1);
+		renderer.setClearColor(
+			new THREE.Color(
+				this._converter.toThreeJsColorInput(
+					this._renderingEngine.clearColor,
+				),
+			),
+			1,
+		);
 		this._maxTextureUnits = renderer
 			.getContext()
 			.getParameter(renderer.getContext().MAX_TEXTURE_IMAGE_UNITS);
