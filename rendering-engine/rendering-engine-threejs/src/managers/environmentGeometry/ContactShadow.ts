@@ -526,7 +526,11 @@ export class ContactShadow implements IEnvironmentGeometry {
 		});
 		this._plane = new THREE.Mesh(planeGeometry, planeMaterial);
 		// make sure it's rendered after the fillPlane
-		this._plane.renderOrder = 1;
+		// SS-10905: the order follows the 3.23 scene order: fill plane -5, this
+		// plane -4, grid -3, ground plane shadow -2, ground plane -1, all before
+		// the model (0), so see-through model parts (depth write on) never hide
+		// a helper.
+		this._plane.renderOrder = -4;
 		this._shadowGroup.add(this._plane);
 
 		// // the y from the texture is flipped!
@@ -548,6 +552,7 @@ export class ContactShadow implements IEnvironmentGeometry {
 			depthWrite: false,
 		});
 		this._fillPlane = new THREE.Mesh(planeGeometry, fillPlaneMaterial);
+		this._fillPlane.renderOrder = -5;
 		this._shadowGroup.add(this._fillPlane);
 
 		// the camera to render the depth material from

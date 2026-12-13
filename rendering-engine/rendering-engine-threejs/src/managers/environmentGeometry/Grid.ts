@@ -34,6 +34,9 @@ export class Grid implements IEnvironmentGeometry {
 		(<THREE.LineBasicMaterial>this._grid.material).color =
 			this._renderingEngine.createThreeJsColor(this._color);
 		this._grid.rotateX(Math.PI / 2);
+		// SS-10905: 3.23 scene order, before the model: after the contact shadow
+		// plane (-4), before the ground plane shadow and the ground plane
+		this._grid.renderOrder = -3;
 		this._grid.visible = false;
 		this._gridObject.add(this._grid);
 		this._parent.add(this._gridObject);
@@ -93,6 +96,7 @@ export class Grid implements IEnvironmentGeometry {
 		(<THREE.LineBasicMaterial>this._grid.material).color =
 			this._renderingEngine.createThreeJsColor(this._color);
 		this._grid.rotateX(Math.PI / 2);
+		this._grid.renderOrder = -3;
 		this._grid.visible = this._renderingEngine.gridVisibility;
 		this._gridObject.add(this._grid);
 
