@@ -3,13 +3,13 @@ import * as fs from "fs";
 import * as path from "path";
 
 /**
- * Ground plane in a viewport without a session (SS-10902, follow-up to
- * SS-10651). Since SS-10651 the ground plane is only created when one of the
- * environment-geometry settings is applied. A viewport without a session never
- * applies settings, so it showed no ground plane at all, although
- * `groundPlaneVisibility` is true by default. The viewer now creates the
- * ground plane when the first geometry arrives, unless the visibility was set
- * to false. Without lights and environment map the lit plane renders (almost)
+ * Ground plane in a viewport without a session (SS-10902, SS-10903). Since
+ * SS-10651 the ground plane is only created when one of the
+ * environment-geometry settings is applied. SS-10902 made a viewport without
+ * a session create it when the first geometry arrives. Since SS-10903 such a
+ * viewport has the values of the default settings, where the ground plane is
+ * off: it is neither created nor drawn until `groundPlaneVisibility` is set to
+ * true. Without lights and environment map the lit plane renders (almost)
  * black on the white background, so dark pixels in the lower part of the
  * image mean that the plane is there.
  */
@@ -50,6 +50,8 @@ const darkShare = async (page: Page, groundPlaneVisibility?: boolean) => {
 				visibility: SDV.VISIBILITY_MODE.INSTANT,
 			});
 			viewer.clearColor = "#ffffff";
+			// the contact shadow would darken the same area
+			viewer.contactShadowVisibility = false;
 			// the only environment-geometry setter that may run
 			if (visible !== undefined) viewer.groundPlaneVisibility = visible;
 
@@ -122,8 +124,18 @@ const darkShare = async (page: Page, groundPlaneVisibility?: boolean) => {
 test.describe("Ground plane without a session", () => {
 	test.use({viewport: {width: 800, height: 600}, deviceScaleFactor: 1});
 
-	test("is rendered although no setter ran", async ({page}) => {
+	test("is off by default and not created", async ({page}) => {
 		const result = await darkShare(page);
+
+		expect(result.visibility).toBe(false);
+		expect(result.created).toBe(false);
+		expect(result.share).toBeLessThan(0.01);
+	});
+
+	test("is created and rendered when its visibility is set to true", async ({
+		page,
+	}) => {
+		const result = await darkShare(page, true);
 
 		expect(result.visibility).toBe(true);
 		expect(result.created).toBe(true);

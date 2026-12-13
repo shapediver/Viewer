@@ -1,6 +1,7 @@
 import {Page, test as base, expect} from "@playwright/test";
 import * as fs from "fs";
 import * as path from "path";
+import {installLegacyEngineValues} from "../legacyEngineValues";
 
 /**
  * Gems look up the environment in world space (SS-10703), like metal does.
@@ -154,6 +155,7 @@ const test = base.extend<Record<string, never>, {workerPage: Page}>({
 			});
 
 			await page.goto("test-cdn/index.html");
+			await installLegacyEngineValues(page);
 
 			await page.evaluate(async () => {
 				const SDV = (<any>window).SDV;
@@ -167,6 +169,7 @@ const test = base.extend<Record<string, never>, {workerPage: Page}>({
 					id: "myViewer",
 					branding: {backgroundColor: "#000000"},
 				});
+				(<any>window).__applyLegacyEngineValues(viewer);
 				viewer.clearColor = "#000000";
 				viewer.clearAlpha = 1;
 				viewer.beautyRenderDelay = 100;

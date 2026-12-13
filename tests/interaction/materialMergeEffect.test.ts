@@ -1,4 +1,5 @@
 import {expect, type Page, test} from "@playwright/test";
+import {installLegacyEngineValues} from "../legacyEngineValues";
 
 // A material merge effect (SS-10021) applies only the given properties on top
 // of each object's own material: a textured plane keeps its own map (and its
@@ -9,6 +10,7 @@ const name = "materialMergeEffect";
 
 const setUpScene = async (page: Page) => {
 	await page.goto("test-cdn/index.html");
+	await installLegacyEngineValues(page);
 	await page.evaluate(async () => {
 		const SDV = (<any>window).SDV;
 		const {InteractionData, InteractionEngine, SelectManager} = (<any>(
@@ -20,6 +22,9 @@ const setUpScene = async (page: Page) => {
 			id: "myViewport",
 			visibility: SDV.VISIBILITY_MODE.MANUAL,
 		});
+		// the baseline shows the grid on white, and no ground plane: a lit
+		// plane without lights would cover it in black
+		(<any>window).__applyLegacyEngineValues(viewport, {grid: true});
 
 		// an asymmetric texture: black square in the top left corner,
 		// gray bar at the bottom, white elsewhere

@@ -1,4 +1,5 @@
 import {expect, test} from "@playwright/test";
+import {installLegacyEngineValues} from "../legacyEngineValues";
 
 // A box selection (the Alt key held while the pointer is dragged) keeps its own
 // path while the camera is movable: the drag is not treated as a camera drag
@@ -9,6 +10,7 @@ test("a box selection drag with a movable camera selects the covered boxes", asy
 	page,
 }) => {
 	await page.goto("test-cdn/index.html");
+	await installLegacyEngineValues(page);
 	await page.evaluate(async () => {
 		const SDV = (<any>window).SDV;
 		const {MultiSelectManager, InteractionData, InteractionEngine} = (<any>(
@@ -19,6 +21,10 @@ test("a box selection drag with a movable camera selects the covered boxes", asy
 			canvas: <HTMLCanvasElement>document.getElementById("canvas"),
 			id: "myViewport",
 			visibility: SDV.VISIBILITY_MODE.MANUAL,
+		});
+		(<any>window).__applyLegacyEngineValues(viewport, {
+			grid: true,
+			groundPlane: true,
 		});
 
 		const createBox = (name: string, min: number[], max: number[]) => {

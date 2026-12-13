@@ -1,4 +1,5 @@
 import {expect, type Page, test} from "@playwright/test";
+import {installLegacyEngineValues} from "../legacyEngineValues";
 
 // An object with a rectangle transform and a select manager of its own
 // (SS-10334, e.g. an artwork with a menu): the plane of the rectangle wins
@@ -12,6 +13,7 @@ const TOP: Point = [0, 0, 1];
 
 const setUpScene = async (page: Page) => {
 	await page.goto("test-cdn/index.html");
+	await installLegacyEngineValues(page);
 	await page.evaluate(async () => {
 		const SDV = (<any>window).SDV;
 		const {
@@ -26,6 +28,10 @@ const setUpScene = async (page: Page) => {
 			canvas: <HTMLCanvasElement>document.getElementById("canvas"),
 			id: "myViewport",
 			visibility: SDV.VISIBILITY_MODE.MANUAL,
+		});
+		(<any>window).__applyLegacyEngineValues(viewport, {
+			grid: true,
+			groundPlane: true,
 		});
 
 		const positions = new Float32Array(24);

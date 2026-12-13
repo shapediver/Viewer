@@ -1,6 +1,7 @@
 import {ConsoleMessage, Page, test as base, expect} from "@playwright/test";
 import * as fs from "fs";
 import * as path from "path";
+import {installLegacyEngineValues} from "../legacyEngineValues";
 
 /**
  * Recovery from a lost WebGL context (SS-10504). The scene holds what the
@@ -43,6 +44,7 @@ const test = base.extend<Record<string, never>, {workerPage: Page}>({
 			});
 
 			await page.goto("test-cdn/index.html");
+			await installLegacyEngineValues(page);
 
 			await page.evaluate(async (uri: string) => {
 				const SDV = (<any>window).SDV;
@@ -55,6 +57,7 @@ const test = base.extend<Record<string, never>, {workerPage: Page}>({
 					id: "myViewer",
 					branding: {backgroundColor: "#000000"},
 				});
+				(<any>window).__applyLegacyEngineValues(viewer);
 				viewer.beautyRenderDelay = 100;
 				viewer.beautyRenderBlendingDuration = 100;
 				viewer.shadows = true;

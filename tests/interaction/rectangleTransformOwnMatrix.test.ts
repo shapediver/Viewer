@@ -1,4 +1,5 @@
 import {expect, type Page, test} from "@playwright/test";
+import {installLegacyEngineValues} from "../legacyEngineValues";
 
 // A rectangle transform on a node which carries both its geometry and its own
 // matrix (SS-10121, e.g. "name.transformations[0]" of a Grasshopper attached
@@ -16,6 +17,7 @@ const CENTER: Point = [OFFSET[0], OFFSET[1], OFFSET[2] + THICKNESS / 2];
 
 const setUpScene = async (page: Page) => {
 	await page.goto("test-cdn/index.html");
+	await installLegacyEngineValues(page);
 	await page.evaluate(
 		async ({OFFSET, HALF, THICKNESS, CENTER}) => {
 			const SDV = (<any>window).SDV;
@@ -25,6 +27,10 @@ const setUpScene = async (page: Page) => {
 				canvas: <HTMLCanvasElement>document.getElementById("canvas"),
 				id: "myViewport",
 				visibility: SDV.VISIBILITY_MODE.MANUAL,
+			});
+			(<any>window).__applyLegacyEngineValues(viewport, {
+				grid: true,
+				groundPlane: true,
 			});
 
 			const positions = new Float32Array(24);

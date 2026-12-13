@@ -1,4 +1,5 @@
 import {expect, type Page, test} from "@playwright/test";
+import {installLegacyEngineValues} from "../legacyEngineValues";
 
 // While a mouse button is held and the pointer is dragged (camera orbit), the
 // hover under the pointer is not picked (SS-10800):
@@ -16,6 +17,7 @@ const B: Point = [6, 0, 1];
 
 const setUpScene = async (page: Page) => {
 	await page.goto("test-cdn/index.html");
+	await installLegacyEngineValues(page);
 	await page.evaluate(async () => {
 		const SDV = (<any>window).SDV;
 		const {HoverManager, InteractionData, InteractionEngine} = (<any>window)
@@ -25,6 +27,10 @@ const setUpScene = async (page: Page) => {
 			canvas: <HTMLCanvasElement>document.getElementById("canvas"),
 			id: "myViewport",
 			visibility: SDV.VISIBILITY_MODE.MANUAL,
+		});
+		(<any>window).__applyLegacyEngineValues(viewport, {
+			grid: true,
+			groundPlane: true,
 		});
 
 		const createBox = (name: string, min: number[], max: number[]) => {

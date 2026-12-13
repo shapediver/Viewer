@@ -1,6 +1,7 @@
 import {Page, test as base, expect} from "@playwright/test";
 import * as fs from "fs";
 import * as path from "path";
+import {installLegacyEngineValues} from "../legacyEngineValues";
 
 const SUPPORTED_VARIANTS = [
 	"glTF",
@@ -54,6 +55,7 @@ const test = base.extend<{}, {workerPage: Page}>({
 			const page = await context.newPage();
 
 			await page.goto("test-cdn/index.html");
+			await installLegacyEngineValues(page);
 
 			await page.evaluate(async () => {
 				const SDV = (<any>window).SDV;
@@ -69,6 +71,7 @@ const test = base.extend<{}, {workerPage: Page}>({
 						backgroundColor: "rgb(3, 5, 49)",
 					},
 				});
+				(<any>window).__applyLegacyEngineValues(viewer);
 				viewer.beautyRenderDelay = 100;
 				viewer.beautyRenderBlendingDuration = 100;
 				viewer.shadows = false;

@@ -306,7 +306,9 @@ test.describe("Default settings", () => {
 		});
 	});
 
-	test("a viewport without a session keeps the old look", async ({page}) => {
+	test("a viewport without a session has the cheap default values only (SS-10903)", async ({
+		page,
+	}) => {
 		await page.evaluate(async () => {
 			const SDV: typeof ShapeDiverViewer = (<any>window).SDV;
 			await SDV.createViewport({
@@ -314,10 +316,23 @@ test.describe("Default settings", () => {
 				canvas: <HTMLCanvasElement>document.getElementById("canvas"),
 			});
 		});
-		expect(await page.evaluate(readOptions)).toMatchObject(OLD_LOOK);
+		// the values that cost nothing equal the default settings; the
+		// environment map, HDR and the effects are not part of them
+		expect(await page.evaluate(readOptions)).toMatchObject({
+			...OLD_LOOK,
+			environmentMapPbrMode: "modern",
+			environmentMapOrientation: "threejs",
+			physicalGemDispersion: true,
+			physicalGemFresnel: true,
+			gemLighting: "environment",
+			gemEnvironmentMapIntensity: 1.2,
+			gemClampColor: false,
+			gemTracing: "facets",
+			gemNormalMapResolution: 512,
+		});
 		expect(await page.evaluate(readMaximumRenderingSize)).toEqual({
-			width: 1920,
-			height: 1080,
+			width: 2560,
+			height: 1440,
 		});
 	});
 
