@@ -214,6 +214,8 @@ export function installProbe() {
 			viewport.shadows = false;
 			viewport.softShadows = false;
 		}
+		// No ground plane: the budgets measure the scene, not the helpers
+		viewport.groundPlaneVisibility = false;
 		const core = viewport.threeJsCoreObjects;
 		track(core.renderer, core.scene);
 		const gl = core.renderer.getContext();
