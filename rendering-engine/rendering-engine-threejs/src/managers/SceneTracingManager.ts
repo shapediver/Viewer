@@ -86,7 +86,12 @@ export class SceneTracingManager implements IManager {
 		this._renderingEngine.sceneTreeManager.scene.traverseVisible(
 			(obj: THREE.Object3D) => {
 				if (obj.userData.ignoreInRayTracingTest) return;
-				if (obj instanceof THREE.Mesh) {
+				// BatchedLines is a BatchedMesh, so it is instanceof Mesh, but
+				// it draws lines: a label on its own line must not be hidden.
+				if (
+					obj instanceof THREE.Mesh &&
+					(obj as {isLine?: boolean}).isLine !== true
+				) {
 					try {
 						const curIntersections =
 							this._raycaster.intersectObject(obj);
