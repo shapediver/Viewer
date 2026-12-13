@@ -123,6 +123,7 @@ export interface IViewportApi {
 	/**
 	 * Allows to control which session to use for loading / persisting settings of the viewport.
 	 * (default: {@link SESSION_SETTINGS_MODE.FIRST}).
+	 * With {@link SESSION_SETTINGS_MODE.NONE} the viewport never gets settings of a session. It starts with the default settings of new models instead.
 	 * @see {@link sessionSettingsId}
 	 */
 	readonly sessionSettingsMode?: SESSION_SETTINGS_MODE;
@@ -276,7 +277,7 @@ export interface IViewportApi {
 	 */
 	clearAlpha: number;
 	/**
-	 * The clear color value of the viewport.
+	 * The clear color value of the viewport. (default: "#e2e2e2ff")
 	 * Use this to influence the background appearance of the viewport.
 	 */
 	clearColor: Color;
@@ -286,7 +287,7 @@ export interface IViewportApi {
 	 */
 	contactShadowHeight: number;
 	/**
-	 * Option to enable / disable the contact shadow. (default: false)
+	 * Option to enable / disable the contact shadow. (default: true)
 	 */
 	contactShadowVisibility: boolean;
 	/**
@@ -294,7 +295,7 @@ export interface IViewportApi {
 	 */
 	contactShadowBlur: number;
 	/**
-	 * The darkness of the contact shadow. (default: 2.5)
+	 * The darkness of the contact shadow. (default: 1.5)
 	 */
 	contactShadowDarkness: number;
 	/**
@@ -342,11 +343,11 @@ export interface IViewportApi {
 	 */
 	environmentMapIntensity: number;
 	/**
-	 * The orientation of custom .hdr environment maps. `LEGACY` (default) keeps the orientation of earlier Viewer versions, a quarter turn around the vertical axis off from three.js. `THREEJS` uses the same orientation as three.js and other tools for the same file. Built-in presets are not affected.
+	 * The orientation of custom .hdr environment maps. `LEGACY` keeps the orientation of earlier Viewer versions, a quarter turn around the vertical axis off from three.js. `THREEJS` (default) uses the same orientation as three.js and other tools for the same file. Built-in presets are not affected.
 	 */
 	environmentMapOrientation: ENVIRONMENT_MAP_ORIENTATION;
 	/**
-	 * The PBR environment-map shader mode. Defaults to the legacy three.js r162 behavior for backwards compatibility.
+	 * The PBR environment-map shader mode. (default: modern) `legacy` is the three.js r162 behavior of earlier Viewer versions.
 	 */
 	environmentMapPbrMode: ENVIRONMENT_MAP_PBR_MODE;
 	/**
@@ -397,7 +398,7 @@ export interface IViewportApi {
 	 */
 	gemInternalLight: "legacy" | "lossy";
 	/**
-	 * Which lights shade gems. (default: "all", the legacy look)
+	 * Which lights shade gems. (default: "environment")
 	 * "all" evaluates the point, spot, directional and rect-area lights, the ambient and hemisphere lights and the environment map on every surface the ray hits.
 	 * "firstSurface" evaluates the point, spot, directional and rect-area lights on the first surface only and uses the environment and ambient light for the internal bounces, which cuts the shader cost.
 	 * "environment" ignores all scene lights (including ambient and hemisphere lights): the environment map is the only light on the first surface and the internal bounces.
@@ -410,7 +411,7 @@ export interface IViewportApi {
 	 */
 	gemSceneRefraction: boolean;
 	/**
-	 * Factor on the environment reflections that gems trace, on top of `environmentMapIntensity`. Must be 0 or larger. (default: 1, the legacy look)
+	 * Factor on the environment reflections that gems trace, on top of `environmentMapIntensity`. Must be 0 or larger. (default: 1.2)
 	 * It applies to all gems, also to gems whose material has its own environment map. Use it to match the brightness of the stones to the rest of the scene for a given environment map.
 	 */
 	gemEnvironmentMapIntensity: number;
@@ -433,17 +434,17 @@ export interface IViewportApi {
 	 */
 	gemEnvironmentMapRotation: quat;
 	/**
-	 * Whether gems clamp their traced colors at 1 when no post-processing effect renders the scene into an HDR buffer. (default: true, the legacy look)
+	 * Whether gems clamp their traced colors at 1 when no post-processing effect renders the scene into an HDR buffer. (default: false)
 	 * With the clamp, stones never reach white after tone mapping in viewports without effects. Set it to false to let the highlights of the stones reach white there as well. With `hdr` and at least one effect the colors are never clamped.
 	 */
 	gemClampColor: boolean;
 	/**
-	 * The resolution per cube face of the map that captures the facets of a gem. Allowed values are 256, 512 and 1024. (default: 1024, the legacy look; 512 is the value used with `gemTracing = "facets"`)
+	 * The resolution per cube face of the map that captures the facets of a gem. Allowed values are 256, 512 and 1024. (default: 512)
 	 * Used for gems whose material does not set `normalMapResolution`. Changing it captures the facet maps of the gems already in the scene again.
 	 */
 	gemNormalMapResolution: number;
 	/**
-	 * How light is traced inside gems. (default: "sphere", the legacy look)
+	 * How light is traced inside gems. (default: "facets")
 	 * "facets" traces against the facet planes of the stone and uses the full inverse of the model matrix for the camera position, which is more accurate and correct for scaled stones; it is only used if the device supports it, otherwise sphere tracing is used.
 	 * Changing it captures the facet maps of the gems already in the scene again.
 	 */
@@ -453,11 +454,11 @@ export interface IViewportApi {
 	 */
 	gridColor: Color;
 	/**
-	 * Option to enable / disable the grid. (default: true)
+	 * Option to enable / disable the grid. (default: false)
 	 */
 	gridVisibility: boolean;
 	/**
-	 * The color of the ground plane.
+	 * The color of the ground plane. (default: "#636363ff")
 	 */
 	groundPlaneColor: Color;
 	/**
@@ -469,7 +470,7 @@ export interface IViewportApi {
 	 */
 	groundPlaneShadowVisibility: boolean;
 	/**
-	 * Option to enable / disable the ground plane. (default: true)
+	 * Option to enable / disable the ground plane. (default: false)
 	 */
 	groundPlaneVisibility: boolean;
 	/**
@@ -494,11 +495,11 @@ export interface IViewportApi {
 	 * Largest drawing buffer, in physical pixels.
 	 * The CSS size of the viewport may be larger; the buffer is scaled down to fit.
 	 * devicePixelRatio is applied before this cap.
-	 * Default: 1920×1080 on desktop, 1280×720 on mobile.
+	 * Default: 2560×1440 on desktop, 1280×720 on mobile.
 	 *
 	 * The value is the one for the current device. Settings version 7.2 stores a desktop and a mobile value
 	 * (`rendering.maximumRenderingSize`, `rendering.maximumRenderingSizeMobile`) and applies the one that matches the device.
-	 * The default settings of new models use 2560×1440 on desktop.
+	 * Settings without these values (saved before 7.2) use 1920×1080 on desktop and 1280×720 on mobile.
 	 */
 	maximumRenderingSize: {width: number; height: number};
 	/**
@@ -509,11 +510,11 @@ export interface IViewportApi {
 	 */
 	outputEncoding: TEXTURE_ENCODING;
 	/**
-	 * Uses physically based dispersion for gem materials: the refraction index of a gem is its mid-spectrum (D line) value, its dispersion is n(G line) − n(B line) (diamond 0.044), and blue light bends most, at entry and exit of the stone. When false (default), the legacy dispersion is kept so existing models look unchanged.
+	 * Uses physically based dispersion for gem materials: the refraction index of a gem is its mid-spectrum (D line) value, its dispersion is n(G line) − n(B line) (diamond 0.044), and blue light bends most, at entry and exit of the stone. When false, the legacy dispersion is kept, as in models from before settings version 7.2. (default: true)
 	 */
 	physicalGemDispersion: boolean;
 	/**
-	 * Uses the physical Fresnel weights for the light inside gems: at every facet the light hits from inside, the share 1 − reflectance leaves the stone and the rest keeps bouncing, so most light leaves at the first facet it can pass. This gives larger, calmer facet patterns. When false (default), the legacy look is kept, where only the share of the reflectance leaves and the facet patterns are finer.
+	 * Uses the physical Fresnel weights for the light inside gems: at every facet the light hits from inside, the share 1 − reflectance leaves the stone and the rest keeps bouncing, so most light leaves at the first facet it can pass. This gives larger, calmer facet patterns. When false, the legacy look is kept (default: true), where only the share of the reflectance leaves and the facet patterns are finer.
 	 */
 	physicalGemFresnel: boolean;
 	/**
@@ -613,7 +614,7 @@ export interface IViewportApi {
 		camera: THREE.Camera;
 	};
 	/**
-	 * The tone mapping that is used, e.g. TONE_MAPPING.ACES_FILMIC, TONE_MAPPING.AGX or TONE_MAPPING.NEUTRAL. (default: TONE_MAPPING.NONE)
+	 * The tone mapping that is used, e.g. TONE_MAPPING.ACES_FILMIC, TONE_MAPPING.AGX or TONE_MAPPING.NEUTRAL. (default: TONE_MAPPING.ACES_FILMIC)
 	 */
 	toneMapping: TONE_MAPPING;
 	/**
