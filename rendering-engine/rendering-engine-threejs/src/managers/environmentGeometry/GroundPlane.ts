@@ -36,6 +36,7 @@ export class GroundPlane implements IEnvironmentGeometry {
 			this._renderingEngine.materialLoader.load(mat),
 		);
 		this._groundPlane.receiveShadow = true;
+		this._groundPlane.renderOrder = -1;
 		this._groundPlane.visible = false;
 		this._groundPlaneObject.add(this._groundPlane);
 		this._parent.add(this._groundPlaneObject);

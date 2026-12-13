@@ -33,6 +33,7 @@ export class GroundPlaneShadow implements IEnvironmentGeometry {
 			this._renderingEngine.materialLoader.load(matShadow),
 		);
 		this._groundPlaneShadow.receiveShadow = true;
+		this._groundPlaneShadow.renderOrder = -2;
 		this._groundPlaneShadow.visible = false;
 		this._groundPlaneShadowObject.add(this._groundPlaneShadow);
 		this._groundPlaneShadowObject.userData.ambientOcclusion = false;
