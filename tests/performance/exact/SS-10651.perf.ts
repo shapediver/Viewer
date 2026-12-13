@@ -198,7 +198,7 @@ test.describe("SS-10651 helpers only when switched on", () => {
 		});
 	}
 
-	test("a viewport whose grid was never set still shows the default grid", async ({
+	test("a viewport whose helpers were never set follows the engine's values", async ({
 		page,
 	}) => {
 		await setup(page);
@@ -221,12 +221,19 @@ test.describe("SS-10651 helpers only when switched on", () => {
 			return {
 				gridVisibility: viewport.gridVisibility,
 				objects: helpers.objects,
+				contactShadowVisibility: viewport.contactShadowVisibility,
 				drawn: helpers.visible("grid"),
+				contactShadowDrawn: helpers.visible("contactShadow"),
 			};
 		});
 		const note = JSON.stringify(result);
 		// What the setting says is what is drawn
 		expect(result.drawn, note).toBe(result.gridVisibility);
+		// No setter ran: the engine's contact shadow is created with the
+		// first scene bounds
+		expect(result.contactShadowVisibility, note).toBe(true);
+		expect(result.objects, note).toContain("contactShadow");
+		expect(result.contactShadowDrawn, note).toBe(true);
 	});
 
 	test("a ground plane switched on while the scene is empty is sized when content returns", async ({

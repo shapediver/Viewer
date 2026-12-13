@@ -89,7 +89,7 @@
 
 ### clearColor
 
-> The clear color value of the viewport.
+> The clear color value of the viewport. (default: "#e2e2e2ff")
 >
 > Use this to influence the background appearance of the viewport.
 
@@ -115,15 +115,15 @@
 
 ### gridVisibility
 
-> Option to enable / disable the grid. (default: true)
+> Option to enable / disable the grid. (default: false)
 
 ### groundPlaneColor
 
-> The color of the ground plane.
+> The color of the ground plane. (default: "#636363ff")
 
 ### groundPlaneVisibility
 
-> Option to enable / disable the ground plane. (default: true)
+> Option to enable / disable the ground plane. (default: false)
 
 ### groundPlaneShadowColor
 
@@ -156,6 +156,8 @@
 ### sessionSettingsMode
 
 > Allows to control which session to use for loading / persisting settings of the viewport (default: {@link SESSION_SETTINGS_MODE.FIRST}).
+>
+> With {@link SESSION_SETTINGS_MODE.NONE} the viewport never gets settings of a session. It starts with the default settings of new models instead.
 
 ### shadows
 
@@ -190,7 +192,7 @@
 
 ### toneMapping
 
-> The tone mapping that is used. (default: TONE_MAPPING.NONE)
+> The tone mapping that is used. (default: TONE_MAPPING.ACES_FILMIC)
 
 ### toneMappingExposure
 

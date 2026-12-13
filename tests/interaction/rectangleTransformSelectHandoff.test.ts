@@ -1,4 +1,5 @@
 import {expect, type Page, test} from "@playwright/test";
+import {installLegacyEngineValues} from "../legacyEngineValues";
 
 // Two objects, each with a rectangle transform and a select manager of its own
 // with deselectOnEmpty (SS-10555, e.g. two artworks with a menu each), above a
@@ -20,6 +21,7 @@ const FLOOR: Point = [0, -6, -0.5];
 
 const setUpScene = async (page: Page, sharedEngine: boolean) => {
 	await page.goto("test-cdn/index.html");
+	await installLegacyEngineValues(page);
 	await page.evaluate(async (sharedEngine) => {
 		const SDV = (<any>window).SDV;
 		const {InteractionData, InteractionEngine, SelectManager} = (<any>(
@@ -31,6 +33,10 @@ const setUpScene = async (page: Page, sharedEngine: boolean) => {
 			canvas: <HTMLCanvasElement>document.getElementById("canvas"),
 			id: "myViewport",
 			visibility: SDV.VISIBILITY_MODE.MANUAL,
+		});
+		(<any>window).__applyLegacyEngineValues(viewport, {
+			grid: true,
+			groundPlane: true,
 		});
 
 		const box = (min: number[], max: number[], color: string) => {

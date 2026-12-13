@@ -1,4 +1,5 @@
 import {expect, type Page, test} from "@playwright/test";
+import {installLegacyEngineValues} from "../legacyEngineValues";
 
 // A rectangle transform which reports its matrix without a move (SS-10334,
 // e.g. a flower on a slanted stone): the matrices are the identity, without
@@ -28,6 +29,7 @@ const onPanel = (ORIGIN: Point, u: number, v: number): Point => [
 
 const setUpScene = async (page: Page, ORIGIN: Point) => {
 	await page.goto("test-cdn/index.html");
+	await installLegacyEngineValues(page);
 	await page.evaluate(
 		async ({ORIGIN, U, V, N}) => {
 			const SDV = (<any>window).SDV;
@@ -37,6 +39,10 @@ const setUpScene = async (page: Page, ORIGIN: Point) => {
 				canvas: <HTMLCanvasElement>document.getElementById("canvas"),
 				id: "myViewport",
 				visibility: SDV.VISIBILITY_MODE.MANUAL,
+			});
+			(<any>window).__applyLegacyEngineValues(viewport, {
+				grid: true,
+				groundPlane: true,
 			});
 
 			// a thin panel in the tilted plane, 3 by 2, with its corner at ORIGIN

@@ -195,7 +195,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	private _busy: boolean = false;
 	private _busyModeDisplay: BUSY_MODE_DISPLAY = BUSY_MODE_DISPLAY.SPINNER;
 	private _clearAlpha: number = 1.0;
-	private _clearColor: Color = "#ffffff";
+	private _clearColor: Color = "#e2e2e2ff";
 
 	// viewer global vars
 	private _closed: boolean = false;
@@ -210,17 +210,19 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	private _environmentMapForUnlitMaterials: boolean = false;
 	private _environmentMapIntensity: number = 1;
 	private _environmentMapOrientation: ENVIRONMENT_MAP_ORIENTATION =
-		ENVIRONMENT_MAP_ORIENTATION.LEGACY;
+		ENVIRONMENT_MAP_ORIENTATION.THREEJS;
 	private _environmentMapPbrMode: ENVIRONMENT_MAP_PBR_MODE =
-		ENVIRONMENT_MAP_PBR_MODE.LEGACY;
+		ENVIRONMENT_MAP_PBR_MODE.MODERN;
 	private _environmentMapResolution: string = "1024";
 	private _environmentMapSquaredRoughnessBend: boolean = false;
 	private _environmentMapRotation: quat = quat.create();
-	private _gemNormalMapResolution: number = 1024;
-	private _gemTracing: "sphere" | "facets" = "sphere";
-	private _gridVisibility: boolean = true;
+	private _gemNormalMapResolution: number = 512;
+	private _gemTracing: "sphere" | "facets" = "facets";
+	private _gridVisibility: boolean = false;
 	private _groundPlaneShadowVisibility: boolean = false;
-	private _groundPlaneVisibility: boolean = true;
+	private _groundPlaneVisibility: boolean = false;
+	// held here until the helper exists, see changeSceneExtents
+	private _contactShadowVisibility: boolean = true;
 	private _lights: boolean = true;
 	private _logoDivElement: HTMLDivElement;
 	private _maximumRenderingSize: {width: number; height: number} = this
@@ -232,16 +234,17 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 		height: number;
 	};
 	private _pause: boolean = false;
-	private _physicalGemDispersion: boolean = false;
-	private _physicalGemFresnel: boolean = false;
+	private _physicalGemDispersion: boolean = true;
+	private _physicalGemFresnel: boolean = true;
 	private _gemExitRefraction: "legacy" | "physical" = "legacy";
 	private _gemEnvironmentMapLookup: "metal" | "mirrored" = "metal";
 	private _gemExitPointSearch: "legacy" | "reference" | "exact" = "legacy";
 	private _gemDispersionMode: "path" | "exit" = "path";
 	private _gemInternalLight: "legacy" | "lossy" = "legacy";
-	private _gemLighting: "all" | "firstSurface" | "environment" = "all";
+	private _gemLighting: "all" | "firstSurface" | "environment" =
+		"environment";
 	private _gemSceneRefraction: boolean = false;
-	private _gemEnvironmentMapIntensity: number = 1;
+	private _gemEnvironmentMapIntensity: number = 1.2;
 	// separate environment map of the gems, undefined = not set (SS-10784)
 	private _gemEnvironmentMap: string | string[] | undefined = undefined;
 	// the gem map whose texture is on the gems; differs from _gemEnvironmentMap only while a load runs
@@ -256,7 +259,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	// the gem map is a custom .hdr map (not built-in), decided from the gem map
 	private _gemEnvironmentMapCustomHdr: boolean = false;
 	private _gemEnvironmentMapLoadCount: number = 0;
-	private _gemClampColor: boolean = true;
+	private _gemClampColor: boolean = false;
 	private _postRenderingCallback?:
 		| ((
 				renderer: THREE.WebGLRenderer,
@@ -276,7 +279,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	private _shadowFilter: "smooth" | "hard" = "smooth";
 	private _spinnerDivElement: HTMLDivElement;
 	private _viewportCreationDefinition: ViewportCreationDefinition;
-	private _toneMapping: TONE_MAPPING = TONE_MAPPING.NONE;
+	private _toneMapping: TONE_MAPPING = TONE_MAPPING.ACES_FILMIC;
 	private _type: RENDERER_TYPE = RENDERER_TYPE.STANDARD;
 	private _useLegacyLights: boolean = false;
 	private _renderListCut: boolean = true;
@@ -736,7 +739,10 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 	}
 
 	public get contactShadowVisibility(): boolean {
-		return this._environmentGeometryManager.contactShadow?.visible ?? false;
+		return (
+			this._environmentGeometryManager.contactShadow?.visible ??
+			this._contactShadowVisibility
+		);
 	}
 
 	public set contactShadowVisibility(value: boolean) {
@@ -746,6 +752,7 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 			value,
 		);
 		this._environmentGeometryManager.setContactShadowVisible(value);
+		this._contactShadowVisibility = value;
 	}
 
 	public get continuousRendering(): boolean {
@@ -2450,13 +2457,6 @@ export class RenderingEngine implements IRenderingEngineThreeJS {
 				);
 			},
 		);
-
-		if (
-			this._settingsManager.sessionSettingsMode ===
-			SESSION_SETTINGS_MODE.NONE
-		) {
-			this.environmentMap = "photo_studio";
-		}
 	}
 
 	/**

@@ -320,6 +320,11 @@ test("SS-10565 a second viewport reads the in-place move of the first without a 
 			id: "perf2",
 			visibility: SDV.VISIBILITY_MODE.MANUAL,
 		});
+		// engine values from before SS-10903 (tests/legacyEngineValues.ts)
+		(window as any).__applyLegacyEngineValues(second, {
+			grid: true,
+			groundPlane: true,
+		});
 		second.environmentMap = SDV.ENVIRONMENT_MAP_EMPTY.NONE;
 		second.update();
 		perf.viewport.update();

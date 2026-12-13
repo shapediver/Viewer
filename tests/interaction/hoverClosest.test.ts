@@ -1,4 +1,5 @@
 import {expect, type Page, test} from "@playwright/test";
+import {installLegacyEngineValues} from "../legacyEngineValues";
 
 // Objects on top of each other, each with its own hover manager (SS-10334,
 // e.g. a text on a panel, each with its own rectangle transform), without
@@ -16,6 +17,7 @@ const TEXT: Point = [0, 0, 1.2];
 
 const setUpScene = async (page: Page) => {
 	await page.goto("test-cdn/index.html");
+	await installLegacyEngineValues(page);
 	await page.evaluate(async () => {
 		const SDV = (<any>window).SDV;
 		const {HoverManager, InteractionData, InteractionEngine} = (<any>window)
@@ -25,6 +27,10 @@ const setUpScene = async (page: Page) => {
 			canvas: <HTMLCanvasElement>document.getElementById("canvas"),
 			id: "myViewport",
 			visibility: SDV.VISIBILITY_MODE.MANUAL,
+		});
+		(<any>window).__applyLegacyEngineValues(viewport, {
+			grid: true,
+			groundPlane: true,
 		});
 
 		const createBox = (name: string, min: number[], max: number[]) => {

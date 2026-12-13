@@ -1,4 +1,5 @@
 import {expect, type Page, test} from "@playwright/test";
+import {installLegacyEngineValues} from "../legacyEngineValues";
 
 // Two rectangle transforms whose objects overlap on screen (SS-10327): box B
 // lies flat, box A floats above it and covers part of B's rectangle and its
@@ -19,6 +20,7 @@ const B_HANDLE: Point = [2, 2, 0.5];
 
 const setUpScene = async (page: Page) => {
 	await page.goto("test-cdn/index.html");
+	await installLegacyEngineValues(page);
 	await page.evaluate(async () => {
 		const SDV = (<any>window).SDV;
 		const {
@@ -33,6 +35,10 @@ const setUpScene = async (page: Page) => {
 			canvas: <HTMLCanvasElement>document.getElementById("canvas"),
 			id: "myViewport",
 			visibility: SDV.VISIBILITY_MODE.MANUAL,
+		});
+		(<any>window).__applyLegacyEngineValues(viewport, {
+			grid: true,
+			groundPlane: true,
 		});
 
 		const createBox = (name: string, min: number[], max: number[]) => {

@@ -1,6 +1,7 @@
 import {Page, test as base, expect} from "@playwright/test";
 import * as fs from "fs";
 import * as path from "path";
+import {installLegacyEngineValues} from "../legacyEngineValues";
 
 /**
  * The opaque scene behind gems (SS-10512): the viewport option
@@ -44,6 +45,7 @@ const test = base.extend<Record<string, never>, {workerPage: Page}>({
 			});
 
 			await page.goto("test-cdn/index.html");
+			await installLegacyEngineValues(page);
 
 			await page.evaluate(
 				async ({stones, boxes}: {stones: string; boxes: string}) => {
@@ -58,6 +60,7 @@ const test = base.extend<Record<string, never>, {workerPage: Page}>({
 						id: "myViewer",
 						branding: {backgroundColor: "#000000"},
 					});
+					(<any>window).__applyLegacyEngineValues(viewer);
 					// black, so that every lit pixel is a stone or a box
 					viewer.clearColor = "#000000";
 					viewer.clearAlpha = 1;

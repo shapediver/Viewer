@@ -1,4 +1,5 @@
 import {expect, type Page, test} from "@playwright/test";
+import {installLegacyEngineValues} from "../legacyEngineValues";
 
 // Hover preview and one-press gestures of rectangle transforms (SS-10334).
 // The scene is the one of rectangleTransformOverlap.test.ts: box B lies flat,
@@ -28,6 +29,7 @@ const PREVIEW_ID = "preview";
 
 const setUpScene = async (page: Page, usePreview: boolean) => {
 	await page.goto("test-cdn/index.html");
+	await installLegacyEngineValues(page);
 	await page.evaluate(async (usePreview) => {
 		const SDV = (<any>window).SDV;
 		const {
@@ -42,6 +44,10 @@ const setUpScene = async (page: Page, usePreview: boolean) => {
 			canvas: <HTMLCanvasElement>document.getElementById("canvas"),
 			id: "myViewport",
 			visibility: SDV.VISIBILITY_MODE.MANUAL,
+		});
+		(<any>window).__applyLegacyEngineValues(viewport, {
+			grid: true,
+			groundPlane: true,
 		});
 
 		const createBox = (name: string, min: number[], max: number[]) => {

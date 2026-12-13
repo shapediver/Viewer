@@ -424,6 +424,15 @@ export class EnvironmentMapLoader implements ILoader {
 			);
 			// the viewport closed while the map was loading: nothing to report
 			if (this._disposed) return false;
+			// The viewport map failed and no newer load replaced it: settle the
+			// promise, so that waiting settings still apply without a map.
+			// Gem and material maps do not load through here.
+			const viewportEngine =
+				this._stateEngine.viewportEngines[this._renderingEngine.id];
+			if (loadId === this._loadCount && viewportEngine) {
+				viewportEngine.environmentMapLoaded.resolve(false);
+				viewportEngine.environmentMapLoaded = new StatePromise();
+			}
 			if (e instanceof ShapeDiverViewerEnvironmentMapError) {
 				throw e;
 			} else {

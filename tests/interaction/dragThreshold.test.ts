@@ -1,4 +1,5 @@
 import {expect, type Page, test} from "@playwright/test";
+import {installLegacyEngineValues} from "../legacyEngineValues";
 
 // DragManager.dragThreshold (SS-10359): with a plane restriction and a drag
 // origin at the bottom of a tall object,
@@ -14,6 +15,7 @@ const TOP: Point = [0, -0.5, 3.5];
 
 const setUpScene = async (page: Page, dragThreshold: boolean) => {
 	await page.goto("test-cdn/index.html");
+	await installLegacyEngineValues(page);
 	await page.evaluate(async (dragThreshold) => {
 		const SDV = (<any>window).SDV;
 		const {DragManager, InteractionData, InteractionEngine} = (<any>window)
@@ -23,6 +25,10 @@ const setUpScene = async (page: Page, dragThreshold: boolean) => {
 			canvas: <HTMLCanvasElement>document.getElementById("canvas"),
 			id: "myViewport",
 			visibility: SDV.VISIBILITY_MODE.MANUAL,
+		});
+		(<any>window).__applyLegacyEngineValues(viewport, {
+			grid: true,
+			groundPlane: true,
 		});
 
 		const min = [-0.5, -0.5, 0];

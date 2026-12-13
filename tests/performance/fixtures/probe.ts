@@ -1,4 +1,5 @@
 import type {Page} from "@playwright/test";
+import {installLegacyEngineValues} from "../../legacyEngineValues";
 import {isSoftwareRenderer, SOFTWARE_BASELINES} from "../budgets/harness";
 import {installAecScene} from "./aecScene";
 import {COUNTER_INSTALLERS} from "./counters";
@@ -214,8 +215,11 @@ export function installProbe() {
 			viewport.shadows = false;
 			viewport.softShadows = false;
 		}
-		// No ground plane: the budgets measure the scene, not the helpers
-		viewport.groundPlaneVisibility = false;
+		// The engine values from before SS-10903, with the grid (the
+		// baselines include it) and no ground plane: the budgets measure
+		// the scene, not the helpers. Source: tests/legacyEngineValues.ts,
+		// installed by `openViewer`.
+		(window as any).__applyLegacyEngineValues(viewport, {grid: true});
 		const core = viewport.threeJsCoreObjects;
 		track(core.renderer, core.scene);
 		const gl = core.renderer.getContext();
@@ -857,6 +861,7 @@ export async function openViewer(
 	await page.waitForFunction(() => Boolean((window as any).SDV));
 	await assertRendererMatchesBaselineSet(page);
 	await page.evaluate(installAecScene);
+	await installLegacyEngineValues(page);
 	await page.evaluate(installProbe);
 	if (options.counters)
 		for (const install of COUNTER_INSTALLERS) await page.evaluate(install);

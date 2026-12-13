@@ -35,11 +35,11 @@ export class EnvironmentGeometryManager implements IManager {
 	// switched on and gets these values then. The defaults are those of the
 	// helper classes.
 	private _contactShadowBlur: number = 1.5;
-	private _contactShadowDarkness: number = 2.5;
+	private _contactShadowDarkness: number = 1.5;
 	private _contactShadowHeight: number = 0.25;
 	private _contactShadowOpacity: number = 1;
 	private _gridColor: Color = "#44444426";
-	private _groundPlaneColor: Color = "#d3d3d3ff";
+	private _groundPlaneColor: Color = "#636363ff";
 	private _groundPlaneShadowColor: Color = "#d3d3d3ff";
 
 	// #endregion Properties (9)
@@ -257,14 +257,18 @@ export class EnvironmentGeometryManager implements IManager {
 
 		this._initialized = true;
 		this._unsized.clear();
-		// The grid and the ground plane are shown by default. Without applied
-		// settings (no session settings mode) no setter ran: create them for
-		// the scene. The ground plane shadow and the contact shadow are off
-		// by default, so a setter already created them if they are on.
+		// Without applied settings no setter ran: create the helpers that
+		// the engine values show for the scene. The ground plane shadow is
+		// off by default, so a setter already created it if it is on.
 		if (!this._grid && this._renderingEngine.gridVisibility)
 			this.setGridVisible(true);
 		if (!this._groundPlane && this._renderingEngine.groundPlaneVisibility)
 			this.setGroundPlaneVisible(true);
+		if (
+			!this._contactShadow &&
+			this._renderingEngine.contactShadowVisibility
+		)
+			this.setContactShadowVisible(true);
 		const sceneExtents = vec3.distance(bb.min, bb.max);
 		const {divisions, gridExtents} =
 			this.evaluateGridMeasurements(sceneExtents);

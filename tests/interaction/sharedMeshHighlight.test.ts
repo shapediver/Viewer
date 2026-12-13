@@ -1,4 +1,5 @@
 import {expect, type Page, test} from "@playwright/test";
+import {installLegacyEngineValues} from "../legacyEngineValues";
 
 // One mesh used by three nodes (SS-10644): one GeometryData in three tree
 // nodes. Hovering the middle node highlights that node only, and HOVER_ON
@@ -6,6 +7,7 @@ import {expect, type Page, test} from "@playwright/test";
 
 const setUpScene = async (page: Page) => {
 	await page.goto("test-cdn/index.html");
+	await installLegacyEngineValues(page);
 	await page.evaluate(async () => {
 		const shift = (x: number) => [
 			1,
@@ -33,6 +35,10 @@ const setUpScene = async (page: Page) => {
 			canvas: <HTMLCanvasElement>document.getElementById("canvas"),
 			id: "myViewport",
 			visibility: SDV.VISIBILITY_MODE.MANUAL,
+		});
+		(<any>window).__applyLegacyEngineValues(viewport, {
+			grid: true,
+			groundPlane: true,
 		});
 
 		const positions = new Float32Array(24);

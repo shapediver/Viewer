@@ -30,9 +30,21 @@ type IRenderingSize = {width: number; height: number};
 
 /**
  * The largest drawing buffer of a viewport that no settings changed, in physical pixels.
- * Settings 7.2 store these values for models from before 7.2.
+ * The same as the default settings (SS-10903).
  */
 export const DEFAULT_MAXIMUM_RENDERING_SIZE: {
+	readonly desktop: Readonly<IRenderingSize>;
+	readonly mobile: Readonly<IRenderingSize>;
+} = {
+	desktop: {width: 2560, height: 1440},
+	mobile: {width: 1280, height: 720},
+};
+
+/**
+ * The largest drawing buffer of settings that have no maximum rendering size
+ * (saved before 7.2, not converted): the old engine default.
+ */
+export const LEGACY_MAXIMUM_RENDERING_SIZE: {
 	readonly desktop: Readonly<IRenderingSize>;
 	readonly mobile: Readonly<IRenderingSize>;
 } = {
@@ -624,7 +636,8 @@ export class SettingsManager implements IManager {
 			this._renderingEngine.accumulationMode;
 
 		// The engine holds the cap of this device only. The cap of the other
-		// device kind is the one last applied, else the engine default. Not the
+		// device kind is the one last applied (the old size for settings without
+		// one), else the engine default. Not the
 		// value in the target settings: getViewportSettings saves into new
 		// default settings, which carry the new-look size.
 		const renderingSize = settingsEngine.rendering;
@@ -765,20 +778,31 @@ export class SettingsManager implements IManager {
 				rendering.accumulationMode === "hdr" ? "hdr" : "display";
 
 			// Settings without a maximum rendering size (saved before 7.2 and not
-			// converted) leave the value of the engine alone.
+			// converted) get the old size: the engine default is larger. An
+			// invalid size leaves the current value alone.
 			const renderingSize = settingsEngine.rendering;
 			const isMobile = this._systemInfo.isMobile === true;
-			const maximumRenderingSize = toRenderingSize(
-				isMobile
-					? renderingSize.maximumRenderingSizeMobile
-					: renderingSize.maximumRenderingSize,
-			);
+			const ownValue = isMobile
+				? renderingSize.maximumRenderingSizeMobile
+				: renderingSize.maximumRenderingSize;
+			const otherValue = isMobile
+				? renderingSize.maximumRenderingSize
+				: renderingSize.maximumRenderingSizeMobile;
+			const legacyOwn = isMobile
+				? LEGACY_MAXIMUM_RENDERING_SIZE.mobile
+				: LEGACY_MAXIMUM_RENDERING_SIZE.desktop;
+			const legacyOther = isMobile
+				? LEGACY_MAXIMUM_RENDERING_SIZE.desktop
+				: LEGACY_MAXIMUM_RENDERING_SIZE.mobile;
+			const maximumRenderingSize =
+				ownValue === undefined || ownValue === null
+					? {...legacyOwn}
+					: toRenderingSize(ownValue);
 			// kept for saving: the engine only holds the value of this device
-			const otherDevice = toRenderingSize(
-				isMobile
-					? renderingSize.maximumRenderingSize
-					: renderingSize.maximumRenderingSizeMobile,
-			);
+			const otherDevice =
+				otherValue === undefined || otherValue === null
+					? {...legacyOther}
+					: toRenderingSize(otherValue);
 			if (otherDevice)
 				this._otherDeviceMaximumRenderingSize = otherDevice;
 			if (maximumRenderingSize)

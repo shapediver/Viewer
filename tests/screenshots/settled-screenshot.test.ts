@@ -1,4 +1,5 @@
 import {expect, test} from "@playwright/test";
+import {installLegacyEngineValues} from "../legacyEngineValues";
 
 /**
  * getScreenshot after the camera has settled. The drawing buffer is not
@@ -7,6 +8,7 @@ import {expect, test} from "@playwright/test";
  */
 test("settled camera screenshot still shows the model", async ({page}) => {
 	await page.goto("test-cdn/index.html");
+	await installLegacyEngineValues(page);
 	await page.waitForFunction(() => Boolean((window as any).SDV));
 
 	const shot = await page.evaluate(async () => {
@@ -15,6 +17,7 @@ test("settled camera screenshot still shows the model", async ({page}) => {
 			id: "settled-screenshot",
 			canvas: document.getElementById("canvas"),
 		});
+		(<any>window).__applyLegacyEngineValues(viewer);
 		viewer.shadows = false;
 		viewer.softShadows = false;
 		viewer.gridVisibility = false;

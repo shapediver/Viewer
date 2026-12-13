@@ -1,4 +1,5 @@
 import {expect, test, type Page} from "@playwright/test";
+import {installLegacyEngineValues} from "../../legacyEngineValues";
 import {installApi} from "../exact/harness";
 import {
 	HDR,
@@ -16,6 +17,7 @@ import {compare, Counters, UPDATE, writeBaseline} from "./harness";
  */
 async function collectEnvironmentMap(page: Page): Promise<Counters> {
 	await serveEnvironmentAssets(page);
+	await installLegacyEngineValues(page);
 	await page.evaluate(installApi);
 	await page.evaluate(() => (window as any).__perf.create());
 	await page.evaluate(installEnvironmentMapProbe);

@@ -1,4 +1,5 @@
 import {expect, type Page, test} from "@playwright/test";
+import {installLegacyEngineValues} from "../legacyEngineValues";
 
 // An object in front of an object with a rectangle transform (SS-10327, e.g.
 // the text on a banner), the text has an invisible mesh as its hover area:
@@ -16,6 +17,7 @@ const FRONT: Point = [0, 0, 1.2];
 
 const setUpScene = async (page: Page, preview: boolean) => {
 	await page.goto("test-cdn/index.html");
+	await installLegacyEngineValues(page);
 	await page.evaluate(async (preview) => {
 		const SDV = (<any>window).SDV;
 		const {
@@ -30,6 +32,10 @@ const setUpScene = async (page: Page, preview: boolean) => {
 			canvas: <HTMLCanvasElement>document.getElementById("canvas"),
 			id: "myViewport",
 			visibility: SDV.VISIBILITY_MODE.MANUAL,
+		});
+		(<any>window).__applyLegacyEngineValues(viewport, {
+			grid: true,
+			groundPlane: true,
 		});
 
 		const createBox = (

@@ -342,6 +342,8 @@ test.describe("SS-10619 .hdr decode", () => {
 				id: "perf2",
 				visibility: SDV.VISIBILITY_MODE.MANUAL,
 			});
+			// engine values from before SS-10903 (tests/legacyEngineValues.ts)
+			(window as any).__applyLegacyEngineValues(viewport);
 			perf.env.reset();
 			const result = await perf.env.load(url, -1, viewport);
 			return {result, counters: perf.env.read()};

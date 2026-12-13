@@ -1,4 +1,5 @@
 import {type Browser, expect, type Page, test} from "@playwright/test";
+import {installLegacyEngineValues} from "../legacyEngineValues";
 
 import {
 	ASSET_HOST,
@@ -109,6 +110,7 @@ const openPage = async (browser: Browser, delay: number) => {
 		}
 	});
 	await page.goto("test-cdn/index.html");
+	await installLegacyEngineValues(page);
 	return {page, served};
 };
 
@@ -129,6 +131,7 @@ const showScene = (
 			id: "myViewer",
 			visibility: SDV.VISIBILITY_MODE.MANUAL,
 		});
+		(<any>window).__applyLegacyEngineValues(viewer);
 		w.viewer = viewer;
 		viewer.clearColor = "#000000";
 		viewer.clearAlpha = 1;

@@ -439,10 +439,11 @@ async function createViewport(page: Page) {
 				id: "perf",
 				visibility: w.SDV.VISIBILITY_MODE.MANUAL,
 			});
-			// Except the ground plane: switched off before content, it is
-			// never created, so the snapshot counts leave it out (without
-			// a session it would be created on the first bounds).
-			viewport.groundPlaneVisibility = false;
+			// The engine values stay as they are, except the contact shadow:
+			// its plane is drawn in the one-go run but not yet in the
+			// sliced one, so the snapshots differ. Switching it off creates
+			// nothing.
+			viewport.contactShadowVisibility = false;
 			w.__viewport = viewport;
 		} finally {
 			delete (Object.prototype as any).perf;

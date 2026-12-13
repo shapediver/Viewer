@@ -1,5 +1,6 @@
 import {Browser, ConsoleMessage, Page, test as base} from "@playwright/test";
 import {Buffer} from "buffer";
+import {installLegacyEngineValues} from "../legacyEngineValues";
 
 /**
  * Shared scene of the rendering-option regression tests (SS-10503): one
@@ -351,6 +352,7 @@ const setUpScene = async (page: Page, options: SceneOptions) => {
 	});
 
 	await page.goto("test-cdn/index.html");
+	await installLegacyEngineValues(page);
 
 	await page.evaluate(
 		async ({sceneUrl, hdrUrl, metalRoughness}) => {
@@ -361,6 +363,7 @@ const setUpScene = async (page: Page, options: SceneOptions) => {
 				id: "myViewer",
 				branding: {backgroundColor: "#000000"},
 			});
+			(<any>window).__applyLegacyEngineValues(viewer);
 			viewer.clearColor = "#000000";
 			viewer.clearAlpha = 1;
 			viewer.beautyRenderDelay = 100;

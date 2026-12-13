@@ -10,7 +10,8 @@ import {
 	SettingsEngine,
 	ShapeDiverViewerViewportError,
 	StateEngine,
-	UuidGenerator} from "@shapediver/viewer.shared.services";
+	UuidGenerator,
+} from "@shapediver/viewer.shared.services";
 import {
 	type ISceneEvent,
 	type ISessionEvent,
@@ -18,7 +19,8 @@ import {
 	type IViewportSettingsSections,
 	TASK_TYPE,
 	type ViewportCreationDefinition,
-	VISIBILITY_MODE} from "@shapediver/viewer.shared.types";
+	VISIBILITY_MODE,
+} from "@shapediver/viewer.shared.types";
 import {type ICreationControlCenterViewport} from "../interfaces/ICreationControlCenterViewport";
 import {ViewportGlobalAccessObject} from "./ViewportGlobalAccessObject";
 
@@ -159,6 +161,23 @@ export class CreationControlCenterViewport implements ICreationControlCenterView
 			viewportEngine.start();
 
 			viewportEngine.cameraEngine.createDefaultCameras();
+
+			// A viewport without session settings looks like the default
+			// settings. They are applied once and not kept as the settings
+			// engine of the viewport (SS-10903).
+			if (properties.sessionSettingsMode === SESSION_SETTINGS_MODE.NONE)
+				await viewportEngine.applySettings(
+					{
+						ar: true,
+						scene: true,
+						camera: true,
+						light: true,
+						environment: true,
+						general: true,
+						postprocessing: true,
+					},
+					new SettingsEngine(),
+				);
 
 			if (
 				properties.sessionSettingsMode === SESSION_SETTINGS_MODE.MANUAL
