@@ -155,7 +155,7 @@ export const postProcessingSettingsSchema = z.object({
 	temporalAntiAliasingMobile: z.boolean(),
 });
 
-export const environmentSettingsSchemaV7_2 = environmentSettingsSchema.extend({
+export const environmentSettingsSchemaV8_0 = environmentSettingsSchema.extend({
 	mapPbrMode: z.enum(["legacy", "modern"]),
 	mapOrientation: z.enum(["legacy", "threejs"]),
 	mapAnalyticDfg: z.boolean(),
@@ -170,7 +170,7 @@ const renderingSizeSchema = z
 	})
 	.strict();
 
-export const renderingSettingsSchemaV7_2 = renderingSettingsSchema.extend({
+export const renderingSettingsSchemaV8_0 = renderingSettingsSchema.extend({
 	accumulationFrames: z.number().int().min(0),
 	accumulationFramesMobile: z.number().int().min(0),
 	accumulationMode: z.enum(["display", "hdr"]),
@@ -185,7 +185,7 @@ export const renderingSettingsSchemaV7_2 = renderingSettingsSchema.extend({
 	maximumRenderingSizeMobile: renderingSizeSchema,
 });
 
-export const materialSettingsSchemaV7_2 = materialSettingsSchema.extend({
+export const materialSettingsSchemaV8_0 = materialSettingsSchema.extend({
 	physicalGemDispersion: z.boolean(),
 	physicalGemFresnel: z.boolean(),
 	gemExitRefraction: z.enum(["legacy", "physical"]),
@@ -219,14 +219,14 @@ const schema = z
 		settings_version: z.string(),
 		ar: arSettingsSchema,
 		camera: cameraSettingsSchema,
-		environment: environmentSettingsSchemaV7_2,
+		environment: environmentSettingsSchemaV8_0,
 		environmentGeometry: environmentGeometrySettingsSchema,
 		general: generalSettingsSchema,
 		light: lightSettingsSchema,
 		postprocessing: postProcessingSettingsSchema,
-		rendering: renderingSettingsSchemaV7_2,
+		rendering: renderingSettingsSchemaV8_0,
 		session: sessionSettingsSchema,
-		material: materialSettingsSchemaV7_2,
+		material: materialSettingsSchemaV8_0,
 		configuration: configurationSettingsSchema,
 	})
 	.strict();

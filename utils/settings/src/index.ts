@@ -309,41 +309,41 @@ import {type ISettings as ISettingsV7_1} from "./versions/v7_1/ISettings";
 import {validate as validateV7_1} from "./versions/v7_1/Validator";
 
 import {
-	type IAmbientLightProperties as IAmbientLightPropertiesV7_2,
-	type IDirectionalLightProperties as IDirectionalLightPropertiesV7_2,
-	type IHemisphereLightProperties as IHemisphereLightPropertiesV7_2,
-	type ILightSceneSettings as ILightSceneSettingsV7_2,
-	type IPointLightProperties as IPointLightPropertiesV7_2,
-	type ISpotLightProperties as ISpotLightPropertiesV7_2,
+	type IAmbientLightProperties as IAmbientLightPropertiesV8_0,
+	type IDirectionalLightProperties as IDirectionalLightPropertiesV8_0,
+	type IHemisphereLightProperties as IHemisphereLightPropertiesV8_0,
+	type ILightSceneSettings as ILightSceneSettingsV8_0,
+	type IPointLightProperties as IPointLightPropertiesV8_0,
+	type ISpotLightProperties as ISpotLightPropertiesV8_0,
 } from "./versions/v3/ILightSceneSettings";
 import {
-	type ICameraControlsSettings as ICameraControlsSettingsV7_2,
-	type ICameraSettings as ICameraSettingsV7_2,
-	type IOrthographicCameraSettings as IOrthographicCameraSettingsV7_2,
-	type IPerspectiveCameraSettings as IPerspectiveCameraSettingsV7_2,
+	type ICameraControlsSettings as ICameraControlsSettingsV8_0,
+	type ICameraSettings as ICameraSettingsV8_0,
+	type IOrthographicCameraSettings as IOrthographicCameraSettingsV8_0,
+	type IPerspectiveCameraSettings as IPerspectiveCameraSettingsV8_0,
 } from "./versions/v7_1/ICameraSettings";
 import {
-	convertFromPrevious as convertFromPreviousV7_2,
-	convertToPrevious as convertToPreviousV7_2,
-} from "./versions/v7_2/Converter";
+	convertFromPrevious as convertFromPreviousV8_0,
+	convertToPrevious as convertToPreviousV8_0,
+} from "./versions/v8_0/Converter";
 import {
-	type IAmbientOcclusionMode as IAmbientOcclusionModeV7_2,
-	type IAmbientOcclusionSpecularOcclusion as IAmbientOcclusionSpecularOcclusionV7_2,
-	type IBloomEffectDefinition as IBloomEffectDefinitionV7_2,
-	type IHBAOEffectDefinition as IHBAOEffectDefinitionV7_2,
-	type IPostProcessingEffectsArray as IPostProcessingEffectsArrayV7_2,
-	type ISSAOEffectDefinition as ISSAOEffectDefinitionV7_2,
-} from "./versions/v7_2/IPostProcessingEffectSettings";
+	type IAmbientOcclusionMode as IAmbientOcclusionModeV8_0,
+	type IAmbientOcclusionSpecularOcclusion as IAmbientOcclusionSpecularOcclusionV8_0,
+	type IBloomEffectDefinition as IBloomEffectDefinitionV8_0,
+	type IHBAOEffectDefinition as IHBAOEffectDefinitionV8_0,
+	type IPostProcessingEffectsArray as IPostProcessingEffectsArrayV8_0,
+	type ISSAOEffectDefinition as ISSAOEffectDefinitionV8_0,
+} from "./versions/v8_0/IPostProcessingEffectSettings";
 import {
-	type IAccumulationMode as IAccumulationModeV7_2,
-	type IEnvironmentMapFiltering as IEnvironmentMapFilteringV7_2,
-	type IEnvironmentMapOrientation as IEnvironmentMapOrientationV7_2,
-	type IEnvironmentMapPbrMode as IEnvironmentMapPbrModeV7_2,
-	type IGemNormalMapResolution as IGemNormalMapResolutionV7_2,
-	type IGemTracing as IGemTracingV7_2,
-	type ISettings as ISettingsV7_2,
-} from "./versions/v7_2/ISettings";
-import {validate as validateV7_2} from "./versions/v7_2/Validator";
+	type IAccumulationMode as IAccumulationModeV8_0,
+	type IEnvironmentMapFiltering as IEnvironmentMapFilteringV8_0,
+	type IEnvironmentMapOrientation as IEnvironmentMapOrientationV8_0,
+	type IEnvironmentMapPbrMode as IEnvironmentMapPbrModeV8_0,
+	type IGemNormalMapResolution as IGemNormalMapResolutionV8_0,
+	type IGemTracing as IGemTracingV8_0,
+	type ISettings as ISettingsV8_0,
+} from "./versions/v8_0/ISettings";
+import {validate as validateV8_0} from "./versions/v8_0/Validator";
 
 export {
 	DefaultsV1,
@@ -371,14 +371,14 @@ export type {
 	IAmbientLightPropertiesV6_2,
 	IAmbientLightPropertiesV7,
 	IAmbientLightPropertiesV7_1,
-	IAmbientLightPropertiesV7_2,
+	IAmbientLightPropertiesV8_0,
 	ICameraControlsSettingsV5,
 	ICameraControlsSettingsV6,
 	ICameraControlsSettingsV6_1,
 	ICameraControlsSettingsV6_2,
 	ICameraControlsSettingsV7,
 	ICameraControlsSettingsV7_1,
-	ICameraControlsSettingsV7_2,
+	ICameraControlsSettingsV8_0,
 	ICameraSettingsV3,
 	ICameraSettingsV3_1,
 	ICameraSettingsV3_2,
@@ -392,7 +392,7 @@ export type {
 	ICameraSettingsV6_2,
 	ICameraSettingsV7,
 	ICameraSettingsV7_1,
-	ICameraSettingsV7_2,
+	ICameraSettingsV8_0,
 	IDirectionalLightPropertiesV3,
 	IDirectionalLightPropertiesV3_1,
 	IDirectionalLightPropertiesV3_2,
@@ -406,7 +406,7 @@ export type {
 	IDirectionalLightPropertiesV6_2,
 	IDirectionalLightPropertiesV7,
 	IDirectionalLightPropertiesV7_1,
-	IDirectionalLightPropertiesV7_2,
+	IDirectionalLightPropertiesV8_0,
 	IHemisphereLightPropertiesV3,
 	IHemisphereLightPropertiesV3_1,
 	IHemisphereLightPropertiesV3_2,
@@ -420,7 +420,7 @@ export type {
 	IHemisphereLightPropertiesV6_2,
 	IHemisphereLightPropertiesV7,
 	IHemisphereLightPropertiesV7_1,
-	IHemisphereLightPropertiesV7_2,
+	IHemisphereLightPropertiesV8_0,
 	ILightSceneSettingsV3,
 	ILightSceneSettingsV3_1,
 	ILightSceneSettingsV3_2,
@@ -434,7 +434,7 @@ export type {
 	ILightSceneSettingsV6_2,
 	ILightSceneSettingsV7,
 	ILightSceneSettingsV7_1,
-	ILightSceneSettingsV7_2,
+	ILightSceneSettingsV8_0,
 	IOrbitControlsSettingsV3,
 	IOrbitControlsSettingsV3_1,
 	IOrbitControlsSettingsV3_2,
@@ -455,7 +455,7 @@ export type {
 	IOrthographicCameraSettingsV6_2,
 	IOrthographicCameraSettingsV7,
 	IOrthographicCameraSettingsV7_1,
-	IOrthographicCameraSettingsV7_2,
+	IOrthographicCameraSettingsV8_0,
 	IOrthographicControlsSettingsV3,
 	IOrthographicControlsSettingsV3_1,
 	IOrthographicControlsSettingsV3_2,
@@ -476,7 +476,7 @@ export type {
 	IPerspectiveCameraSettingsV6_2,
 	IPerspectiveCameraSettingsV7,
 	IPerspectiveCameraSettingsV7_1,
-	IPerspectiveCameraSettingsV7_2,
+	IPerspectiveCameraSettingsV8_0,
 	IPointLightPropertiesV3,
 	IPointLightPropertiesV3_1,
 	IPointLightPropertiesV3_2,
@@ -490,7 +490,7 @@ export type {
 	IPointLightPropertiesV6_2,
 	IPointLightPropertiesV7,
 	IPointLightPropertiesV7_1,
-	IPointLightPropertiesV7_2,
+	IPointLightPropertiesV8_0,
 	IPostProcessingEffectsArrayV4_0,
 	IPostProcessingEffectsArrayV4_1,
 	IPostProcessingEffectsArrayV5,
@@ -499,7 +499,7 @@ export type {
 	IPostProcessingEffectsArrayV6_2,
 	IPostProcessingEffectsArrayV7,
 	IPostProcessingEffectsArrayV7_1,
-	IPostProcessingEffectsArrayV7_2,
+	IPostProcessingEffectsArrayV8_0,
 	ISettingsV1,
 	ISettingsV2,
 	ISettingsV3,
@@ -515,7 +515,7 @@ export type {
 	ISettingsV6_2,
 	ISettingsV7,
 	ISettingsV7_1,
-	ISettingsV7_2,
+	ISettingsV8_0,
 	ISpotLightPropertiesV3,
 	ISpotLightPropertiesV3_1,
 	ISpotLightPropertiesV3_2,
@@ -529,33 +529,33 @@ export type {
 	ISpotLightPropertiesV6_2,
 	ISpotLightPropertiesV7,
 	ISpotLightPropertiesV7_1,
-	ISpotLightPropertiesV7_2,
+	ISpotLightPropertiesV8_0,
 };
 // this changes every version
 export type {
-	IAccumulationModeV7_2 as IAccumulationMode,
-	IAmbientLightPropertiesV7_2 as IAmbientLightProperties,
-	IAmbientOcclusionModeV7_2 as IAmbientOcclusionMode,
-	IAmbientOcclusionSpecularOcclusionV7_2 as IAmbientOcclusionSpecularOcclusion,
-	IBloomEffectDefinitionV7_2 as IBloomEffectDefinition,
-	ICameraControlsSettingsV7_2 as ICameraControlsSettings,
-	ICameraSettingsV7_2 as ICameraSettings,
-	IDirectionalLightPropertiesV7_2 as IDirectionalLightProperties,
-	IEnvironmentMapFilteringV7_2 as IEnvironmentMapFiltering,
-	IEnvironmentMapOrientationV7_2 as IEnvironmentMapOrientation,
-	IEnvironmentMapPbrModeV7_2 as IEnvironmentMapPbrMode,
-	IGemNormalMapResolutionV7_2 as IGemNormalMapResolution,
-	IGemTracingV7_2 as IGemTracing,
-	IHBAOEffectDefinitionV7_2 as IHBAOEffectDefinition,
-	IHemisphereLightPropertiesV7_2 as IHemisphereLightProperties,
-	ILightSceneSettingsV7_2 as ILightSceneSettings,
-	IOrthographicCameraSettingsV7_2 as IOrthographicCameraSettings,
-	IPerspectiveCameraSettingsV7_2 as IPerspectiveCameraSettings,
-	IPointLightPropertiesV7_2 as IPointLightProperties,
-	IPostProcessingEffectsArrayV7_2 as IPostProcessingEffectsArray,
-	ISettingsV7_2 as ISettings,
-	ISpotLightPropertiesV7_2 as ISpotLightProperties,
-	ISSAOEffectDefinitionV7_2 as ISSAOEffectDefinition,
+	IAccumulationModeV8_0 as IAccumulationMode,
+	IAmbientLightPropertiesV8_0 as IAmbientLightProperties,
+	IAmbientOcclusionModeV8_0 as IAmbientOcclusionMode,
+	IAmbientOcclusionSpecularOcclusionV8_0 as IAmbientOcclusionSpecularOcclusion,
+	IBloomEffectDefinitionV8_0 as IBloomEffectDefinition,
+	ICameraControlsSettingsV8_0 as ICameraControlsSettings,
+	ICameraSettingsV8_0 as ICameraSettings,
+	IDirectionalLightPropertiesV8_0 as IDirectionalLightProperties,
+	IEnvironmentMapFilteringV8_0 as IEnvironmentMapFiltering,
+	IEnvironmentMapOrientationV8_0 as IEnvironmentMapOrientation,
+	IEnvironmentMapPbrModeV8_0 as IEnvironmentMapPbrMode,
+	IGemNormalMapResolutionV8_0 as IGemNormalMapResolution,
+	IGemTracingV8_0 as IGemTracing,
+	IHBAOEffectDefinitionV8_0 as IHBAOEffectDefinition,
+	IHemisphereLightPropertiesV8_0 as IHemisphereLightProperties,
+	ILightSceneSettingsV8_0 as ILightSceneSettings,
+	IOrthographicCameraSettingsV8_0 as IOrthographicCameraSettings,
+	IPerspectiveCameraSettingsV8_0 as IPerspectiveCameraSettings,
+	IPointLightPropertiesV8_0 as IPointLightProperties,
+	IPostProcessingEffectsArrayV8_0 as IPostProcessingEffectsArray,
+	ISettingsV8_0 as ISettings,
+	ISpotLightPropertiesV8_0 as ISpotLightProperties,
+	ISSAOEffectDefinitionV8_0 as ISSAOEffectDefinition,
 };
 
 export type versions =
@@ -574,7 +574,7 @@ export type versions =
 	| "6.2"
 	| "7.0"
 	| "7.1"
-	| "7.2";
+	| "8.0";
 export const previousVersion: versions[] = [
 	"1.0",
 	"2.0",
@@ -701,10 +701,10 @@ settingsUtilities.push({
 	validate: validateV7_1,
 });
 settingsUtilities.push({
-	version: "7.2",
-	convertToPrevious: convertToPreviousV7_2,
-	convertFromPrevious: convertFromPreviousV7_2,
-	validate: validateV7_2,
+	version: "8.0",
+	convertToPrevious: convertToPreviousV8_0,
+	convertFromPrevious: convertFromPreviousV8_0,
+	validate: validateV8_0,
 });
 
 /**
@@ -821,9 +821,13 @@ export const evaluateSettingsVersion = (viewerVersion?: string): versions => {
 			.filter(Boolean)
 			.map((match) => parseInt(match!));
 
-		if (upgradeVersions[1] >= 3 && upgradeVersions[2] >= 24) {
-			// starting from 3.3.24.0 (viewer 3.24)
-			return "7.2";
+		if (
+			upgradeVersions[1] >= 3 &&
+			(upgradeVersions[2] > 24 ||
+				(upgradeVersions[2] === 24 && (upgradeVersions[3] ?? 0) >= 1))
+		) {
+			// starting from 3.3.24.1 (viewer 3.24.1); viewer 3.24.0 stays on 7.1
+			return "8.0";
 		} else if (upgradeVersions[1] >= 3 && upgradeVersions[2] >= 16) {
 			// starting from 3.3.16.0
 			return "7.1";
@@ -870,4 +874,4 @@ export const evaluateSettingsVersion = (viewerVersion?: string): versions => {
 	return "1.0";
 };
 
-export const latestVersion = "7.2";
+export const latestVersion = "8.0";

@@ -2,7 +2,7 @@ import {
 	convert,
 	DefaultsV5,
 	ISettingsV7_1,
-	ISettingsV7_2,
+	ISettingsV8_0,
 	latestVersion,
 	validate,
 } from "../src";
@@ -17,8 +17,8 @@ const createSettingsV7_1 = (): ISettingsV7_1 => {
 	return settings;
 };
 
-const createSettingsV7_2 = (): ISettingsV7_2 => {
-	const settings = <ISettingsV7_2>convert(createSettingsV7_1(), "7.2");
+const createSettingsV8_0 = (): ISettingsV8_0 => {
+	const settings = <ISettingsV8_0>convert(createSettingsV7_1(), "8.0");
 	settings.postprocessing.effects = [
 		{
 			type: "hbao",
@@ -47,14 +47,14 @@ const createSettingsV7_2 = (): ISettingsV7_2 => {
 	return settings;
 };
 
-describe("settings V7.2", () => {
-	it("latest version is 7.2", () => {
-		expect(latestVersion).toBe("7.2");
+describe("settings V8.0", () => {
+	it("latest version is 8.0", () => {
+		expect(latestVersion).toBe("8.0");
 	});
 
 	it("validate - HBAO and SSAO mode", () => {
-		const settings = createSettingsV7_2();
-		expect(() => validate(settings, "7.2")).not.toThrow();
+		const settings = createSettingsV8_0();
+		expect(() => validate(settings, "8.0")).not.toThrow();
 		expect(settings.postprocessing.effects[0].properties).toMatchObject({
 			mode: "shading",
 		});
@@ -64,44 +64,44 @@ describe("settings V7.2", () => {
 	});
 
 	it("validate - mode is optional", () => {
-		const settings = createSettingsV7_2();
+		const settings = createSettingsV8_0();
 		settings.postprocessing.effects = [
 			{type: "hbao"},
 			{type: "ssao", properties: {intensity: 1, excludeGems: false}},
 		];
-		expect(() => validate(settings, "7.2")).not.toThrow();
+		expect(() => validate(settings, "8.0")).not.toThrow();
 	});
 
 	it("validate - bloom without properties is valid", () => {
-		const settings = createSettingsV7_2();
+		const settings = createSettingsV8_0();
 		settings.postprocessing.effects = [{type: "bloom"}];
-		expect(() => validate(settings, "7.2")).not.toThrow();
+		expect(() => validate(settings, "8.0")).not.toThrow();
 	});
 
 	it("validate - bloom mipmapBlur is optional", () => {
-		const settings = createSettingsV7_2();
+		const settings = createSettingsV8_0();
 		settings.postprocessing.effects = [
 			{
 				type: "bloom",
 				properties: {backgroundBloom: false, highlightsOnly: true},
 			},
 		];
-		expect(() => validate(settings, "7.2")).not.toThrow();
+		expect(() => validate(settings, "8.0")).not.toThrow();
 	});
 
 	it("validate - bloom highlightLimit is an optional number", () => {
-		const settings = createSettingsV7_2();
-		expect(() => validate(settings, "7.2")).not.toThrow();
+		const settings = createSettingsV8_0();
+		expect(() => validate(settings, "8.0")).not.toThrow();
 		(settings.postprocessing.effects[2].properties as any).highlightLimit =
 			1;
-		expect(() => validate(settings, "7.2")).not.toThrow();
+		expect(() => validate(settings, "8.0")).not.toThrow();
 		(settings.postprocessing.effects[2].properties as any).highlightLimit =
 			"1";
-		expect(() => validate(settings, "7.2")).toThrow();
+		expect(() => validate(settings, "8.0")).toThrow();
 	});
 
-	it("convert 7.2 -> 7.1 -> 7.2 handles the bloom highlightLimit", () => {
-		const settings = createSettingsV7_2();
+	it("convert 8.0 -> 7.1 -> 8.0 handles the bloom highlightLimit", () => {
+		const settings = createSettingsV8_0();
 		(settings.postprocessing.effects[2].properties as any).highlightLimit =
 			1;
 
@@ -112,28 +112,28 @@ describe("settings V7.2", () => {
 
 		// settings saved by the Viewer with a 7.1 label keep the value
 		(older.postprocessing.effects[2].properties as any).highlightLimit = 1;
-		const newer = <ISettingsV7_2>convert(older, "7.2");
+		const newer = <ISettingsV8_0>convert(older, "8.0");
 		expect(newer.postprocessing.effects[2].properties).toMatchObject({
 			highlightLimit: 1,
 		});
-		expect(() => validate(newer, "7.2")).not.toThrow();
+		expect(() => validate(newer, "8.0")).not.toThrow();
 	});
 
 	it("validate - bloom filter is an optional mipmap | dualFilter", () => {
-		const settings = createSettingsV7_2();
-		expect(() => validate(settings, "7.2")).not.toThrow();
+		const settings = createSettingsV8_0();
+		expect(() => validate(settings, "8.0")).not.toThrow();
 		for (const filter of ["mipmap", "dualFilter"]) {
 			(settings.postprocessing.effects[2].properties as any).filter =
 				filter;
-			expect(() => validate(settings, "7.2")).not.toThrow();
+			expect(() => validate(settings, "8.0")).not.toThrow();
 		}
 		(settings.postprocessing.effects[2].properties as any).filter =
 			"additive";
-		expect(() => validate(settings, "7.2")).toThrow();
+		expect(() => validate(settings, "8.0")).toThrow();
 	});
 
-	it("convert 7.2 -> 7.1 -> 7.2 handles the bloom filter", () => {
-		const settings = createSettingsV7_2();
+	it("convert 8.0 -> 7.1 -> 8.0 handles the bloom filter", () => {
+		const settings = createSettingsV8_0();
 		(settings.postprocessing.effects[2].properties as any).filter =
 			"dualFilter";
 
@@ -145,68 +145,68 @@ describe("settings V7.2", () => {
 		// settings saved by the Viewer with a 7.1 label keep the value
 		(older.postprocessing.effects[2].properties as any).filter =
 			"dualFilter";
-		const newer = <ISettingsV7_2>convert(older, "7.2");
+		const newer = <ISettingsV8_0>convert(older, "8.0");
 		expect(newer.postprocessing.effects[2].properties).toMatchObject({
 			filter: "dualFilter",
 		});
-		expect(() => validate(newer, "7.2")).not.toThrow();
+		expect(() => validate(newer, "8.0")).not.toThrow();
 	});
 
 	it("validate - renderScaleFilter accepts bilinear, bicubic and sharp", () => {
 		for (const filter of ["bilinear", "bicubic", "sharp"] as const) {
-			const settings = createSettingsV7_2();
+			const settings = createSettingsV8_0();
 			settings.rendering.renderScaleFilter = filter;
-			expect(() => validate(settings, "7.2")).not.toThrow();
+			expect(() => validate(settings, "8.0")).not.toThrow();
 		}
-		const settings = createSettingsV7_2();
+		const settings = createSettingsV8_0();
 		(settings.rendering as any).renderScaleFilter = "lanczos";
-		expect(() => validate(settings, "7.2")).toThrow();
+		expect(() => validate(settings, "8.0")).toThrow();
 	});
 
 	it("validate - gemEnvironmentMap accepts null, a string and a string array", () => {
 		for (const value of [null, "studio", ["a", "b", "c", "d", "e", "f"]]) {
-			const settings = createSettingsV7_2();
+			const settings = createSettingsV8_0();
 			settings.material.gemEnvironmentMap = value;
-			expect(() => validate(settings, "7.2")).not.toThrow();
+			expect(() => validate(settings, "8.0")).not.toThrow();
 		}
 	});
 
 	it("validate - invalid HBAO mode fails", () => {
-		const settings = createSettingsV7_2();
+		const settings = createSettingsV8_0();
 		(settings.postprocessing.effects[0].properties as any).mode = "invalid";
-		expect(() => validate(settings, "7.2")).toThrow();
+		expect(() => validate(settings, "8.0")).toThrow();
 	});
 
 	it("validate - AO specularOcclusion", () => {
-		const settings = createSettingsV7_2();
+		const settings = createSettingsV8_0();
 		(
 			settings.postprocessing.effects[1].properties as any
 		).specularOcclusion = "physical";
-		expect(() => validate(settings, "7.2")).not.toThrow();
+		expect(() => validate(settings, "8.0")).not.toThrow();
 		(
 			settings.postprocessing.effects[0].properties as any
 		).specularOcclusion = "invalid";
-		expect(() => validate(settings, "7.2")).toThrow();
+		expect(() => validate(settings, "8.0")).toThrow();
 	});
 
 	it("validate - SSAO algorithm", () => {
-		const settings = createSettingsV7_2();
+		const settings = createSettingsV8_0();
 		(settings.postprocessing.effects[1].properties as any).algorithm =
 			"sao";
-		expect(() => validate(settings, "7.2")).not.toThrow();
+		expect(() => validate(settings, "8.0")).not.toThrow();
 		(settings.postprocessing.effects[1].properties as any).algorithm =
 			"invalid";
-		expect(() => validate(settings, "7.2")).toThrow();
+		expect(() => validate(settings, "8.0")).toThrow();
 	});
 
 	it("validate - invalid SSAO mode fails", () => {
-		const settings = createSettingsV7_2();
+		const settings = createSettingsV8_0();
 		(settings.postprocessing.effects[1].properties as any).mode = 1;
-		expect(() => validate(settings, "7.2")).toThrow();
+		expect(() => validate(settings, "8.0")).toThrow();
 	});
 
 	it("validate - missing new options fail", () => {
-		const missing: ((s: ISettingsV7_2) => void)[] = [
+		const missing: ((s: ISettingsV8_0) => void)[] = [
 			(s) => delete (s.postprocessing as any).hdr,
 			(s) => delete (s.postprocessing as any).antiAliasingOnAccumulation,
 			(s) => delete (s.postprocessing as any).temporalAntiAliasing,
@@ -257,14 +257,14 @@ describe("settings V7.2", () => {
 					.highlightsOnly,
 		];
 		missing.forEach((remove) => {
-			const settings = createSettingsV7_2();
+			const settings = createSettingsV8_0();
 			remove(settings);
-			expect(() => validate(settings, "7.2")).toThrow();
+			expect(() => validate(settings, "8.0")).toThrow();
 		});
 	});
 
 	it("validate - wrong types of new options fail", () => {
-		const wrong: ((s: ISettingsV7_2) => void)[] = [
+		const wrong: ((s: ISettingsV8_0) => void)[] = [
 			(s) => ((s.postprocessing as any).hdr = "true"),
 			(s) =>
 				((s.postprocessing as any).antiAliasingOnAccumulation = "true"),
@@ -349,28 +349,31 @@ describe("settings V7.2", () => {
 				).highlightsOnly = 0),
 		];
 		wrong.forEach((change) => {
-			const settings = createSettingsV7_2();
+			const settings = createSettingsV8_0();
 			change(settings);
-			expect(() => validate(settings, "7.2")).toThrow();
+			expect(() => validate(settings, "8.0")).toThrow();
 		});
 	});
 
-	it("convert 7.1 -> 7.2 writes the old look", () => {
+	it("convert 7.1 -> 8.0 writes the new look, except gems, AO, orientation, averaging and size", () => {
 		const settingsV7_1 = createSettingsV7_1();
 		const before = JSON.stringify(settingsV7_1);
 
-		const converted = <ISettingsV7_2>convert(settingsV7_1, "7.2");
+		const converted = <ISettingsV8_0>convert(settingsV7_1, "8.0");
 
-		expect(converted.settings_version).toBe("7.2");
-		expect(converted.postprocessing.hdr).toBe(false);
-		expect(converted.postprocessing.antiAliasingOnAccumulation).toBe(true);
-		expect(converted.postprocessing.temporalAntiAliasing).toBe(false);
+		expect(converted.settings_version).toBe("8.0");
+		expect(converted.postprocessing.hdr).toBe(true);
+		expect(converted.postprocessing.antiAliasingOnAccumulation).toBe(false);
+		expect(converted.postprocessing.temporalAntiAliasing).toBe(true);
 		expect(converted.postprocessing.temporalAntiAliasingMobile).toBe(false);
-		expect(converted.environment.mapPbrMode).toBe("legacy");
+		expect(converted.postprocessing.antiAliasingTechniqueMobile).toBe(
+			"smaa",
+		);
+		expect(converted.environment.mapPbrMode).toBe("modern");
 		expect(converted.environment.mapOrientation).toBe("legacy");
-		expect(converted.environment.mapAnalyticDfg).toBe(false);
-		expect(converted.environment.mapFiltering).toBe("ggx");
-		expect(converted.environment.mapSquaredRoughnessBend).toBe(false);
+		expect(converted.environment.mapAnalyticDfg).toBe(true);
+		expect(converted.environment.mapFiltering).toBe("gaussian");
+		expect(converted.environment.mapSquaredRoughnessBend).toBe(true);
 		expect(converted.material.physicalGemDispersion).toBe(false);
 		expect(converted.material.physicalGemFresnel).toBe(false);
 		expect(converted.material.gemExitRefraction).toBe("legacy");
@@ -391,16 +394,16 @@ describe("settings V7.2", () => {
 		expect(converted.material.gemClampColor).toBe(true);
 		expect(converted.material.gemTracing).toBe("sphere");
 		expect(converted.material.gemNormalMapResolution).toBe(1024);
-		expect(converted.rendering.accumulationFrames).toBe(0);
-		expect(converted.rendering.accumulationFramesMobile).toBe(0);
+		expect(converted.rendering.accumulationFrames).toBe(32);
+		expect(converted.rendering.accumulationFramesMobile).toBe(8);
 		expect(converted.rendering.accumulationMode).toBe("display");
 		expect(converted.rendering.ambientOcclusionWhileMoving).toBe(true);
 		expect(converted.rendering.softShadowsWhileMoving).toBe(true);
 		expect(converted.rendering.shadowFilter).toBe("smooth");
-		expect(converted.rendering.renderScaleWhileMoving).toBe(1);
-		expect(converted.rendering.renderScaleFilter).toBe("bilinear");
-		expect(converted.rendering.renderScaleWhileMovingMin).toBe(1);
-		expect(converted.rendering.settleReflectionsOverFrames).toBe(false);
+		expect(converted.rendering.renderScaleWhileMoving).toBe(0.85);
+		expect(converted.rendering.renderScaleFilter).toBe("bicubic");
+		expect(converted.rendering.renderScaleWhileMovingMin).toBe(0.7);
+		expect(converted.rendering.settleReflectionsOverFrames).toBe(true);
 		expect(converted.rendering.maximumRenderingSize).toStrictEqual({
 			width: 1920,
 			height: 1080,
@@ -420,17 +423,18 @@ describe("settings V7.2", () => {
 				properties: {
 					intensity: 1,
 					mipmapBlur: true,
-					backgroundBloom: true,
-					highlightsOnly: false,
+					backgroundBloom: false,
+					highlightsOnly: true,
+					filter: "dualFilter",
 				},
 			},
 		]);
-		expect(() => validate(converted, "7.2")).not.toThrow();
+		expect(() => validate(converted, "8.0")).not.toThrow();
 		// the input must not be changed
 		expect(JSON.stringify(settingsV7_1)).toBe(before);
 	});
 
-	it("convert 7.1 -> 7.2 keeps values the 7.1 object already carries", () => {
+	it("convert 7.1 -> 8.0 keeps values the 7.1 object already carries", () => {
 		const settingsV7_1: any = createSettingsV7_1();
 		settingsV7_1.postprocessing.hdr = true;
 		settingsV7_1.postprocessing.antiAliasingOnAccumulation = false;
@@ -494,7 +498,7 @@ describe("settings V7.2", () => {
 		];
 		const before = JSON.stringify(settingsV7_1);
 
-		const converted = <ISettingsV7_2>convert(settingsV7_1, "7.2");
+		const converted = <ISettingsV8_0>convert(settingsV7_1, "8.0");
 
 		expect(converted.postprocessing.hdr).toBe(true);
 		expect(converted.postprocessing.antiAliasingOnAccumulation).toBe(false);
@@ -553,14 +557,15 @@ describe("settings V7.2", () => {
 					mipmapBlur: true,
 					backgroundBloom: false,
 					highlightsOnly: true,
+					filter: "dualFilter",
 				},
 			},
 		]);
-		expect(() => validate(converted, "7.2")).not.toThrow();
+		expect(() => validate(converted, "8.0")).not.toThrow();
 		expect(JSON.stringify(settingsV7_1)).toBe(before);
 	});
 
-	it("convert 7.1 -> 7.2 leaves effects without properties alone", () => {
+	it("convert 7.1 -> 8.0 gives a bloom without properties the new style and leaves other effects alone", () => {
 		const settingsV7_1 = createSettingsV7_1();
 		settingsV7_1.postprocessing.effects = [
 			{type: "bloom"},
@@ -570,20 +575,30 @@ describe("settings V7.2", () => {
 		];
 		const before = JSON.stringify(settingsV7_1);
 
-		const converted = <ISettingsV7_2>convert(settingsV7_1, "7.2");
+		const converted = <ISettingsV8_0>convert(settingsV7_1, "8.0");
 
-		expect(converted.postprocessing.effects).toStrictEqual(
-			settingsV7_1.postprocessing.effects,
-		);
-		expect(() => validate(converted, "7.2")).not.toThrow();
+		expect(converted.postprocessing.effects).toStrictEqual([
+			{
+				type: "bloom",
+				properties: {
+					backgroundBloom: false,
+					highlightsOnly: true,
+					filter: "dualFilter",
+				},
+			},
+			{type: "hbao"},
+			{type: "ssao"},
+			{type: "vignette", properties: {offset: 0.5}},
+		]);
+		expect(() => validate(converted, "8.0")).not.toThrow();
 		expect(JSON.stringify(settingsV7_1)).toBe(before);
 	});
 
-	it("convert 7.2 -> 7.1 drops the new options", () => {
-		const settingsV7_2 = createSettingsV7_2();
-		const before = JSON.stringify(settingsV7_2);
+	it("convert 8.0 -> 7.1 drops the new options", () => {
+		const settingsV8_0 = createSettingsV8_0();
+		const before = JSON.stringify(settingsV8_0);
 
-		const converted = <ISettingsV7_1>convert(settingsV7_2, "7.1");
+		const converted = <ISettingsV7_1>convert(settingsV8_0, "7.1");
 
 		expect(converted.settings_version).toBe("7.1");
 		expect(converted.postprocessing.effects).toStrictEqual([
@@ -657,14 +672,14 @@ describe("settings V7.2", () => {
 		);
 		expect(() => validate(converted, "7.1")).not.toThrow();
 		// the input must not be changed
-		expect(JSON.stringify(settingsV7_2)).toBe(before);
-		expect(settingsV7_2.postprocessing.effects[0].properties).toMatchObject(
+		expect(JSON.stringify(settingsV8_0)).toBe(before);
+		expect(settingsV8_0.postprocessing.effects[0].properties).toMatchObject(
 			{mode: "shading", excludeGems: true},
 		);
 	});
 
 	it("validate - SSR effect", () => {
-		const settings = createSettingsV7_2();
+		const settings = createSettingsV8_0();
 		settings.postprocessing.effects.push(
 			{type: "ssr"},
 			{
@@ -685,7 +700,7 @@ describe("settings V7.2", () => {
 			{type: "ssr", properties: {tracer: "view"}},
 			{type: "ssr", properties: {tracer: "screen"}},
 		);
-		expect(() => validate(settings, "7.2")).not.toThrow();
+		expect(() => validate(settings, "8.0")).not.toThrow();
 	});
 
 	it("validate - invalid SSR properties fail", () => {
@@ -701,23 +716,23 @@ describe("settings V7.2", () => {
 			{unknownProperty: 1},
 		];
 		for (const properties of invalid) {
-			const settings = createSettingsV7_2();
+			const settings = createSettingsV8_0();
 			settings.postprocessing.effects.push({
 				type: "ssr",
 				properties: properties as {steps?: number},
 			});
-			expect(() => validate(settings, "7.2")).toThrow();
+			expect(() => validate(settings, "8.0")).toThrow();
 		}
 	});
 
-	it("convert 7.2 -> 7.1 drops the SSR effect", () => {
-		const settingsV7_2 = createSettingsV7_2();
-		settingsV7_2.postprocessing.effects.splice(1, 0, {
+	it("convert 8.0 -> 7.1 drops the SSR effect", () => {
+		const settingsV8_0 = createSettingsV8_0();
+		settingsV8_0.postprocessing.effects.splice(1, 0, {
 			type: "ssr",
 			properties: {intensity: 0.5},
 		});
 
-		const converted = <ISettingsV7_1>convert(settingsV7_2, "7.1");
+		const converted = <ISettingsV7_1>convert(settingsV8_0, "7.1");
 
 		expect(converted.postprocessing.effects.map((e) => e.type)).toEqual([
 			"hbao",
@@ -725,12 +740,12 @@ describe("settings V7.2", () => {
 			"bloom",
 		]);
 		expect(() => validate(converted, "7.1")).not.toThrow();
-		expect(settingsV7_2.postprocessing.effects[1].type).toBe("ssr");
+		expect(settingsV8_0.postprocessing.effects[1].type).toBe("ssr");
 	});
 
-	it("convert 7.2 -> 7.1 fills mipmapBlur of bloom", () => {
-		const settingsV7_2 = createSettingsV7_2();
-		settingsV7_2.postprocessing.effects = [
+	it("convert 8.0 -> 7.1 fills mipmapBlur of bloom", () => {
+		const settingsV8_0 = createSettingsV8_0();
+		settingsV8_0.postprocessing.effects = [
 			{
 				type: "bloom",
 				properties: {
@@ -741,10 +756,10 @@ describe("settings V7.2", () => {
 				},
 			},
 		];
-		const settingsV7_2Json = <ISettingsV7_2>(
-			JSON.parse(JSON.stringify(settingsV7_2))
+		const settingsV7_2Json = <ISettingsV8_0>(
+			JSON.parse(JSON.stringify(settingsV8_0))
 		);
-		expect(() => validate(settingsV7_2Json, "7.2")).not.toThrow();
+		expect(() => validate(settingsV7_2Json, "8.0")).not.toThrow();
 
 		const converted = <ISettingsV7_1>convert(settingsV7_2Json, "7.1");
 
@@ -754,17 +769,17 @@ describe("settings V7.2", () => {
 		expect(() => validate(converted, "7.1")).not.toThrow();
 	});
 
-	it("convert 7.0 -> 7.2 and back", () => {
+	it("convert 7.0 -> 8.0 and back", () => {
 		const settingsV7_0 = convert(DefaultsV5(), "7.0");
-		const converted = <ISettingsV7_2>convert(settingsV7_0, "7.2");
-		expect(converted.settings_version).toBe("7.2");
-		expect(() => validate(converted, "7.2")).not.toThrow();
+		const converted = <ISettingsV8_0>convert(settingsV7_0, "8.0");
+		expect(converted.settings_version).toBe("8.0");
+		expect(() => validate(converted, "8.0")).not.toThrow();
 		const back = convert(converted, "7.0");
 		expect(back.settings_version).toBe("7.0");
 		expect(() => validate(back, "7.0")).not.toThrow();
 	});
 
-	const setNewOptions = (settings: ISettingsV7_2) => {
+	const setNewOptions = (settings: ISettingsV8_0) => {
 		settings.postprocessing.antiAliasingOnAccumulation = false;
 
 		settings.postprocessing.temporalAntiAliasing = true;
@@ -824,26 +839,26 @@ describe("settings V7.2", () => {
 		],
 	} as const;
 
-	it("round trip 7.2 -> 7.1 -> 7.2 falls back to the old look for the dropped options", () => {
-		const settings = createSettingsV7_2();
+	it("round trip 8.0 -> 7.1 -> 8.0 fills the dropped options as for existing models", () => {
+		const settings = createSettingsV8_0();
 
 		setNewOptions(settings);
 
 		const older = <ISettingsV7_1>convert(settings, "7.1");
 
-		const back = <ISettingsV7_2>convert(older, "7.2");
+		const back = <ISettingsV8_0>convert(older, "8.0");
 
-		expect(() => validate(back, "7.2")).not.toThrow();
+		expect(() => validate(back, "8.0")).not.toThrow();
 
-		expect(back.postprocessing.antiAliasingOnAccumulation).toBe(true);
+		expect(back.postprocessing.antiAliasingOnAccumulation).toBe(false);
 
-		expect(back.postprocessing.temporalAntiAliasing).toBe(false);
+		expect(back.postprocessing.temporalAntiAliasing).toBe(true);
 
 		expect(back.postprocessing.temporalAntiAliasingMobile).toBe(false);
 
-		expect(back.rendering.accumulationFrames).toBe(0);
+		expect(back.rendering.accumulationFrames).toBe(32);
 
-		expect(back.rendering.accumulationFramesMobile).toBe(0);
+		expect(back.rendering.accumulationFramesMobile).toBe(8);
 
 		expect(back.rendering.accumulationMode).toBe("display");
 
@@ -853,17 +868,17 @@ describe("settings V7.2", () => {
 
 		expect(back.rendering.shadowFilter).toBe("smooth");
 
-		expect(back.rendering.renderScaleWhileMoving).toBe(1);
+		expect(back.rendering.renderScaleWhileMoving).toBe(0.85);
 
-		expect(back.rendering.renderScaleFilter).toBe("bilinear");
+		expect(back.rendering.renderScaleFilter).toBe("bicubic");
 
-		expect(back.rendering.renderScaleWhileMovingMin).toBe(1);
+		expect(back.rendering.renderScaleWhileMovingMin).toBe(0.7);
 
-		expect(back.rendering.settleReflectionsOverFrames).toBe(false);
+		expect(back.rendering.settleReflectionsOverFrames).toBe(true);
 	});
 
-	it("round trip 7.2 -> 7.1 -> 7.2 keeps the options the 7.1 object still carries", () => {
-		const settings = createSettingsV7_2();
+	it("round trip 8.0 -> 7.1 -> 8.0 keeps the options the 7.1 object still carries", () => {
+		const settings = createSettingsV8_0();
 
 		setNewOptions(settings);
 
@@ -875,9 +890,9 @@ describe("settings V7.2", () => {
 		for (const key of NEW_OPTION_KEYS.rendering)
 			older.rendering[key] = settings.rendering[key];
 
-		const back = <ISettingsV7_2>convert(older, "7.2");
+		const back = <ISettingsV8_0>convert(older, "8.0");
 
-		expect(() => validate(back, "7.2")).not.toThrow();
+		expect(() => validate(back, "8.0")).not.toThrow();
 
 		for (const key of NEW_OPTION_KEYS.postprocessing)
 			expect([key, back.postprocessing[key]]).toEqual([
@@ -894,8 +909,8 @@ describe("settings V7.2", () => {
 			]);
 	});
 
-	it("converting a 7.2 object to 7.2 returns it unchanged", () => {
-		const settings = createSettingsV7_2();
+	it("converting a 8.0 object to 8.0 returns it unchanged", () => {
+		const settings = createSettingsV8_0();
 		settings.postprocessing.hdr = true;
 		settings.postprocessing.antiAliasingOnAccumulation = false;
 		settings.postprocessing.temporalAntiAliasing = true;
@@ -921,13 +936,13 @@ describe("settings V7.2", () => {
 			width: 960,
 			height: 540,
 		};
-		const roundTripped = <ISettingsV7_2>(
+		const roundTripped = <ISettingsV8_0>(
 			JSON.parse(JSON.stringify(settings))
 		);
 
-		const converted = <ISettingsV7_2>convert(roundTripped, "7.2");
+		const converted = <ISettingsV8_0>convert(roundTripped, "8.0");
 
-		expect(() => validate(converted, "7.2")).not.toThrow();
+		expect(() => validate(converted, "8.0")).not.toThrow();
 		expect(converted).toStrictEqual(roundTripped);
 		expect(converted.postprocessing.hdr).toBe(true);
 		expect(converted.postprocessing.antiAliasingOnAccumulation).toBe(false);
@@ -948,7 +963,7 @@ describe("settings V7.2", () => {
 		expect(converted.rendering.renderScaleFilter).toBe("bicubic");
 		expect(converted.rendering.renderScaleWhileMovingMin).toBe(0.4);
 		expect(converted.rendering.settleReflectionsOverFrames).toBe(true);
-		const sharp = <ISettingsV7_2>JSON.parse(
+		const sharp = <ISettingsV8_0>JSON.parse(
 			JSON.stringify({
 				...roundTripped,
 				rendering: {
@@ -957,8 +972,8 @@ describe("settings V7.2", () => {
 				},
 			}),
 		);
-		const convertedSharp = <ISettingsV7_2>convert(sharp, "7.2");
-		expect(() => validate(convertedSharp, "7.2")).not.toThrow();
+		const convertedSharp = <ISettingsV8_0>convert(sharp, "8.0");
+		expect(() => validate(convertedSharp, "8.0")).not.toThrow();
 		expect(convertedSharp.rendering.renderScaleFilter).toBe("sharp");
 		expect(converted.rendering.maximumRenderingSize).toStrictEqual({
 			width: 2560,
