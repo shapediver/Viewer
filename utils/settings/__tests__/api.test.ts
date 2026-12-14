@@ -366,13 +366,14 @@ describe("evaluateSettingsVersion", () => {
 		const targetVersion33 = evaluateSettingsVersion("3.3.16.0"); // results in '7.1'
 		expect(targetVersion33).toBe("7.1");
 		expect(evaluateSettingsVersion("3.3.22.5")).toBe("7.1");
-		// viewers 3.23 and 3.24.0 do not know settings 8.0
+		// viewers 3.23 and 3.24 do not know settings 8.0
 		expect(evaluateSettingsVersion("3.3.23.0")).toBe("7.1");
 		expect(evaluateSettingsVersion("3.3.23.9")).toBe("7.1");
 		expect(evaluateSettingsVersion("3.3.24.0")).toBe("7.1");
-		expect(evaluateSettingsVersion("3.3.24.1")).toBe("8.0");
-		expect(evaluateSettingsVersion("3.3.24.12")).toBe("8.0");
+		expect(evaluateSettingsVersion("3.3.24.1")).toBe("7.1");
+		expect(evaluateSettingsVersion("3.3.24.12")).toBe("7.1");
 		expect(evaluateSettingsVersion("3.3.25.0")).toBe("8.0");
+		expect(evaluateSettingsVersion("3.3.26.3")).toBe("8.0");
 	});
 });
 

@@ -821,12 +821,8 @@ export const evaluateSettingsVersion = (viewerVersion?: string): versions => {
 			.filter(Boolean)
 			.map((match) => parseInt(match!));
 
-		if (
-			upgradeVersions[1] >= 3 &&
-			(upgradeVersions[2] > 24 ||
-				(upgradeVersions[2] === 24 && (upgradeVersions[3] ?? 0) >= 1))
-		) {
-			// starting from 3.3.24.1 (viewer 3.24.1); viewer 3.24.0 stays on 7.1
+		if (upgradeVersions[1] >= 3 && upgradeVersions[2] >= 25) {
+			// starting from 3.3.25.0 (viewer 3.25); viewer 3.24 stays on 7.1
 			return "8.0";
 		} else if (upgradeVersions[1] >= 3 && upgradeVersions[2] >= 16) {
 			// starting from 3.3.16.0
