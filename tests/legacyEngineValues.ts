@@ -24,7 +24,7 @@ export function applyLegacyEngineValues(
 	viewport.clearColor = "#ffffff";
 	viewport.environmentMapPbrMode = "legacy";
 	viewport.environmentMapOrientation = "legacy";
-	// the cap of a desktop viewport; a mobile one keeps 1280x720
+	// the cap of a desktop viewport; a mobile one keeps 1920x1080
 	const size = viewport.maximumRenderingSize;
 	if (size.width === 2560 && size.height === 1440)
 		viewport.maximumRenderingSize = {width: 1920, height: 1080};

@@ -498,10 +498,12 @@ export interface IViewportApi {
 	 * Largest drawing buffer, in physical pixels.
 	 * The CSS size of the viewport may be larger; the buffer is scaled down to fit.
 	 * devicePixelRatio is applied before this cap.
-	 * Engine default: 2560×1440 on desktop, 1280×720 on mobile.
+	 * The cap is turned to the view: its long side limits the long side of the view,
+	 * so 1920×1080 also allows a portrait buffer of 1080×1920.
+	 * Engine default: 2560×1440 on desktop, 1920×1080 on mobile.
 	 *
 	 * The value is the one for the current device. Settings (7.1) don't store the value; applying settings
-	 * (also with `SESSION_SETTINGS_MODE.NONE`) sets it to 1920×1080 on desktop and 1280×720 on mobile.
+	 * (also with `SESSION_SETTINGS_MODE.NONE`) sets it to 1920×1080 on desktop and on mobile.
 	 */
 	maximumRenderingSize: {width: number; height: number};
 	/**

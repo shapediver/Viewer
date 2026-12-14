@@ -37,19 +37,21 @@ export const DEFAULT_MAXIMUM_RENDERING_SIZE: {
 	readonly mobile: Readonly<IRenderingSize>;
 } = {
 	desktop: {width: 2560, height: 1440},
-	mobile: {width: 1280, height: 720},
+	mobile: {width: 1920, height: 1080},
 };
 
 /**
  * The largest drawing buffer of settings that have no maximum rendering size
- * (settings 7.1 don't carry it): the old engine default.
+ * (settings 7.1 don't carry it): the old engine default on desktop. Mobile is
+ * larger than the old 1280×720 (SS-10918): that capped CSS pixels, so phones
+ * drew up to about 1000×2160 physical pixels.
  */
 export const LEGACY_MAXIMUM_RENDERING_SIZE: {
 	readonly desktop: Readonly<IRenderingSize>;
 	readonly mobile: Readonly<IRenderingSize>;
 } = {
 	desktop: {width: 1920, height: 1080},
-	mobile: {width: 1280, height: 720},
+	mobile: {width: 1920, height: 1080},
 };
 
 export class SettingsManager implements IManager {
@@ -507,7 +509,7 @@ export class SettingsManager implements IManager {
 			this._renderingEngine.accumulationMode = "display";
 
 			// Settings 7.1 don't carry a maximum rendering size, so they get the
-			// old size: the engine default is larger.
+			// old size: on desktop the engine default is larger.
 			this._renderingEngine.maximumRenderingSize = {
 				...(this._systemInfo.isMobile === true
 					? LEGACY_MAXIMUM_RENDERING_SIZE.mobile
