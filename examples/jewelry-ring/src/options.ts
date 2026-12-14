@@ -54,7 +54,7 @@ export const CONTROLS: readonly IControl[] = [
 		target: "viewport",
 		old: "DEFAULT_STUDIO",
 		preset: false,
-		// the map of the jewelry preset (SS-10473)
+		// the high-contrast jewelry map (SS-10473)
 		initial: "JEWELRY_HIGH_CONTRAST",
 	},
 	{
@@ -769,20 +769,101 @@ const SCENE: State = Object.fromEntries(
 
 /**
  * The values of the `jewelry` preset as this example has always applied
- * them. They are read from the preset, so they follow it when it changes.
- * Three values are the example's own: `gemClampColor` stays at the engine
- * default (the example never set it), the maximum rendering size is 4K, and
- * the dispersion of the stones is the example's diamond value.
+ * them. They are the jewelry values of the 3.24 development preset; settings
+ * 7.1 don't carry them, so they are written out here and do not follow the
+ * preset. Three values are the example's own: `gemClampColor` stays at the
+ * engine default (the example never set it), the maximum rendering size is
+ * 4K, and the dispersion of the stones is the example's diamond value.
  */
 const reference = (): State => {
 	type Section = {[key: string]: Value};
-	const preset = SDV.defaultSettings.jewelry() as unknown as {
+	const preset: {
 		environment: Section;
 		material: Section;
 		rendering: Section;
-		postprocessing: Section & {
+		postprocessing: {
+			hdr: Value;
+			antiAliasingOnAccumulation: Value;
+			temporalAntiAliasing: Value;
+			antiAliasingTechnique: Value;
+			antiAliasingTechniqueMobile: Value;
 			effects: {type: string; properties: Section}[];
 		};
+	} = {
+		environment: {
+			mapPbrMode: "modern",
+			mapOrientation: "threejs",
+			mapAnalyticDfg: true,
+			mapFiltering: "gaussian",
+			mapSquaredRoughnessBend: true,
+		},
+		material: {
+			gemTracing: "facets",
+			gemNormalMapResolution: 512,
+			gemExitRefraction: "physical",
+			gemEnvironmentMapLookup: "mirrored",
+			gemExitPointSearch: "reference",
+			physicalGemDispersion: true,
+			gemDispersionMode: "exit",
+			physicalGemFresnel: true,
+			gemInternalLight: "lossy",
+			gemLighting: "environment",
+			gemSceneRefraction: false,
+			gemEnvironmentMapIntensity: 1.2,
+		},
+		rendering: {
+			toneMapping: "aces_filmic",
+			toneMappingExposure: 1,
+			accumulationFrames: 32,
+			accumulationFramesMobile: 8,
+			accumulationMode: "hdr",
+			renderScaleWhileMoving: 1,
+			renderScaleFilter: "sharp",
+			renderScaleWhileMovingMin: 0.5,
+			settleReflectionsOverFrames: true,
+		},
+		postprocessing: {
+			hdr: true,
+			antiAliasingOnAccumulation: false,
+			temporalAntiAliasing: true,
+			antiAliasingTechnique: "smaa",
+			antiAliasingTechniqueMobile: "smaa",
+			effects: [
+				{
+					type: "ssao",
+					properties: {
+						mode: "shading",
+						specularOcclusion: "physical",
+						algorithm: "sao",
+						intensity: 1,
+						excludeGems: true,
+						radius: 6,
+					},
+				},
+				{
+					type: "ssr",
+					properties: {
+						compositing: "specular",
+						refineHits: false,
+						tracer: "screen",
+						distance: 5,
+						thickness: 0.625,
+						enableOnMobile: false,
+					},
+				},
+				{
+					type: "bloom",
+					properties: {
+						intensity: 0.2,
+						luminanceThreshold: 2,
+						luminanceSmoothing: 0.5,
+						highlightsOnly: true,
+						backgroundBloom: false,
+						filter: "dualFilter",
+					},
+				},
+			],
+		},
 	};
 	const {environment, material, rendering, postprocessing} = preset;
 	const state: State = {
