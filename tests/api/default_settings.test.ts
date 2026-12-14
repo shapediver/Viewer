@@ -126,54 +126,6 @@ const OLD_LOOK = {
 	settleReflectionsOverFrames: false,
 };
 
-const NEW_LOOK = {
-	// only the jewelry preset skips SMAA on the accumulated image (SS-10701)
-	antiAliasingOnAccumulation: true,
-	// only the jewelry preset filters moving frames over time (SS-10744)
-	temporalAntiAliasing: false,
-	temporalAntiAliasingMobile: false,
-	// no preset leaves the effects out while the camera moves (SS-10553)
-	ambientOcclusionWhileMoving: true,
-	softShadowsWhileMoving: true,
-	shadowFilter: "smooth",
-	// only the jewelry preset renders the frames of a moving camera smaller (SS-10762)
-	renderScaleWhileMoving: 1,
-	renderScaleFilter: "bilinear",
-	renderScaleWhileMovingMin: 1,
-	settleReflectionsOverFrames: false,
-	environmentMapPbrMode: "modern",
-	environmentMapOrientation: "threejs",
-	// only the jewelry preset uses the analytic DFG
-	environmentMapAnalyticDfg: false,
-	// only the jewelry preset uses the Gaussian prefiltering (SS-10626)
-	environmentMapFiltering: "ggx",
-	// only the jewelry preset uses the roughness² bend (SS-10627)
-	environmentMapSquaredRoughnessBend: false,
-	physicalGemDispersion: true,
-	physicalGemFresnel: true,
-	// only the jewelry preset bends the rays leaving a gem physically (SS-10704)
-	gemExitRefraction: "legacy",
-	// the mirrored environment lookup is an option (SS-10718)
-	gemEnvironmentMapLookup: "metal",
-	// only the jewelry preset reads the exit facet again at the hit point (SS-10719)
-	gemExitPointSearch: "legacy",
-	// only the jewelry preset splits the colours at the exit (SS-10720)
-	gemDispersionMode: "path",
-	// only the jewelry preset uses the lossy inner light model (SS-10705)
-	gemInternalLight: "legacy",
-	gemLighting: "environment",
-	// showing the scene behind a stone is an option (SS-10512)
-	gemSceneRefraction: false,
-	gemEnvironmentMapIntensity: 1.2,
-	// no preset sets a gem environment map
-	gemEnvironmentMap: null,
-	gemEnvironmentMapIsUndefined: true,
-	gemEnvironmentMapRotation: [0, 0, 0, 1],
-	gemClampColor: false,
-	gemTracing: "facets",
-	gemNormalMapResolution: 512,
-};
-
 /** Creates the viewport and applies a default settings object, as picking a preset on the platform does. */
 const applyPreset = (page: import("@playwright/test").Page, preset: string) =>
 	page.evaluate(async (preset: string) => {
@@ -183,8 +135,8 @@ const applyPreset = (page: import("@playwright/test").Page, preset: string) =>
 			canvas: <HTMLCanvasElement>document.getElementById("canvas"),
 		});
 		const settings = (<any>SDV.defaultSettings)[preset]();
-		if (settings.settings_version !== "7.2")
-			throw new Error("The default settings are not version 7.2.");
+		if (settings.settings_version !== "7.1")
+			throw new Error("The default settings are not version 7.1.");
 		// the sections the platform applies when a preset is picked
 		await viewport.applyViewportSettings(settings, {
 			ar: true,
@@ -204,105 +156,52 @@ test.describe("Default settings", () => {
 		await page.goto("test-cdn/index.html");
 	});
 
-	test("the default preset has the new look", async ({page}) => {
+	// Viewer 3.24.0 reads and saves settings 7.1: every preset sets the 3.23 values
+	test("the default preset sets the 3.23 values", async ({page}) => {
 		await applyPreset(page, "default");
 		expect(await page.evaluate(readOptions)).toEqual({
-			...NEW_LOOK,
-			hdr: true,
+			...OLD_LOOK,
 			toneMapping: "aces_filmic",
-			// only the jewelry preset accumulates frames (SS-10508)
-			accumulationFrames: 0,
-			accumulationFramesMobile: 0,
-			// only the jewelry preset averages in HDR (SS-10607)
-			accumulationMode: "display",
-			aoExcludeGems: [true],
+			// SSAO without excluding gems
+			aoExcludeGems: [false],
 			bloom: [],
 			ssr: [],
 		});
 		expect(await page.evaluate(readMaximumRenderingSize)).toEqual({
-			width: 2560,
-			height: 1440,
+			width: 1920,
+			height: 1080,
 		});
 	});
 
-	test("the jewelry preset has the new look", async ({page}) => {
+	test("the jewelry preset sets the 3.23 values", async ({page}) => {
 		await applyPreset(page, "jewelry");
-		expect(await page.evaluate(readOptions)).toEqual({
-			...NEW_LOOK,
-			environmentMapAnalyticDfg: true,
-			environmentMapFiltering: "gaussian",
-			environmentMapSquaredRoughnessBend: true,
-			// rays leave the stones by Snell's law (SS-10704)
-			gemExitRefraction: "physical",
-			// the stones show the environment mirrored (SS-10718)
-			gemEnvironmentMapLookup: "mirrored",
-			// the exit facet is read again at the hit point (SS-10719)
-			gemExitPointSearch: "reference",
-			// the colours split only where light leaves the stone (SS-10720)
-			gemDispersionMode: "exit",
-			// light inside gems is lost at every bounce (SS-10705)
-			gemInternalLight: "lossy",
-			hdr: true,
-			antiAliasingOnAccumulation: false,
-			// not on mobile devices (SS-10744)
-			temporalAntiAliasing: true,
-			temporalAntiAliasingMobile: false,
+		const options = await page.evaluate(readOptions);
+		// the 7.1 jewelry preset has a bloom effect, no SSAO and no SSR
+		// (the bloom values are asserted below)
+		const {bloom, ...rest} = options;
+		expect(bloom).toHaveLength(1);
+		expect(rest).toEqual({
+			...OLD_LOOK,
 			toneMapping: "aces_filmic",
-			accumulationFrames: 32,
-			accumulationFramesMobile: 8,
-			accumulationMode: "hdr",
-			// each camera move starts at full size (SS-10762, SS-10881)
-			renderScaleWhileMoving: 1,
-			renderScaleFilter: "sharp",
-			// SS-10743, SS-10767
-			renderScaleWhileMovingMin: 0.5,
-			settleReflectionsOverFrames: true,
-			aoExcludeGems: [true],
-			// the bloom algorithm of the reference renderer (SS-10655)
-			bloom: [
-				{
-					highlightsOnly: true,
-					backgroundBloom: false,
-					filter: "dualFilter",
-				},
-			],
-			// on desktop only
-			ssr: [
-				{
-					enableOnMobile: false,
-					compositing: "specular",
-					refineHits: false,
-					tracer: "screen",
-					distance: 5,
-					thickness: 0.625,
-				},
-			],
+			aoExcludeGems: [],
+			ssr: [],
 		});
-		// SSAO inside the shading, darkening the reflections by the AO itself
-		// (SS-10601), so polished metal keeps its highlights; denoise radius 6
-		// instead of the engine's 12 (SS-10702)
 		expect(
 			await page.evaluate(() =>
 				(<typeof ShapeDiverViewer>(<any>window).SDV).viewports[
 					"myViewport"
 				].postProcessing
 					.getPostProcessingEffectsArray()
-					.filter((e) => e.type === "ssao" || e.type === "hbao")
+					.filter((e) => e.type === "bloom")
 					.map((e) => {
 						const p = <Record<string, unknown>>e.properties;
-						return [
-							e.type,
-							p.mode,
-							p.specularOcclusion,
-							p.algorithm,
-							p.radius,
-						];
+						return [p.intensity, p.luminanceThreshold];
 					}),
 			),
-		).toEqual([["ssao", "shading", "physical", "sao", 6]]);
+		).toEqual([[1, 0.95]]);
 		expect(await page.evaluate(readMaximumRenderingSize)).toEqual({
-			width: 2560,
-			height: 1440,
+			width: 1920,
+			height: 1080,
 		});
 	});
 
@@ -316,8 +215,9 @@ test.describe("Default settings", () => {
 				canvas: <HTMLCanvasElement>document.getElementById("canvas"),
 			});
 		});
-		// the values that cost nothing equal the default settings; the
-		// environment map, HDR and the effects are not part of them
+		// the engine's own values: the 3.23 look for the rendering options, the
+		// new values for PBR mode, orientation, the gem options and the size;
+		// no environment map, no HDR and no effects
 		expect(await page.evaluate(readOptions)).toMatchObject({
 			...OLD_LOOK,
 			environmentMapPbrMode: "modern",
@@ -336,46 +236,156 @@ test.describe("Default settings", () => {
 		});
 	});
 
-	test("ambientOcclusionWhileMoving, softShadowsWhileMoving and shadowFilter survive saving and applying the settings", async ({
+	test("values of settings 7.2 are not saved, and applying settings sets them back to the 3.23 values", async ({
 		page,
 	}) => {
 		const result = await page.evaluate(async () => {
 			const SDV: typeof ShapeDiverViewer = (<any>window).SDV;
-			const source = await SDV.createViewport({
-				id: "source",
-				canvas: <HTMLCanvasElement>document.getElementById("canvas"),
-			});
-			source.ambientOcclusionWhileMoving = false;
-			source.softShadowsWhileMoving = false;
-			source.shadowFilter = "hard";
-			source.renderScaleWhileMoving = 0.5;
-			source.renderScaleFilter = "bicubic";
-			source.postProcessing.antiAliasingOnAccumulation = false;
-			source.postProcessing.temporalAntiAliasing = true;
-			source.postProcessing.temporalAntiAliasingMobile = true;
-			const settings: any = source.getViewportSettings();
-			const stored = {
-				ambientOcclusionWhileMoving:
-					settings.rendering.ambientOcclusionWhileMoving,
-				softShadowsWhileMoving:
-					settings.rendering.softShadowsWhileMoving,
-				shadowFilter: settings.rendering.shadowFilter,
-				renderScaleWhileMoving:
-					settings.rendering.renderScaleWhileMoving,
-				renderScaleFilter: settings.rendering.renderScaleFilter,
-				antiAliasingOnAccumulation:
-					settings.postprocessing.antiAliasingOnAccumulation,
-				temporalAntiAliasing:
-					settings.postprocessing.temporalAntiAliasing,
-				temporalAntiAliasingMobile:
-					settings.postprocessing.temporalAntiAliasingMobile,
-			};
-			await source.close();
-			const target = await SDV.createViewport({
+			const viewport = await SDV.createViewport({
 				id: "myViewport",
 				canvas: <HTMLCanvasElement>document.getElementById("canvas"),
 			});
-			await target.applyViewportSettings(settings, {
+			const v: any = viewport;
+			// [name, read, write, value set through the API, 3.23 value]
+			const options: [
+				string,
+				() => unknown,
+				(x: any) => void,
+				any,
+				any,
+			][] = [
+				[
+					"ambientOcclusionWhileMoving",
+					() => v.ambientOcclusionWhileMoving,
+					(x) => (v.ambientOcclusionWhileMoving = x),
+					false,
+					true,
+				],
+				[
+					"softShadowsWhileMoving",
+					() => v.softShadowsWhileMoving,
+					(x) => (v.softShadowsWhileMoving = x),
+					false,
+					true,
+				],
+				[
+					"shadowFilter",
+					() => v.shadowFilter,
+					(x) => (v.shadowFilter = x),
+					"hard",
+					"smooth",
+				],
+				[
+					"renderScaleWhileMoving",
+					() => v.renderScaleWhileMoving,
+					(x) => (v.renderScaleWhileMoving = x),
+					0.5,
+					1,
+				],
+				[
+					"renderScaleFilter",
+					() => v.renderScaleFilter,
+					(x) => (v.renderScaleFilter = x),
+					"bicubic",
+					"bilinear",
+				],
+				[
+					"accumulationFrames",
+					() => v.accumulationFrames,
+					(x) => (v.accumulationFrames = x),
+					8,
+					0,
+				],
+				[
+					"accumulationFramesMobile",
+					() => v.accumulationFramesMobile,
+					(x) => (v.accumulationFramesMobile = x),
+					4,
+					0,
+				],
+				[
+					"settleReflectionsOverFrames",
+					() => v.settleReflectionsOverFrames,
+					(x) => (v.settleReflectionsOverFrames = x),
+					true,
+					false,
+				],
+				[
+					"hdr",
+					() => v.postProcessing.hdr,
+					(x) => (v.postProcessing.hdr = x),
+					true,
+					false,
+				],
+				[
+					"antiAliasingOnAccumulation",
+					() => v.postProcessing.antiAliasingOnAccumulation,
+					(x) => (v.postProcessing.antiAliasingOnAccumulation = x),
+					false,
+					true,
+				],
+				[
+					"temporalAntiAliasing",
+					() => v.postProcessing.temporalAntiAliasing,
+					(x) => (v.postProcessing.temporalAntiAliasing = x),
+					true,
+					false,
+				],
+				[
+					"temporalAntiAliasingMobile",
+					() => v.postProcessing.temporalAntiAliasingMobile,
+					(x) => (v.postProcessing.temporalAntiAliasingMobile = x),
+					true,
+					false,
+				],
+				[
+					"environmentMapAnalyticDfg",
+					() => v.environmentMapAnalyticDfg,
+					(x) => (v.environmentMapAnalyticDfg = x),
+					true,
+					false,
+				],
+				[
+					"environmentMapFiltering",
+					() => v.environmentMapFiltering,
+					(x) => (v.environmentMapFiltering = x),
+					"gaussian",
+					"ggx",
+				],
+				[
+					"environmentMapSquaredRoughnessBend",
+					() => v.environmentMapSquaredRoughnessBend,
+					(x) => (v.environmentMapSquaredRoughnessBend = x),
+					true,
+					false,
+				],
+				[
+					"gemInternalLight",
+					() => v.gemInternalLight,
+					(x) => (v.gemInternalLight = x),
+					"lossy",
+					"legacy",
+				],
+				[
+					"gemExitRefraction",
+					() => v.gemExitRefraction,
+					(x) => (v.gemExitRefraction = x),
+					"physical",
+					"legacy",
+				],
+			];
+			for (const [, , write, value] of options) write(value);
+			const set = Object.fromEntries(
+				options.map(([n, read]) => [n, read()]),
+			);
+			const settings: any = viewport.getViewportSettings();
+			const stored = [
+				...Object.keys(settings.rendering),
+				...Object.keys(settings.postprocessing),
+				...Object.keys(settings.environment),
+				...Object.keys(settings.material),
+			].filter((k) => options.some(([n]) => n === k));
+			await viewport.applyViewportSettings(settings, {
 				ar: true,
 				camera: true,
 				environment: true,
@@ -385,34 +395,164 @@ test.describe("Default settings", () => {
 				scene: true,
 			});
 			return {
+				set,
+				version: settings.settings_version,
 				stored,
-				applied: {
-					ambientOcclusionWhileMoving:
-						target.ambientOcclusionWhileMoving,
-					softShadowsWhileMoving: target.softShadowsWhileMoving,
-					shadowFilter: target.shadowFilter,
-					renderScaleWhileMoving: target.renderScaleWhileMoving,
-					renderScaleFilter: target.renderScaleFilter,
-					antiAliasingOnAccumulation:
-						target.postProcessing.antiAliasingOnAccumulation,
-					temporalAntiAliasing:
-						target.postProcessing.temporalAntiAliasing,
-					temporalAntiAliasingMobile:
-						target.postProcessing.temporalAntiAliasingMobile,
-				},
+				applied: Object.fromEntries(
+					options.map(([n, read]) => [n, read()]),
+				),
 			};
 		});
-		const off = {
+		expect(result.set).toEqual({
 			ambientOcclusionWhileMoving: false,
 			softShadowsWhileMoving: false,
 			shadowFilter: "hard",
 			renderScaleWhileMoving: 0.5,
 			renderScaleFilter: "bicubic",
+			accumulationFrames: 8,
+			accumulationFramesMobile: 4,
+			settleReflectionsOverFrames: true,
+			hdr: true,
 			antiAliasingOnAccumulation: false,
 			temporalAntiAliasing: true,
 			temporalAntiAliasingMobile: true,
-		};
-		expect(result).toEqual({stored: off, applied: off});
+			environmentMapAnalyticDfg: true,
+			environmentMapFiltering: "gaussian",
+			environmentMapSquaredRoughnessBend: true,
+			gemInternalLight: "lossy",
+			gemExitRefraction: "physical",
+		});
+		// the settings are 7.1 and don't store any of them
+		expect(result.version).toBe("7.1");
+		expect(result.stored).toEqual([]);
+		expect(result.applied).toEqual({
+			ambientOcclusionWhileMoving: true,
+			softShadowsWhileMoving: true,
+			shadowFilter: "smooth",
+			renderScaleWhileMoving: 1,
+			renderScaleFilter: "bilinear",
+			accumulationFrames: 0,
+			accumulationFramesMobile: 0,
+			settleReflectionsOverFrames: false,
+			hdr: false,
+			antiAliasingOnAccumulation: true,
+			temporalAntiAliasing: false,
+			temporalAntiAliasingMobile: false,
+			environmentMapAnalyticDfg: false,
+			environmentMapFiltering: "ggx",
+			environmentMapSquaredRoughnessBend: false,
+			gemInternalLight: "legacy",
+			gemExitRefraction: "legacy",
+		});
+	});
+
+	test("saved settings are 7.1, without the keys and effects of later versions", async ({
+		page,
+	}) => {
+		const saved = await page.evaluate(async () => {
+			const SDV: typeof ShapeDiverViewer = (<any>window).SDV;
+			const viewport = await SDV.createViewport({
+				id: "myViewport",
+				canvas: <HTMLCanvasElement>document.getElementById("canvas"),
+			});
+			viewport.postProcessing.hdr = true;
+			viewport.postProcessing.temporalAntiAliasing = true;
+			viewport.postProcessing.antiAliasingOnAccumulation = false;
+			viewport.environmentMapPbrMode = "modern";
+			viewport.physicalGemDispersion = true;
+			viewport.gemTracing = "facets";
+			const effectTypes = SDV.POST_PROCESSING_EFFECT_TYPE;
+			viewport.postProcessing.addEffect({
+				type: effectTypes.SSR,
+				properties: {},
+			});
+			viewport.postProcessing.addEffect({
+				type: effectTypes.SSAO,
+				properties: {
+					radius: 7,
+					excludeGems: true,
+					mode: "shading",
+					algorithm: "sao",
+					specularOcclusion: "physical",
+				},
+			});
+			viewport.postProcessing.addEffect({
+				type: effectTypes.BLOOM,
+				properties: {
+					intensity: 0.7,
+					filter: "dualFilter",
+					highlightsOnly: true,
+					backgroundBloom: false,
+				},
+			});
+			const settings: any = viewport.getViewportSettings();
+			const effects: {
+				type: string;
+				properties?: Record<string, unknown>;
+			}[] = settings.postprocessing.effects ?? [];
+			const propertiesOf = (type: string) =>
+				effects.find((e) => e.type === type)?.properties ?? {};
+			return {
+				version: settings.settings_version,
+				effectTypes: effects.map((e) => e.type).sort(),
+				ssao: propertiesOf("ssao"),
+				bloom: propertiesOf("bloom"),
+				keys: [
+					...[
+						"hdr",
+						"antiAliasingOnAccumulation",
+						"temporalAntiAliasing",
+						"temporalAntiAliasingMobile",
+					]
+						.filter((k) => k in settings.postprocessing)
+						.map((k) => "postprocessing." + k),
+					...[
+						"accumulationFrames",
+						"accumulationMode",
+						"maximumRenderingSize",
+						"maximumRenderingSizeMobile",
+					]
+						.filter((k) => k in settings.rendering)
+						.map((k) => "rendering." + k),
+					...[
+						"mapPbrMode",
+						"mapOrientation",
+						"mapAnalyticDfg",
+						"mapFiltering",
+						"mapSquaredRoughnessBend",
+					]
+						.filter((k) => k in settings.environment)
+						.map((k) => "environment." + k),
+					...[
+						"physicalGemDispersion",
+						"physicalGemFresnel",
+						"gemExitRefraction",
+						"gemLighting",
+						"gemTracing",
+						"gemClampColor",
+						"gemNormalMapResolution",
+						"gemEnvironmentMapIntensity",
+					]
+						.filter((k) => k in settings.material)
+						.map((k) => "material." + k),
+				],
+			};
+		});
+		expect(saved.version).toBe("7.1");
+		expect(saved.keys).toEqual([]);
+		// no SSR; only the 7.1 properties of SSAO and bloom are kept
+		expect(saved.effectTypes).toEqual(["bloom", "ssao"]);
+		expect(saved.ssao.radius).toBe(7);
+		for (const key of [
+			"excludeGems",
+			"mode",
+			"algorithm",
+			"specularOcclusion",
+		])
+			expect(saved.ssao, key).not.toHaveProperty(key);
+		expect(saved.bloom.intensity).toBe(0.7);
+		for (const key of ["filter", "highlightsOnly", "backgroundBloom"])
+			expect(saved.bloom, key).not.toHaveProperty(key);
 	});
 
 	test("a model with settings from before 7.2 keeps the old look", async ({

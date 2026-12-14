@@ -13,7 +13,7 @@ test.describe("Accumulation mode", () => {
 		await page.goto("test-cdn/index.html");
 	});
 
-	test("defaults to display, is saved with the settings and rejects other values", async ({
+	test("defaults to display, is not saved with the settings (7.1), is set back by applying settings and rejects other values", async ({
 		page,
 	}) => {
 		const result = await page.evaluate(async () => {
@@ -24,24 +24,38 @@ test.describe("Accumulation mode", () => {
 			});
 			const initial = viewport.accumulationMode;
 			viewport.accumulationMode = "hdr";
-			const saved = (
-				viewport.getViewportSettings().rendering as {
-					accumulationMode?: string;
-				}
-			).accumulationMode;
+			const settings = viewport.getViewportSettings();
+			const saved = "accumulationMode" in settings.rendering;
 			let rejected = false;
 			try {
 				viewport.accumulationMode = <any>"canvas";
 			} catch {
 				rejected = true;
 			}
-			return {initial, saved, rejected, after: viewport.accumulationMode};
+			const before = viewport.accumulationMode;
+			await viewport.applyViewportSettings(settings, {
+				ar: true,
+				camera: true,
+				environment: true,
+				general: true,
+				light: true,
+				postprocessing: true,
+				scene: true,
+			});
+			return {
+				initial,
+				saved,
+				rejected,
+				before,
+				applied: viewport.accumulationMode,
+			};
 		});
 		expect(result).toEqual({
 			initial: "display",
-			saved: "hdr",
+			saved: false,
 			rejected: true,
-			after: "hdr",
+			before: "hdr",
+			applied: "display",
 		});
 	});
 

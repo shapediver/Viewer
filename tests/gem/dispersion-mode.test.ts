@@ -251,12 +251,19 @@ test.describe("gem dispersion mode", () => {
 		expect(pageErrors).toEqual([]);
 	});
 
-	test("the settings value is applied and saved", async ({workerPage}) => {
+	test("the settings don't store it and applying settings sets it back to path", async ({
+		workerPage,
+	}) => {
 		const result = await workerPage.evaluate(async () => {
 			const w = <any>window;
 			const SDV = w.SDV;
 			const settings = SDV.defaultSettings.default();
-			settings.material.gemDispersionMode = "exit";
+			w.viewer.gemDispersionMode = "exit";
+			// the API has set the define on the gem materials
+			const gemCount = w.gemMaterials().length;
+			const definedBefore = w
+				.gemMaterials()
+				.every((m: any) => "GEM_DISPERSION_EXIT" in m.defines);
 			await w.viewer.applyViewportSettings(settings, {
 				ar: false,
 				camera: false,
@@ -269,14 +276,15 @@ test.describe("gem dispersion mode", () => {
 			const applied = w.viewer.gemDispersionMode;
 			const defined = w
 				.gemMaterials()
-				.every((m: any) => "GEM_DISPERSION_EXIT" in m.defines);
+				.some((m: any) => "GEM_DISPERSION_EXIT" in m.defines);
 			const saved =
-				w.viewer.getViewportSettings().material.gemDispersionMode;
-			w.viewer.gemDispersionMode = "path";
-			return {applied, defined, saved};
+				"gemDispersionMode" in w.viewer.getViewportSettings().material;
+			return {gemCount, definedBefore, applied, defined, saved};
 		});
-		expect(result.applied).toBe("exit");
-		expect(result.defined).toBe(true);
-		expect(result.saved).toBe("exit");
+		expect(result.applied).toBe("path");
+		expect(result.defined).toBe(false);
+		expect(result.gemCount).toBeGreaterThan(0);
+		expect(result.definedBefore).toBe(true);
+		expect(result.saved).toBe(false);
 	});
 });

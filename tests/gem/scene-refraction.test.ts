@@ -327,12 +327,19 @@ test.describe("gem scene refraction", () => {
 		expect(result.on.mad).toBeLessThan(0.05);
 	});
 
-	test("the settings value is applied and saved", async ({workerPage}) => {
+	test("the settings don't store it and applying settings sets it back to false", async ({
+		workerPage,
+	}) => {
 		const result = await workerPage.evaluate(async () => {
 			const w = <any>window;
 			const SDV = w.SDV;
 			const settings = SDV.defaultSettings.default();
-			settings.material.gemSceneRefraction = true;
+			w.viewer.gemSceneRefraction = true;
+			// the API has set the define on the gem materials
+			const gemCount = w.gemMaterials().length;
+			const definedBefore = w
+				.gemMaterials()
+				.every((m: any) => "GEM_SCENE_REFRACTION" in m.defines);
 			await w.viewer.applyViewportSettings(settings, {
 				ar: false,
 				camera: false,
@@ -345,14 +352,15 @@ test.describe("gem scene refraction", () => {
 			const applied = w.viewer.gemSceneRefraction;
 			const defined = w
 				.gemMaterials()
-				.every((m: any) => "GEM_SCENE_REFRACTION" in m.defines);
+				.some((m: any) => "GEM_SCENE_REFRACTION" in m.defines);
 			const saved =
-				w.viewer.getViewportSettings().material.gemSceneRefraction;
-			w.viewer.gemSceneRefraction = false;
-			return {applied, defined, saved};
+				"gemSceneRefraction" in w.viewer.getViewportSettings().material;
+			return {gemCount, definedBefore, applied, defined, saved};
 		});
-		expect(result.applied).toBe(true);
-		expect(result.defined).toBe(true);
-		expect(result.saved).toBe(true);
+		expect(result.applied).toBe(false);
+		expect(result.defined).toBe(false);
+		expect(result.gemCount).toBeGreaterThan(0);
+		expect(result.definedBefore).toBe(true);
+		expect(result.saved).toBe(false);
 	});
 });
