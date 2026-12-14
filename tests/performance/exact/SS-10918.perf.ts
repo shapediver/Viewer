@@ -34,7 +34,7 @@ const readSize = (page: Page) =>
 		};
 	});
 
-/** Settings 7.1 don't store a size; applying them sets the legacy size. */
+/** Settings 7.1 don't store a size; converted to 8.0 they get 1920x1080. */
 const applyLegacySettings = (page: Page) =>
 	page.evaluate(async () => {
 		const viewport = (window as any).__perf.viewport;

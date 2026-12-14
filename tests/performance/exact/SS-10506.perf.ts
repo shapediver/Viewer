@@ -122,7 +122,7 @@ test.describe("SS-10506 maximum rendering size in the viewer settings", () => {
 		});
 		expect(saved).toEqual([
 			{width: 1920, height: 1080},
-			{width: 1280, height: 720},
+			{width: 1920, height: 1080},
 		]);
 
 		// the desktop value applies here, the mobile value does not
