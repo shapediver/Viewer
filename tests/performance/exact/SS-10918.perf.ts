@@ -34,7 +34,7 @@ const readSize = (page: Page) =>
 		};
 	});
 
-/** Settings saved before 7.2 do not have the two sizes. */
+/** Settings 7.1 don't store a size; applying them sets the legacy size. */
 const applyLegacySettings = (page: Page) =>
 	page.evaluate(async () => {
 		const viewport = (window as any).__perf.viewport;
@@ -62,6 +62,36 @@ test.describe("SS-10918 desktop portrait view", () => {
 		expect(size.maximum).toEqual({width: 1920, height: 1080});
 		expectBuffer(size.buffer, [1080, 1920]);
 	});
+
+	test("an explicit screenshot resolution is exact, either way round", async ({
+		page,
+	}) => {
+		await open(page);
+		await createViewport(page);
+		const shot = (width: number, height: number) =>
+			page.evaluate(
+				async ({width, height}) => {
+					const viewport = (window as any).__perf.viewport;
+					const url: string = await viewport.getScreenshotAdvanced(
+						"image/png",
+						1,
+						{width, height},
+					);
+					const image = new Image();
+					image.src = url;
+					await image.decode();
+					return [image.naturalWidth, image.naturalHeight];
+				},
+				{width, height},
+			);
+		expect(await shot(1080, 1920)).toEqual([1080, 1920]);
+		expect(await shot(1600, 900)).toEqual([1600, 900]);
+		// the cap is back afterwards
+		expect((await readSize(page)).maximum).toEqual({
+			width: 1920,
+			height: 1080,
+		});
+	});
 });
 
 // The user agent makes the viewer a mobile device. No `isMobile`: the test
@@ -85,13 +115,11 @@ test.describe("SS-10918 mobile portrait", () => {
 		expect(size.css).toEqual([390, 844]);
 		expect(size.maximum).toEqual({width: 1920, height: 1080});
 		expectBuffer(size.buffer, [887, 1920]);
-		// a mobile device: the saved desktop value is the desktop default
-		const desktop = await page.evaluate(
-			() =>
-				(window as any).__perf.viewport.getViewportSettings().rendering
-					.maximumRenderingSize,
+		// the viewer runs as a mobile device (else the cap would be the desktop one)
+		const isMobile = await page.evaluate(
+			() => (window as any).SDV.SystemInfo.instance.isMobile,
 		);
-		expect(desktop).toEqual({width: 2560, height: 1440});
+		expect(isMobile).toBe(true);
 	});
 
 	test("an explicit cap is turned too", async ({page}) => {
