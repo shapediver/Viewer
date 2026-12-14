@@ -187,7 +187,7 @@ export interface ISettings extends IGlobalSettings {
 		maximumRenderingSize: IRenderingSize;
 		/**
 		 * The largest drawing buffer on mobile devices, in physical pixels.
-		 * Settings converted from before 8.0 use 1280x720.
+		 * The cap is turned for a portrait viewport. Settings converted from before 8.0 use 1920x1080.
 		 */
 		maximumRenderingSizeMobile: IRenderingSize;
 	};

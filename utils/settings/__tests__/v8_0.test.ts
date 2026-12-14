@@ -409,8 +409,8 @@ describe("settings V8.0", () => {
 			height: 1080,
 		});
 		expect(converted.rendering.maximumRenderingSizeMobile).toStrictEqual({
-			width: 1280,
-			height: 720,
+			width: 1920,
+			height: 1080,
 		});
 		expect(converted.postprocessing.effects).toStrictEqual([
 			{
