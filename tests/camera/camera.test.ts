@@ -8,9 +8,7 @@ const name = "camera";
 
 test.describe("Camera", () => {
 	test.beforeEach(async ({page}) => {
-		await page.goto(
-			"test-cdn/index.html",
-		);
+		await page.goto("test-cdn/index.html");
 	});
 
 	test("positioning", async ({page}) => {
@@ -312,6 +310,8 @@ test.describe("Camera", () => {
 			});
 			viewer.beautyRenderDelay = 100;
 			viewer.beautyRenderBlendingDuration = 100;
+			// settings 8.0 average 32 frames, which takes over a minute in the software-rendered test browser (SS-10910)
+			viewer.accumulationFrames = 0;
 			const camera = viewer.createOrthographicCamera(
 				"myOrthographicCamera",
 			);
@@ -383,6 +383,8 @@ test.describe("Camera", () => {
 			});
 			viewer.beautyRenderDelay = 100;
 			viewer.beautyRenderBlendingDuration = 100;
+			// settings 8.0 average 32 frames, which takes over a minute in the software-rendered test browser (SS-10910)
+			viewer.accumulationFrames = 0;
 			const camera = viewer.createOrthographicCamera(
 				"myOrthographicCamera",
 			);
@@ -481,6 +483,8 @@ test.describe("Camera", () => {
 			});
 			viewer.beautyRenderDelay = 100;
 			viewer.beautyRenderBlendingDuration = 100;
+			// settings 8.0 average 32 frames, which takes over a minute in the software-rendered test browser (SS-10910)
+			viewer.accumulationFrames = 0;
 			const camera = viewer.createOrthographicCamera(
 				"myOrthographicCamera",
 			);

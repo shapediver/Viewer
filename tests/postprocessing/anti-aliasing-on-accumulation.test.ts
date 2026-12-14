@@ -98,7 +98,11 @@ const skippedFrames = (page: Page) =>
 		viewport.update();
 		await viewport.getSettledScreenshot();
 		const passes = viewport.postProcessing.effectComposer!.passes;
-		const pass: any = passes[passes.length - 2];
+		// found by its effect: settings 8.0 add a bicubic upscale pass at the
+		// end of the chain (SS-10910)
+		const pass: any = passes.find((p: any) =>
+			(p.effects ?? []).some((e: any) => e.name === "SMAAEffect"),
+		);
 		const render = pass.render.bind(pass);
 		let skipped = 0;
 		pass.render = (...args: unknown[]) => {
@@ -125,7 +129,7 @@ const collectErrors = (page: Page) => {
 };
 
 test.describe("Anti-aliasing on the accumulated still image", () => {
-	test("defaults to true and is validated", async ({page}) => {
+	test("is false for converted settings and is validated", async ({page}) => {
 		await page.goto("test-cdn/index.html");
 		await createViewport(page);
 		const result = await page.evaluate(() => {
@@ -144,7 +148,8 @@ test.describe("Anti-aliasing on the accumulated still image", () => {
 				after: postProcessing.antiAliasingOnAccumulation,
 			};
 		});
-		expect(result).toEqual({initial: true, rejected: true, after: true});
+		// settings converted to 8.0 turn it off (SS-10910)
+		expect(result).toEqual({initial: false, rejected: true, after: false});
 	});
 
 	test("false: the settled image equals the one without anti-aliasing, the first frame keeps SMAA", async ({

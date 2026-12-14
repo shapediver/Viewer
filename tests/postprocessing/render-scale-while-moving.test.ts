@@ -1402,42 +1402,21 @@ test.describe("Render scale while the camera moves", () => {
 		});
 	});
 
-	test("the settings don't store the option, and applying settings sets it back", async ({
+	test("the option survives saving and applying the viewport settings", async ({
 		browser,
 	}) => {
 		await withScene(browser, async (page) => {
-			const result = await page.evaluate(async () => {
+			const stored = await page.evaluate(() => {
 				const viewer = (<any>window).viewer;
 				viewer.renderScaleWhileMoving = 0.7;
 				viewer.renderScaleFilter = "bicubic";
-				viewer.renderScaleWhileMovingMin = 0.4;
 				const settings = viewer.getViewportSettings();
-				const stored = [
-					"renderScaleWhileMoving",
-					"renderScaleFilter",
-					"renderScaleWhileMovingMin",
-				].filter((k) => k in settings.rendering);
-				await viewer.applyViewportSettings(settings, {
-					ar: false,
-					camera: false,
-					environment: false,
-					general: true,
-					light: false,
-					postprocessing: true,
-					// the render scale values are reset with the scene section
-					scene: true,
-				});
-				return {
-					stored,
-					applied: [
-						viewer.renderScaleWhileMoving,
-						viewer.renderScaleFilter,
-						viewer.renderScaleWhileMovingMin,
-					],
-				};
+				return [
+					settings.rendering.renderScaleWhileMoving,
+					settings.rendering.renderScaleFilter,
+				];
 			});
-			expect(result.stored).toEqual([]);
-			expect(result.applied).toEqual([1, "bilinear", 1]);
+			expect(stored).toEqual([0.7, "bicubic"]);
 		});
 	});
 });

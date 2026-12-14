@@ -68,6 +68,8 @@ test.describe("Screen space reflections", () => {
 			});
 			viewport.beautyRenderDelay = 100;
 			viewport.beautyRenderBlendingDuration = 1;
+			// settings 8.0 average 32 frames, which takes over a minute in the software-rendered test browser (SS-10910)
+			viewport.accumulationFrames = 0;
 			viewport.clearColor = "#e4e4e4";
 			viewport.toneMapping = SDV.TONE_MAPPING.ACES_FILMIC;
 			viewport.postProcessing.hdr = true;
@@ -147,6 +149,8 @@ test.describe("Screen space reflections", () => {
 			});
 			viewport.beautyRenderDelay = 100;
 			viewport.beautyRenderBlendingDuration = 1;
+			// settings 8.0 average 32 frames, which takes over a minute in the software-rendered test browser (SS-10910)
+			viewport.accumulationFrames = 0;
 			viewport.clearColor = "#e4e4e4";
 			viewport.toneMapping = SDV.TONE_MAPPING.ACES_FILMIC;
 			viewport.postProcessing.hdr = true;
@@ -215,6 +219,8 @@ test.describe("Screen space reflections", () => {
 			});
 			viewport.beautyRenderDelay = 100;
 			viewport.beautyRenderBlendingDuration = 1;
+			// settings 8.0 average 32 frames, which takes over a minute in the software-rendered test browser (SS-10910)
+			viewport.accumulationFrames = 0;
 			// a screenshot then draws a new frame instead of the accumulated one
 			viewport.accumulationFrames = 0;
 			viewport.postProcessing.addEffect({

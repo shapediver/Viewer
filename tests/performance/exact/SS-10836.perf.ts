@@ -512,24 +512,7 @@ test("SS-10836 several viewport settings applied at once (a settings preset): no
 	// takes 3 to 12 s to link (see the header). Gems with shadows are left to
 	// the wait-limit path on purpose; the jewelry case below does not cover
 	// them either (its light section removes all lights).
-	// Settings 7.1 (viewer 3.24.0) have no gem options: applying them sets the
-	// 3.23 values, so the two options are set through the API before the first
-	// show and the settings change them back.
-	await prepare(page, {
-		gem: true,
-		viewport: {gemExitPointSearch: "exact", gemDispersionMode: "exit"},
-	});
-	// Applying settings sets sphere tracing. A tracing change recaptures the
-	// gem normal maps, and each capture shader links in the setter's render
-	// call. Once the scene is shown (so the gems exist), switch to sphere and
-	// back to plane tracing, where the two options have an effect, outside the
-	// measured window: both variants are linked before it.
-	await show(page);
-	await page.evaluate(() => {
-		const viewport = (window as any).__perf.viewport;
-		viewport.gemTracing = "sphere";
-		viewport.gemTracing = "facets";
-	});
+	await prepare(page, {gem: true});
 	const result = await changeSetting(page, async () => {
 		const perf = (window as any).__perf;
 		const SDV = (window as any).SDV;
@@ -537,9 +520,10 @@ test("SS-10836 several viewport settings applied at once (a settings preset): no
 		// API (the general and the scene section, which hold the gem options,
 		// the tone mapping and the shadows). The settings of the viewport are
 		// changed, not a preset: a preset would also change the grid, the
-		// ground plane and the lights, which are other flows. The settings
-		// also set the gem tracing to sphere (plane -> sphere is primed above).
+		// ground plane, the lights and the gem tracing, which are other flows.
 		const settings = perf.viewport.getViewportSettings();
+		settings.material.gemExitPointSearch = "exact";
+		settings.material.gemDispersionMode = "exit";
 		settings.rendering.toneMapping =
 			perf.viewport.toneMapping === SDV.TONE_MAPPING.AGX
 				? SDV.TONE_MAPPING.NEUTRAL
@@ -548,9 +532,6 @@ test("SS-10836 several viewport settings applied at once (a settings preset): no
 			general: true,
 			scene: true,
 		});
-		// back to plane tracing: the settings changed the exit point search
-		// and the dispersion mode back to legacy and path under it
-		perf.viewport.gemTracing = "facets";
 	});
 	const note = JSON.stringify(result);
 	expectNoLinkInFrame(result, note);
@@ -560,18 +541,14 @@ test("SS-10836 several viewport settings applied at once (a settings preset): no
  * The jewelry preset applied as a whole linked two programs inside a
  * frame or a render call (found with the call stacks of `linkProgram`);
  * both are compiled before the draw now:
- * Settings 7.1 hold neither gem tracing and resolution nor accumulation, so the
- * test sets them through the API right after applying the preset. Both
- * capture shader variants (sphere and plane) are linked before the window: the
- * plane one when the scene is shown, the sphere one by switching the tracing:
- * 1. `gemTracing` sphere -> facets and `gemNormalMapResolution` 1024 -> 512: the setter
+ * 1. `gemNormalMapResolution` 1024 -> 512 (the preset value): the setter
  *    recaptures the gem normal maps synchronously
  *    (`GeometryLoader.recaptureGemNormalMaps` -> `captureGemCubeNormalMap`
  *    -> `CubeCamera.update`). The capture shader (`GEM_PLANE_DISTANCE`) is
  *    linked in that render call, into a render target, inside the API call.
  *    The program is not part of any compile, and `mesh.material.dispose()`
  *    of the shared capture material dropped it after every capture.
- * 2. Still-frame accumulation is switched on: the lazy
+ * 2. The `scene` section turns on still-frame accumulation: the lazy
  *    `StillFrameAccumulator` links its `LINEAR_ACCUMULATION` ShaderMaterial
  *    inside `animate` -> `paintFrame` -> `StillFrameAccumulator.endFrame`.
  *    The compile before the draw does not cover it.
@@ -581,20 +558,7 @@ test("SS-10836 several viewport settings applied at once (a settings preset): no
 test("SS-10836 the jewelry preset applied as a whole: no program links in a frame", async ({
 	page,
 }) => {
-	// The scene is shown with plane tracing (facets; the legacy engine values
-	// of `perf.create` set 1024), which links the plane capture shader. The
-	// switches below link the sphere one, outside the measured window, and end
-	// on sphere/1024, which is what applying the preset sets, so the preset
-	// changes neither the tracing nor the resolution. HDR stays off, the
-	// engine value.
 	await prepare(page, {gem: true, shadowLight: true});
-	await show(page);
-	await page.evaluate(() => {
-		const viewport = (window as any).__perf.viewport;
-		viewport.gemTracing = "sphere";
-		viewport.gemTracing = "facets";
-		viewport.gemTracing = "sphere";
-	});
 	// On a GPU the window runs through the beauty phase without a render()
 	// per frame, where the soft shadows and the accumulator draw. SwiftShader
 	// has no soft shadow rendering, so only the compile part is covered there.
@@ -605,10 +569,11 @@ test("SS-10836 the jewelry preset applied as a whole: no program links in a fram
 			const perf = (window as any).__perf;
 			const SDV = (window as any).SDV;
 			const settings = SDV.defaultSettings.jewelry();
-			// The environment section applies too (the clear color, the map
-			// intensity, rotation and filtering, ...), but the map itself stays
-			// NONE: the preset's map is a hosted file, and the test needs no
-			// network.
+			settings.material.gemTracing = "facets";
+			// The environment section applies too (mapAnalyticDfg,
+			// mapSquaredRoughnessBend, the contact shadow, ...), but the map
+			// itself stays NONE: the preset's map is a hosted file, and the
+			// test needs no network.
 			settings.environment.map = SDV.ENVIRONMENT_MAP_EMPTY.NONE;
 			await perf.viewport.applyViewportSettings(settings, {
 				general: true,
@@ -616,11 +581,6 @@ test("SS-10836 the jewelry preset applied as a whole: no program links in a fram
 				light: true,
 				environment: true,
 			});
-			// settings 7.1 hold none of these; the API sets them after applying
-			perf.viewport.gemTracing = "facets";
-			perf.viewport.gemNormalMapResolution = 512;
-			perf.viewport.accumulationFrames = 32;
-			perf.viewport.accumulationMode = "hdr";
 		},
 		{render: !gpu, beauty: gpu},
 	);

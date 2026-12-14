@@ -4,15 +4,12 @@ import * as path from "path";
 
 /**
  * Values of a viewport without session settings (SS-10903). Its rendering
- * engine starts with its own values: the new look for tone mapping, PBR mode,
- * orientation, the gem options and the maximum rendering size (2560x1440), and
- * the default settings' clear color and helper visibilities. There is no
- * environment map, no HDR and no effects. A viewport created with
- * `SESSION_SETTINGS_MODE.NONE` applies the default settings 7.1 once instead,
- * so it also has the default environment map and SSAO (without excludeGems),
- * and never loads the old `photo_studio`. Settings 7.1 (viewer 3.24.0) don't
- * store the new values, so the 10 listed in `NONE_VALUES` and HDR (off) are
- * the 3.23 ones.
+ * engine starts with the values of the default settings that cost nothing:
+ * clear color, tone mapping, PBR mode, gem values, helper visibilities and the
+ * maximum rendering size. The environment map, HDR and the effects are not part
+ * of them. A viewport created with `SESSION_SETTINGS_MODE.NONE` applies the
+ * complete default settings once instead, so it also has the default
+ * environment map, HDR and SSAO, and never loads the old `photo_studio`.
  */
 
 const ASSET_HOST = "https://session-less-defaults.viewertests.invalid";
@@ -44,7 +41,7 @@ const serveAssets = (page: Page) =>
 const readValues = () => {
 	const SDV = (<any>window).SDV;
 	const viewport = SDV.viewports["myViewport"];
-	const effects: {type: string; properties?: Record<string, unknown>}[] =
+	const effects: {type: string}[] =
 		viewport.postProcessing.getPostProcessingEffectsArray();
 	const objects = new Set<string>();
 	const visible: Record<string, boolean> = {};
@@ -80,20 +77,13 @@ const readValues = () => {
 		emptyEnvironmentMap: SDV.ENVIRONMENT_MAP_EMPTY.NULL,
 		hdr: <boolean>viewport.postProcessing.hdr,
 		effectTypes: effects.map((e) => e.type),
-		// the SSAO of the default settings 7.1 does not exclude gems
-		ssaoExcludeGems: effects
-			.filter((e) => e.type === "ssao")
-			.map((e) => e.properties?.excludeGems === true),
 		contactShadowCreated: objects.has("contactShadow"),
 		contactShadowVisible: visible["contactShadow"] === true,
 		groundPlaneCreated: objects.has("groundPlane"),
 	};
 };
 
-/**
- * The engine's starting values of a viewport without session settings, as the
- * getters report them. Applying `defaultSettings.default` gives `NONE_VALUES`.
- */
+/** The values of `defaultSettings.default`, as the getters report them. */
 const DEFAULT_VALUES = {
 	clearColor: "#e2e2e2",
 	toneMapping: "aces_filmic",
@@ -114,25 +104,6 @@ const DEFAULT_VALUES = {
 	groundPlaneColor: "#636363",
 	contactShadowVisibility: true,
 	contactShadowDarkness: 1.5,
-};
-
-/**
- * A viewport with `SESSION_SETTINGS_MODE.NONE` applies the default settings
- * 7.1 once (viewer 3.24.0 stays on settings 7.1), so the values that 7.1 does not
- * store are the 3.23 ones, not the engine values above.
- */
-const NONE_VALUES = {
-	...DEFAULT_VALUES,
-	maximumRenderingSize: {width: 1920, height: 1080},
-	environmentMapPbrMode: "legacy",
-	environmentMapOrientation: "legacy",
-	physicalGemDispersion: false,
-	physicalGemFresnel: false,
-	gemLighting: "all",
-	gemEnvironmentMapIntensity: 1,
-	gemClampColor: true,
-	gemTracing: "sphere",
-	gemNormalMapResolution: 1024,
 };
 
 test.describe("Viewport without session settings", () => {
@@ -214,12 +185,11 @@ test.describe("Viewport without session settings", () => {
 			});
 		});
 
-		// the rest of the default settings is applied: SSAO comes from the
-		// settings only, the engine has none; settings 7.1 have no HDR
+		// the rest of the default settings is applied: hdr and SSAO come
+		// from the settings only, the engine has neither
 		const values = await page.evaluate(readValues);
-		expect(values.hdr).toBe(false);
+		expect(values.hdr).toBe(true);
 		expect(values.effectTypes).toContain("ssao");
-		expect(values.ssaoExcludeGems).not.toContain(true);
 		expect(values.toneMapping).toBe("aces_filmic");
 		expect(values.rendererToneMapping).toBe(4);
 		expect(values.clearColor).toBe("#e2e2e2");
@@ -263,13 +233,12 @@ test.describe("Viewport without session settings", () => {
 		});
 
 		const values = await page.evaluate(readValues);
-		expect(values).toMatchObject(NONE_VALUES);
+		expect(values).toMatchObject(DEFAULT_VALUES);
 		expect(values.environmentMap).toBe("default_studio");
-		expect(values.hdr).toBe(false);
+		expect(values.hdr).toBe(true);
 		expect(
 			values.effectTypes.some((t) => t === "ssao" || t === "hbao"),
 		).toBe(true);
-		expect(values.ssaoExcludeGems).not.toContain(true);
 
 		expect(result.inputs.length).toBeGreaterThan(0);
 		expect(result.inputs.every((i) => i.includes("default_studio"))).toBe(

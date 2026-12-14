@@ -243,7 +243,6 @@ export interface ISessionApi {
 	/**
 	 * Update all or some settings of the current session and the viewports based on the Geometry Backend
 	 * response object of another model.
-	 * Applying settings sets the rendering options that settings don't store (for example `postProcessing.hdr`, `accumulationFrames`, the gem options) back to their 3.23 values, for the sections that are applied.
 	 *
 	 * @see IViewportApi.sessionSettingsMode
 	 * @see IViewportApi.sessionSettingsId
