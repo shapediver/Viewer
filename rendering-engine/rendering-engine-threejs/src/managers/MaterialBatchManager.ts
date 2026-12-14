@@ -1364,7 +1364,9 @@ export class MaterialBatchManager {
 		// and still use planned budget in this call.
 		// A chunk of large members that ends below FEW_MEMBERS members would
 		// stay lone meshes (isFewLarge) and waste planned budget, so a large
-		// member starts a copy chunk only when the room covers that many.
+		// member starts a copy chunk only when the room covers that many and
+		// that many copies fit one batch. A key with fewer large members than
+		// that can still end as lone meshes after using planned budget.
 		const canCopy = this.copiesSharedGeometry();
 		let planned = 0;
 		const room = () => COPY_BUDGET - this.copiedTotal() - planned;
@@ -1400,10 +1402,11 @@ export class MaterialBatchManager {
 					// Without that room, the member only shares.
 					copy:
 						copies &&
-						room() >=
-							(entry.vertices >= LARGE_MEMBER_VERTICES
-								? (FEW_MEMBERS - 1) * entry.vertices
-								: entry.vertices),
+						(entry.vertices >= LARGE_MEMBER_VERTICES
+							? room() >= (FEW_MEMBERS - 1) * entry.vertices &&
+								FEW_MEMBERS * entry.vertices <= MAX_VERTICES &&
+								FEW_MEMBERS * entry.indices <= MAX_INDICES
+							: room() >= entry.vertices),
 				};
 				chunks.push(chunk);
 			}
