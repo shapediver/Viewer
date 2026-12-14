@@ -257,9 +257,10 @@ const VIEWPORT_SETTERS: {
 	};
 
 	// The model stores effects of its own (an SSAO): they are replaced, so
-	// that two ambient occlusions do not stack. The effects of the jewelry
-	// preset are contact darkening in crevices, screen-space reflections on
-	// the metal and a glow on the brightest highlights.
+	// that two ambient occlusions do not stack. The effects of this
+	// example are the jewelry values of the 3.24 development preset: contact
+	// darkening in crevices, screen-space reflections on the metal and a glow
+	// on the brightest highlights.
 	const applyEffects = () => {
 		const effectTokens = viewport.postProcessing.getEffectTokens();
 		for (const token in effectTokens)

@@ -159,6 +159,7 @@ export interface IViewportApi {
 	 * The number of jittered frames that are averaged on desktop devices once the
 	 * camera and the scene are still. This smooths edges, small facets and highlights.
 	 * Any change restarts the averaging. 0 and 1 turn it off. (default: 0)
+	 * Applying settings sets 0.
 	 *
 	 * The averaging runs in the same frames as the soft-shadow fade and starts once the
 	 * shadows have settled. The event `BEAUTY_RENDERING_FINISHED` is emitted
@@ -168,11 +169,12 @@ export interface IViewportApi {
 	accumulationFrames: number;
 	/**
 	 * Like {@link accumulationFrames}, for mobile devices. (default: 0)
+	 * Applying settings sets 0.
 	 */
 	accumulationFramesMobile: number;
 	/**
 	 * Whether ambient occlusion (the SSAO and HBAO effects, in the "composite" and the "shading" mode)
-	 * is drawn while the camera moves. (default: true)
+	 * is drawn while the camera moves. (default: true) Applying settings sets true.
 	 * false: frames drawn while the camera moves leave the ambient occlusion out. It returns at full
 	 * strength on the first frame of the beauty rendering after the camera stopped
 	 * (that is, {@link beautyRenderDelay} after the camera stopped). The camera moves from
@@ -182,9 +184,9 @@ export interface IViewportApi {
 	ambientOcclusionWhileMoving: boolean;
 	/**
 	 * The fraction of the drawing buffer's width and height the frames are rendered at while the
-	 * camera moves, 0.25 to 1 (default: 1, full size; the property clamps other values, settings outside the range fail validation). (SS-10762)
+	 * camera moves, 0.25 to 1 (default: 1, full size; the property clamps other values). (SS-10762)
 	 * It is the scale of the first frames of each camera move and the top of the adaptive range
-	 * of {@link renderScaleWhileMovingMin}. The jewelry preset uses 1, with a minimum of 0.5.
+	 * of {@link renderScaleWhileMovingMin}. For jewelry, 1 with a minimum of 0.5 is recommended.
 	 * Smaller scales (this value or the adaptive scale) draw fewer pixels and are enlarged with
 	 * {@link renderScaleFilter} in the last pass. The drawing buffer, the canvas size and screenshots stay at full size. After the
 	 * camera stops (the `CAMERA_END` event), the frames return to full size right away, but keep the
@@ -206,7 +208,7 @@ export interface IViewportApi {
 	 * drops the kept image or copy. The screen-space reflection history still starts over.
 	 * Points keep their size on screen while the scale is below 1.
 	 * No effect without post-processing, and not while manual post-processing is on.
-	 * Settings converted from before 7.2 use 1.
+	 * Settings (7.1) don't store the value; applying settings sets it to 1.
 	 */
 	renderScaleWhileMoving: number;
 	/**
@@ -216,11 +218,12 @@ export interface IViewportApi {
 	 * pushes a pixel past its brightest or darkest neighbour), applied to the smaller frames while the camera moves.
 	 * Moving frames at full size are neither enlarged nor sharpened. With `accumulationMode = "hdr"`
 	 * and more than 1 accumulation frame it fades out over the frames after the stop when the last
-	 * moving frame was smaller than full size; otherwise it ends at the stop. Screenshots are not sharpened. The jewelry preset uses "sharp".
+	 * moving frame was smaller than full size; otherwise it ends at the stop. Screenshots are not sharpened. "sharp" is recommended for jewelry.
+	 * Settings (7.1) don't store the value; applying settings sets it to "bilinear".
 	 */
 	renderScaleFilter: "bilinear" | "bicubic" | "sharp";
 	/**
-	 * The lowest render scale while the camera moves, 0.25 to 1 (default: 1; the property clamps other values, settings outside the range fail validation). (SS-10743)
+	 * The lowest render scale while the camera moves, 0.25 to 1 (default: 1; the property clamps other values). (SS-10743)
 	 * When below {@link renderScaleWhileMoving} (also when that is 1), the scale adapts to the frame
 	 * time: each camera move starts at {@link renderScaleWhileMoving} (a drag that starts while the
 	 * camera still glides, or right after it stops, continues that move), the scale drops while the median
@@ -231,8 +234,8 @@ export interface IViewportApi {
 	 * again at {@link renderScaleWhileMoving} on any redraw request, for example a scene, settings or
 	 * canvas size change, or a hover highlight.
 	 * 1 (or any value >= {@link renderScaleWhileMoving}): the scale stays at {@link renderScaleWhileMoving}.
-	 * The jewelry preset uses 0.5.
-	 * Settings converted from before 7.2 use 1.
+	 * 0.5 is recommended for jewelry.
+	 * Settings (7.1) don't store the value; applying settings sets it to 1.
 	 */
 	renderScaleWhileMovingMin: number;
 	/**
@@ -240,11 +243,11 @@ export interface IViewportApi {
 	 * reflections settle, instead of six times within one frame (default: false). (SS-10767)
 	 * Removes a 66 to 88 ms hitch at each camera stop; the still image starts about 4 frames later.
 	 * false: drawn six times in one frame.
-	 * Settings converted from before 7.2 use false.
+	 * Settings (7.1) don't store the value; applying settings sets it to false.
 	 */
 	settleReflectionsOverFrames: boolean;
 	/**
-	 * Where the frames of {@link accumulationFrames} are averaged. (default: "display", the legacy look)
+	 * Where the frames of {@link accumulationFrames} are averaged. (default: "display", the legacy look; applying settings sets "display")
 	 * "display" averages the finished frames on the canvas, after post-processing and tone mapping.
 	 * "hdr" averages the scene in the high dynamic range buffer of the post-processing, before bloom
 	 * and tone mapping, which then run once on the average. Small bright highlights keep their
@@ -318,7 +321,7 @@ export interface IViewportApi {
 	 */
 	environmentMap: string | string[];
 	/**
-	 * Uses the analytic approximation of the environment reflection term (DFG) from older three.js versions instead of the lookup table. Polished metal gets slightly brighter, matching renderers on older three.js. Independent of `environmentMapPbrMode`. In the `LEGACY` PBR mode it has no effect, because that mode already uses it. (default: false)
+	 * Uses the analytic approximation of the environment reflection term (DFG) from older three.js versions instead of the lookup table. Polished metal gets slightly brighter, matching renderers on older three.js. Independent of `environmentMapPbrMode`. In the `LEGACY` PBR mode it has no effect, because that mode already uses it. (default: false) Applying settings sets false.
 	 */
 	environmentMapAnalyticDfg: boolean;
 	/**
@@ -330,7 +333,7 @@ export interface IViewportApi {
 	 */
 	environmentMapBlurriness: number;
 	/**
-	 * How the blurred levels of HDR environment maps are prefiltered. `GGX` (default) uses the GGX importance sampling of current three.js. `GAUSSIAN` uses the Gaussian blur of three.js r160 and older: polished metal on thin, curved parts reflects a slightly brighter environment, matching renderers on older three.js. The sharp level, and so mirror-like surfaces away from edges and gems with roughness 0, are the same in both. Changing it reloads the current environment map. Cube maps of six images are not affected.
+	 * How the blurred levels of HDR environment maps are prefiltered. `GGX` (default) uses the GGX importance sampling of current three.js. `GAUSSIAN` uses the Gaussian blur of three.js r160 and older: polished metal on thin, curved parts reflects a slightly brighter environment, matching renderers on older three.js. The sharp level, and so mirror-like surfaces away from edges and gems with roughness 0, are the same in both. Changing it reloads the current environment map. Cube maps of six images are not affected. Applying settings sets `GGX`.
 	 */
 	environmentMapFiltering: ENVIRONMENT_MAP_FILTERING;
 	/**
@@ -343,11 +346,11 @@ export interface IViewportApi {
 	 */
 	environmentMapIntensity: number;
 	/**
-	 * The orientation of custom .hdr environment maps. `LEGACY` keeps the orientation of earlier Viewer versions, a quarter turn around the vertical axis off from three.js. `THREEJS` (default) uses the same orientation as three.js and other tools for the same file. Built-in presets are not affected.
+	 * The orientation of custom .hdr environment maps. `LEGACY` keeps the orientation of earlier Viewer versions, a quarter turn around the vertical axis off from three.js. `THREEJS` (engine default) uses the same orientation as three.js and other tools for the same file. Built-in presets are not affected. Applying settings (also with `SESSION_SETTINGS_MODE.NONE`) sets `LEGACY`.
 	 */
 	environmentMapOrientation: ENVIRONMENT_MAP_ORIENTATION;
 	/**
-	 * The PBR environment-map shader mode. (default: modern) `legacy` is the three.js r162 behavior of earlier Viewer versions.
+	 * The PBR environment-map shader mode. (engine default: modern) `legacy` is the three.js r162 behavior of earlier Viewer versions. Applying settings (also with `SESSION_SETTINGS_MODE.NONE`) sets `legacy`.
 	 */
 	environmentMapPbrMode: ENVIRONMENT_MAP_PBR_MODE;
 	/**
@@ -361,23 +364,23 @@ export interface IViewportApi {
 	 */
 	environmentMapRotation: quat;
 	/**
-	 * Bends the reflection vector of rough reflections towards the surface normal by roughness² like older three.js versions (r162 and older), instead of roughness⁴. The highlights on polished, thin and curved metal land where renderers on older three.js put them. Independent of `environmentMapPbrMode`. In the `LEGACY` PBR mode it has no effect, because that mode already bends by roughness². (default: false)
+	 * Bends the reflection vector of rough reflections towards the surface normal by roughness² like older three.js versions (r162 and older), instead of roughness⁴. The highlights on polished, thin and curved metal land where renderers on older three.js put them. Independent of `environmentMapPbrMode`. In the `LEGACY` PBR mode it has no effect, because that mode already bends by roughness². (default: false) Applying settings sets false.
 	 */
 	environmentMapSquaredRoughnessBend: boolean;
 	/**
-	 * How a ray bends when it leaves a gem. (default: "legacy", the legacy look)
+	 * How a ray bends when it leaves a gem. (default: "legacy", the legacy look; applying settings sets "legacy")
 	 * "legacy" bends it with 1 / refraction index, the look tuned by eye that existing models show.
 	 * "physical" bends it with the refraction index (Snell's law), like other physically based gem renderers. Other facets light up, and the stones get slightly brighter.
 	 */
 	gemExitRefraction: "legacy" | "physical";
 	/**
-	 * How a gem looks up the environment map. (default: "metal", the legacy look)
+	 * How a gem looks up the environment map. (default: "metal", the legacy look; applying settings sets "metal")
 	 * "metal" shows the environment in the same direction as the polished metal next to the gem.
 	 * "mirrored" looks up the outer reflection at the opposite direction and negates the vertical component (world z) of every lookup for light leaving the gem. The gem then shows the environment mirrored compared with the metal, as other gem renderers do, and other facets light up. On an environment that differs between top and bottom (sky above, floor below), the gem shows the floor where the sky is expected.
 	 */
 	gemEnvironmentMapLookup: "metal" | "mirrored";
 	/**
-	 * How a gem finds the point and facet where a ray leaves the stone. (default: "legacy", the legacy look)
+	 * How a gem finds the point and facet where a ray leaves the stone. (default: "legacy", the legacy look; applying settings sets "legacy")
 	 * "legacy": two plane steps, normal of the last plane kept (the legacy look).
 	 * "reference": two plane steps, then the facet normal is read again at the hit point, as other gem renderers do; more facets get dark.
 	 * "exact": eight plane steps, closer to the exact exit point, more texture reads per bounce.
@@ -385,33 +388,33 @@ export interface IViewportApi {
 	 */
 	gemExitPointSearch: "legacy" | "reference" | "exact";
 	/**
-	 * How a gem splits white light into colours. (default: "path", the legacy look)
+	 * How a gem splits white light into colours. (default: "path", the legacy look; applying settings sets "path")
 	 * "path": each colour channel traces its own path with its own refraction index, along the whole path inside the stone.
 	 * "exit": one path with one refraction index for all colours; the colours split only where the light leaves the stone, by a fraction of the material's `dispersion` (a quarter for red and blue, in opposite directions, so about ±0.01 for diamond). Traces one path instead of three.
 	 * Only has an effect for gems with a `dispersion` other than 0.
 	 */
 	gemDispersionMode: "path" | "exit";
 	/**
-	 * How light is weighted inside gems. (default: "legacy", the legacy look)
+	 * How light is weighted inside gems. (default: "legacy", the legacy look; applying settings sets "legacy")
 	 * "legacy" uses Schlick Fresnel weights, and after the last bounce the rest of the light always continues along the reflected direction.
 	 * "lossy" uses Fresnel weights from an approximation of the environment BRDF at roughness 0. Less light is carried on at every bounce than in "legacy", light may already leave at the first inner hit, and after the last bounce only totally reflected light continues, along its unreflected direction. Other facets light up and the stones get slightly darker. It replaces the weights of `physicalGemFresnel`.
 	 */
 	gemInternalLight: "legacy" | "lossy";
 	/**
-	 * Which lights shade gems. (default: "environment")
+	 * Which lights shade gems. (engine default: "environment"; applying settings, also with `SESSION_SETTINGS_MODE.NONE`, sets "all")
 	 * "all" evaluates the point, spot, directional and rect-area lights, the ambient and hemisphere lights and the environment map on every surface the ray hits.
 	 * "firstSurface" evaluates the point, spot, directional and rect-area lights on the first surface only and uses the environment and ambient light for the internal bounces, which cuts the shader cost.
 	 * "environment" ignores all scene lights (including ambient and hemisphere lights): the environment map is the only light on the first surface and the internal bounces.
 	 */
 	gemLighting: "all" | "firstSurface" | "environment";
 	/**
-	 * Whether light leaving gems shows the opaque scene behind them, such as prongs, bezels and the band, refracted in screen space. (default: false, the legacy look)
+	 * Whether light leaving gems shows the opaque scene behind them, such as prongs, bezels and the band, refracted in screen space. (default: false, the legacy look; applying settings sets false)
 	 * Without it, the light leaving a stone only shows the environment map. Other gems, transparent objects and the background color behind a stone are not part of the scene it shows; there the environment map is used as before. With `environmentMapAsBackground`, the visible background is refracted like the scene.
 	 * The opaque scene is drawn a second time per frame (three.js's transmission pass), and the gems are drawn after the opaque objects and before all other transparent objects. Has no effect on mobile devices.
 	 */
 	gemSceneRefraction: boolean;
 	/**
-	 * Factor on the environment reflections that gems trace, on top of `environmentMapIntensity`. Must be 0 or larger. (default: 1.2)
+	 * Factor on the environment reflections that gems trace, on top of `environmentMapIntensity`. Must be 0 or larger. (engine default: 1.2; applying settings, also with `SESSION_SETTINGS_MODE.NONE`, sets 1)
 	 * It applies to all gems, also to gems whose material has its own environment map. Use it to match the brightness of the stones to the rest of the scene for a given environment map.
 	 */
 	gemEnvironmentMapIntensity: number;
@@ -422,7 +425,7 @@ export interface IViewportApi {
 	 * Metal, other materials and the background keep `environmentMap`.
 	 * With any `materialOverrideType` set (also `MATERIAL_TYPE.GEM`), gems are not drawn with the gem shader, so it has no effect there.
 	 * If the map fails to load, an error is logged, the previous gem map stays and `gemEnvironmentMap` returns it again.
-	 * (default: undefined, gems use `environmentMap` as before)
+	 * (default: undefined, gems use `environmentMap` as before; applying settings sets undefined)
 	 */
 	gemEnvironmentMap: string | string[] | undefined;
 	/**
@@ -430,21 +433,21 @@ export interface IViewportApi {
 	 * and independent of it. `environmentMapOrientation` applies to a custom .hdr gem map
 	 * the same way as to the viewport map. No effect without `gemEnvironmentMap`.
 	 * Gems with their own `envMap` keep following `environmentMapRotation`.
-	 * (default: [0,0,0,1])
+	 * (default: [0,0,0,1]; applying settings sets [0,0,0,1])
 	 */
 	gemEnvironmentMapRotation: quat;
 	/**
-	 * Whether gems clamp their traced colors at 1 when no post-processing effect renders the scene into an HDR buffer. (default: false)
+	 * Whether gems clamp their traced colors at 1 when no post-processing effect renders the scene into an HDR buffer. (engine default: false; applying settings, also with `SESSION_SETTINGS_MODE.NONE`, sets true)
 	 * With the clamp, stones never reach white after tone mapping in viewports without effects. Set it to false to let the highlights of the stones reach white there as well. With `hdr` and at least one effect the colors are never clamped.
 	 */
 	gemClampColor: boolean;
 	/**
-	 * The resolution per cube face of the map that captures the facets of a gem. Allowed values are 256, 512 and 1024. (default: 512)
+	 * The resolution per cube face of the map that captures the facets of a gem. Allowed values are 256, 512 and 1024. (engine default: 512; applying settings, also with `SESSION_SETTINGS_MODE.NONE`, sets 1024)
 	 * Used for gems whose material does not set `normalMapResolution`. Changing it captures the facet maps of the gems already in the scene again.
 	 */
 	gemNormalMapResolution: number;
 	/**
-	 * How light is traced inside gems. (default: "facets")
+	 * How light is traced inside gems. (engine default: "facets"; applying settings, also with `SESSION_SETTINGS_MODE.NONE`, sets "sphere")
 	 * "facets" traces against the facet planes of the stone and uses the full inverse of the model matrix for the camera position, which is more accurate and correct for scaled stones; it is only used if the device supports it, otherwise sphere tracing is used.
 	 * Changing it captures the facet maps of the gems already in the scene again.
 	 */
@@ -495,11 +498,12 @@ export interface IViewportApi {
 	 * Largest drawing buffer, in physical pixels.
 	 * The CSS size of the viewport may be larger; the buffer is scaled down to fit.
 	 * devicePixelRatio is applied before this cap.
-	 * Default: 2560×1440 on desktop, 1280×720 on mobile.
+	 * The cap is turned to the view: its long side limits the long side of the view,
+	 * so 1920×1080 also allows a portrait buffer of 1080×1920.
+	 * Engine default: 2560×1440 on desktop, 1920×1080 on mobile.
 	 *
-	 * The value is the one for the current device. Settings version 7.2 stores a desktop and a mobile value
-	 * (`rendering.maximumRenderingSize`, `rendering.maximumRenderingSizeMobile`) and applies the one that matches the device.
-	 * Settings without these values (saved before 7.2) use 1920×1080 on desktop and 1280×720 on mobile.
+	 * The value is the one for the current device. Settings (7.1) don't store the value; applying settings
+	 * (also with `SESSION_SETTINGS_MODE.NONE`) sets it to 1920×1080 on desktop and on mobile.
 	 */
 	maximumRenderingSize: {width: number; height: number};
 	/**
@@ -510,11 +514,11 @@ export interface IViewportApi {
 	 */
 	outputEncoding: TEXTURE_ENCODING;
 	/**
-	 * Uses physically based dispersion for gem materials: the refraction index of a gem is its mid-spectrum (D line) value, its dispersion is n(G line) − n(B line) (diamond 0.044), and blue light bends most, at entry and exit of the stone. When false, the legacy dispersion is kept, as in models from before settings version 7.2. (default: true)
+	 * Uses physically based dispersion for gem materials: the refraction index of a gem is its mid-spectrum (D line) value, its dispersion is n(G line) − n(B line) (diamond 0.044), and blue light bends most, at entry and exit of the stone. When false, the legacy dispersion is kept, as in 3.23. (engine default: true; settings (7.1) don't store the value, and applying settings, also with `SESSION_SETTINGS_MODE.NONE`, sets false)
 	 */
 	physicalGemDispersion: boolean;
 	/**
-	 * Uses the physical Fresnel weights for the light inside gems: at every facet the light hits from inside, the share 1 − reflectance leaves the stone and the rest keeps bouncing, so most light leaves at the first facet it can pass. This gives larger, calmer facet patterns. When false, the legacy look is kept (default: true), where only the share of the reflectance leaves and the facet patterns are finer.
+	 * Uses the physical Fresnel weights for the light inside gems: at every facet the light hits from inside, the share 1 − reflectance leaves the stone and the rest keeps bouncing, so most light leaves at the first facet it can pass. This gives larger, calmer facet patterns. When false, the legacy look is kept (engine default: true; applying settings, also with `SESSION_SETTINGS_MODE.NONE`, sets false), where only the share of the reflectance leaves and the facet patterns are finer.
 	 */
 	physicalGemFresnel: boolean;
 	/**
@@ -562,7 +566,7 @@ export interface IViewportApi {
 	 */
 	readonly loadingProgress: ILoadingProgress;
 	/**
-	 * How the shadow of a light is filtered. (default: "smooth")
+	 * How the shadow of a light is filtered. (default: "smooth"; applying settings sets "smooth")
 	 * "smooth": the shadow edge is smoothed (3×3 filter, 16 shadow-map reads per pixel).
 	 * "hard": one shadow-map read per pixel, like plain three.js. The shadow edge is aliased, and
 	 * {@link softShadows} has no effect. The shader programs are smaller and faster to compile.
@@ -588,7 +592,7 @@ export interface IViewportApi {
 	 */
 	softShadows: boolean;
 	/**
-	 * Whether soft shadows are drawn while the camera moves. (default: true)
+	 * Whether soft shadows are drawn while the camera moves. (default: true) Applying settings sets true.
 	 * false: frames drawn while the camera moves show hard shadows. After the camera stopped, the soft
 	 * shadows fade in as before ({@link beautyRenderDelay}, {@link beautyRenderBlendingDuration}).
 	 * The camera moves from `CAMERA_START` until the beauty rendering starts, which covers user
@@ -665,6 +669,7 @@ export interface IViewportApi {
 	/**
 	 * Apply the settings of a viewport manually. You can get the settings via {@link getViewportSettings}.
 	 * You can choose which sections will be applied, by default they are all set to false.
+	 * Applying settings sets the rendering options that settings don't store (for example `postProcessing.hdr`, `accumulationFrames`, the gem options) back to their 3.23 values, for the sections that are applied.
 	 *
 	 * @param settings
 	 * @param sections
@@ -836,6 +841,8 @@ export interface IViewportApi {
 	/**
 	 * Get the current settings object of this viewport.
 	 * Can be re-applied at a later point with {@link applyViewportSettings}.
+	 * The rendering options that only the API sets (settings 7.1 does not store them) are not included,
+	 * and re-applying settings resets them to the values of the 3.23 look.
 	 */
 	getViewportSettings(): ISettings;
 	/**

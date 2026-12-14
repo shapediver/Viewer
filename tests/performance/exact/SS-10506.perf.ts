@@ -36,9 +36,7 @@ test.describe("SS-10506 maximum rendering size in the viewer settings", () => {
 	// 2560x1440 physical pixels: above the cap of 1920x1080
 	test.use({viewport: {width: 1280, height: 720}, deviceScaleFactor: 2});
 
-	test("settings saved before 7.2 get the size of settings before 7.2", async ({
-		page,
-	}) => {
+	test("applying settings gives the size of settings 7.1", async ({page}) => {
 		await open(page);
 		await createViewport(page);
 		expect(await readSize(page)).toEqual({
@@ -46,132 +44,108 @@ test.describe("SS-10506 maximum rendering size in the viewer settings", () => {
 			maximum: {width: 1920, height: 1080},
 		});
 
-		// settings saved before 7.2 (version 7.1) do not have the two values;
-		// converting them to 7.2 fills the sizes of settings before 7.2
+		// settings 7.1 do not store the size; applying them sets 1920x1080
 		await page.evaluate(async () => {
 			const viewport = (window as any).__perf.viewport;
 			const settings = viewport.getViewportSettings();
-			delete settings.rendering.maximumRenderingSize;
-			delete settings.rendering.maximumRenderingSizeMobile;
-			settings.settings_version = "7.1";
+			// a value set through the API is replaced by that size
+			viewport.maximumRenderingSize = {width: 2200, height: 1300};
 			await viewport.applyViewportSettings(settings, {scene: true});
 		});
 		expect(await readSize(page)).toEqual({
 			buffer: [1920, 1080],
 			maximum: {width: 1920, height: 1080},
 		});
-
-		// a value set through the API is replaced by that size too
-		await page.evaluate(async () => {
-			const viewport = (window as any).__perf.viewport;
-			const settings = viewport.getViewportSettings();
-			delete settings.rendering.maximumRenderingSize;
-			delete settings.rendering.maximumRenderingSizeMobile;
-			viewport.maximumRenderingSize = {width: 2200, height: 1300};
-			settings.settings_version = "7.1";
-			await viewport.applyViewportSettings(settings, {scene: true});
-		});
-		expect((await readSize(page)).maximum).toEqual({
-			width: 1920,
-			height: 1080,
-		});
 	});
 
-	test("the default settings raise the desktop size, high performance does not", async ({
-		page,
-	}) => {
+	test("every preset gives the desktop size 1920x1080", async ({page}) => {
 		await open(page);
 		await createViewport(page);
 		const applyPreset = (preset: string) =>
 			page.evaluate(async (preset) => {
 				const SDV = (window as any).SDV;
 				const settings = SDV.defaultSettings[preset]();
+				// a different size first, so the preset's reset is proven
+				(window as any).__perf.viewport.maximumRenderingSize = {
+					width: 2200,
+					height: 1300,
+				};
 				await (window as any).__perf.viewport.applyViewportSettings(
 					settings,
 					{scene: true},
 				);
 			}, preset);
 
-		await applyPreset("default");
-		expect(await readSize(page)).toEqual({
-			buffer: [2560, 1440],
-			maximum: {width: 2560, height: 1440},
-		});
-
-		await applyPreset("highPerformance");
-		expect(await readSize(page)).toEqual({
-			buffer: [1920, 1080],
-			maximum: {width: 1920, height: 1080},
-		});
+		for (const preset of ["default", "highPerformance", "jewelry"]) {
+			await applyPreset(preset);
+			expect(await readSize(page), preset).toEqual({
+				buffer: [1920, 1080],
+				maximum: {width: 1920, height: 1080},
+			});
+		}
 	});
 
-	test("the settings store and apply the maximum rendering size", async ({
+	test("a viewport without settings keeps the engine's size 2560x1440", async ({
+		page,
+	}) => {
+		await open(page);
+		// no applyLegacyEngineValues on purpose: this checks the engine default
+		const maximum = await page.evaluate(async () => {
+			const SDV = (window as any).SDV;
+			const viewport = await SDV.createViewport({
+				canvas: document.getElementById("canvas"),
+				id: "no-settings",
+				visibility: SDV.VISIBILITY_MODE.MANUAL,
+			});
+			return viewport.maximumRenderingSize;
+		});
+		expect(maximum).toEqual({width: 2560, height: 1440});
+	});
+
+	test("the settings don't store the maximum rendering size", async ({
 		page,
 	}) => {
 		await open(page);
 		await createViewport(page);
 
-		const saved = await page.evaluate(() => {
-			const rendering = (
-				window as any
-			).__perf.viewport.getViewportSettings().rendering;
-			return [
-				rendering.maximumRenderingSize,
-				rendering.maximumRenderingSizeMobile,
-			];
-		});
-		expect(saved).toEqual([
-			{width: 1920, height: 1080},
-			{width: 1280, height: 720},
-		]);
-
-		// the desktop value applies here, the mobile value does not
-		await page.evaluate(async () => {
-			const viewport = (window as any).__perf.viewport;
-			const settings = viewport.getViewportSettings();
-			settings.rendering.maximumRenderingSize = {
+		// a value set through the API is used until settings are applied
+		await page.evaluate(() => {
+			(window as any).__perf.viewport.maximumRenderingSize = {
 				width: 3840,
 				height: 2160,
 			};
-			settings.rendering.maximumRenderingSizeMobile = {
-				width: 640,
-				height: 360,
-			};
-			await viewport.applyViewportSettings(settings, {scene: true});
 		});
 		expect(await readSize(page)).toEqual({
 			buffer: [2560, 1440],
 			maximum: {width: 3840, height: 2160},
 		});
 
-		// saving keeps the value of the other device kind
-		const savedAgain = await page.evaluate(() => {
-			const rendering = (
+		// saving writes settings 7.1 without the size
+		const saved = await page.evaluate(() => {
+			const settings = (
 				window as any
-			).__perf.viewport.getViewportSettings().rendering;
-			return [
-				rendering.maximumRenderingSize,
-				rendering.maximumRenderingSizeMobile,
-			];
+			).__perf.viewport.getViewportSettings();
+			return {
+				version: settings.settings_version,
+				desktop: "maximumRenderingSize" in settings.rendering,
+				mobile: "maximumRenderingSizeMobile" in settings.rendering,
+			};
 		});
-		expect(savedAgain).toEqual([
-			{width: 3840, height: 2160},
-			{width: 640, height: 360},
-		]);
+		expect(saved).toEqual({version: "7.1", desktop: false, mobile: false});
 
-		// an invalid value is ignored
+		// applying them sets 1920x1080 again
 		await page.evaluate(async () => {
 			const viewport = (window as any).__perf.viewport;
-			const settings = viewport.getViewportSettings();
-			settings.rendering.maximumRenderingSize = {width: 0, height: 100};
-			// the 7.2 schema rejects the value; as 7.1 it passes the check
-			// and the conversion keeps it, so it reaches the viewer
-			settings.settings_version = "7.1";
-			await viewport.applyViewportSettings(settings, {scene: true});
+			await viewport.applyViewportSettings(
+				viewport.getViewportSettings(),
+				{
+					scene: true,
+				},
+			);
 		});
-		expect((await readSize(page)).maximum).toEqual({
-			width: 3840,
-			height: 2160,
+		expect(await readSize(page)).toEqual({
+			buffer: [1920, 1080],
+			maximum: {width: 1920, height: 1080},
 		});
 	});
 });

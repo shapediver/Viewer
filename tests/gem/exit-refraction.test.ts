@@ -260,12 +260,19 @@ test.describe("gem exit refraction", () => {
 			expect(pageErrors).toEqual([]);
 		});
 
-	test("the settings value is applied and saved", async ({workerPage}) => {
+	test("the settings don't store it and applying settings sets it back to legacy", async ({
+		workerPage,
+	}) => {
 		const result = await workerPage.evaluate(async () => {
 			const w = <any>window;
 			const SDV = w.SDV;
 			const settings = SDV.defaultSettings.default();
-			settings.material.gemExitRefraction = "physical";
+			w.viewer.gemExitRefraction = "physical";
+			// the API has set the define on the gem materials
+			const gemCount = w.gemMaterials().length;
+			const definedBefore = w
+				.gemMaterials()
+				.every((m: any) => "GEM_PHYSICAL_EXIT" in m.defines);
 			await w.viewer.applyViewportSettings(settings, {
 				ar: false,
 				camera: false,
@@ -278,14 +285,15 @@ test.describe("gem exit refraction", () => {
 			const applied = w.viewer.gemExitRefraction;
 			const defined = w
 				.gemMaterials()
-				.every((m: any) => "GEM_PHYSICAL_EXIT" in m.defines);
+				.some((m: any) => "GEM_PHYSICAL_EXIT" in m.defines);
 			const saved =
-				w.viewer.getViewportSettings().material.gemExitRefraction;
-			w.viewer.gemExitRefraction = "legacy";
-			return {applied, defined, saved};
+				"gemExitRefraction" in w.viewer.getViewportSettings().material;
+			return {gemCount, definedBefore, applied, defined, saved};
 		});
-		expect(result.applied).toBe("physical");
-		expect(result.defined).toBe(true);
-		expect(result.saved).toBe("physical");
+		expect(result.applied).toBe("legacy");
+		expect(result.defined).toBe(false);
+		expect(result.gemCount).toBeGreaterThan(0);
+		expect(result.definedBefore).toBe(true);
+		expect(result.saved).toBe(false);
 	});
 });

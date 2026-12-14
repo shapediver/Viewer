@@ -36,6 +36,15 @@ const effectsOfJewelryPreset = (page: Page) =>
 			postprocessing: true,
 			scene: true,
 		});
+		// the 7.1 jewelry preset has only a bloom (SSAO and reflections are
+		// not part of it in 3.24.0): add both through the API
+		viewport.postProcessing.addEffect({
+			type: SDV.POST_PROCESSING_EFFECT_TYPE.SSAO,
+		});
+		viewport.postProcessing.addEffect({
+			type: SDV.POST_PROCESSING_EFFECT_TYPE.SSR,
+			properties: {},
+		});
 		const tokens = viewport.postProcessing.getEffectTokens();
 		const tokenOf = (type: string) =>
 			Object.keys(tokens).find((t) => tokens[t] === type)!;

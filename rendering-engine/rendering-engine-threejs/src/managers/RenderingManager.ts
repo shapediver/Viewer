@@ -3239,7 +3239,15 @@ export class RenderingManager implements IManager {
 		const aspect = width / height;
 		let physicalWidth = width * deviceRatio;
 		let physicalHeight = height * deviceRatio;
-		const maximumRenderingSize = this._renderingEngine.maximumRenderingSize;
+		// The cap is turned to the view: its long side limits the long side of
+		// the view, so a portrait view gets the same pixel budget as landscape.
+		const cap = this._renderingEngine.maximumRenderingSize;
+		const capLong = Math.max(cap.width, cap.height);
+		const capShort = Math.min(cap.width, cap.height);
+		const maximumRenderingSize =
+			height > width
+				? {width: capShort, height: capLong}
+				: {width: capLong, height: capShort};
 		if (
 			physicalWidth > maximumRenderingSize.width ||
 			physicalHeight > maximumRenderingSize.height
