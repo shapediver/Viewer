@@ -1,12 +1,11 @@
 import {ISettings} from "@shapediver/viewer.settings";
-import {NEW_LOOK_V7_2} from "./NewLookV7_2";
 
 export const HighPerformanceDefaults: () => ISettings = () => {
 	const s: ISettings = {
 		build_date: "",
 		build_version: "",
 		configuration: {},
-		settings_version: "7.2",
+		settings_version: "7.1",
 		ar: {
 			enable: true,
 			autoScaling: true,
@@ -25,7 +24,6 @@ export const HighPerformanceDefaults: () => ISettings = () => {
 			rotation: {x: 0, y: 0, z: 0, w: 1},
 			intensity: 1,
 			blurriness: 0,
-			...NEW_LOOK_V7_2.environment,
 		},
 		environmentGeometry: {
 			gridColor: "#44444426",
@@ -89,17 +87,9 @@ export const HighPerformanceDefaults: () => ISettings = () => {
 			antiAliasingTechniqueMobile: "fxaa",
 			enablePostProcessingOnMobile: false,
 			ssaaSampleLevel: 2,
-			// no effects and no tone mapping: an HDR buffer only costs memory bandwidth
-			hdr: false,
-			antiAliasingOnAccumulation: true,
-			temporalAntiAliasing: false,
-			temporalAntiAliasingMobile: false,
 			effects: [],
 		},
 		rendering: {
-			// the sizes of settings from before 7.2
-			maximumRenderingSize: {width: 1920, height: 1080},
-			maximumRenderingSizeMobile: {width: 1280, height: 720},
 			automaticColorAdjustment: true,
 			beautyRenderDelay: 50,
 			beautyRenderBlendingDuration: 1500,
@@ -111,23 +101,11 @@ export const HighPerformanceDefaults: () => ISettings = () => {
 			textureEncoding: "srgb",
 			toneMapping: "none",
 			toneMappingExposure: 1,
-			// no frame accumulation; moving frames at full size, with ambient occlusion and soft shadows
-			accumulationFrames: 0,
-			accumulationFramesMobile: 0,
-			accumulationMode: "display",
-			ambientOcclusionWhileMoving: true,
-			softShadowsWhileMoving: true,
-			shadowFilter: "smooth",
-			renderScaleWhileMoving: 1,
-			renderScaleFilter: "bilinear",
-			renderScaleWhileMovingMin: 1,
-			settleReflectionsOverFrames: false,
 		},
 		session: {},
 		material: {
 			defaultMaterialColor: "#199b9bff",
 			materialOverrideType: "lambert",
-			...NEW_LOOK_V7_2.material,
 		},
 	};
 
