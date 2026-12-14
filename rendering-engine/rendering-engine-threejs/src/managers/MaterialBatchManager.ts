@@ -27,7 +27,24 @@ interface MaterialBatch {
 	indexed: boolean;
 	members: Set<BatchMember>;
 	/** The geometries stored in the batch and how many members draw each. */
-	geometries: Map<THREE.BufferGeometry, BatchGeometry>;
+	geometries: Map<object, BatchGeometry>;
+	/**
+	 * Members get their own copy of a shared geometry while COPY_BUDGET
+	 * allows (SS-10924). Without WEBGL_multi_draw three.js draws one call per
+	 * range, and members that share a geometry are one range each. Copies let
+	 * neighbours join.
+	 */
+	copyShared: boolean;
+	/** The members stored as a copy of each buffer. */
+	copyUsers: Map<
+		THREE.BufferGeometry,
+		{users: number; extra: number; vertices: number}
+	>;
+	/**
+	 * The vertices the copies store beyond what sharing would store: every
+	 * copy of a buffer after the first, counted in COPY_BUDGET.
+	 */
+	copiedVertices: number;
 	maxInstances: number;
 	maxVertices: number;
 	maxIndices: number;
@@ -50,6 +67,8 @@ interface BatchMember {
 	mesh: BatchSource;
 	/** The geometry the batch holds for this member. */
 	buffer: THREE.BufferGeometry;
+	/** The key of `buffer`'s entry in `batch.geometries`. */
+	geometryKey: object;
 	node: ITreeNode;
 	geometry: GeometryData;
 	/**
@@ -78,6 +97,16 @@ interface DragBatchEvent {
 const MAX_INSTANCES = 4096;
 const MAX_VERTICES = 1_000_000;
 const MAX_INDICES = 3_000_000;
+/**
+ * Extra vertices the copies of shared geometry may add per viewport
+ * (SS-10924), about 64 MB with position, normal and uv. "Extra" is what the
+ * copies store beyond what sharing would store: the first copy of a geometry
+ * in a batch is free. Once the batches hold this many, further members share
+ * their geometry. A batch that holds a free first copy and later gets a
+ * shared entry of the same buffer may overshoot by that buffer's vertices
+ * once; the overshoot is bounded and accepted.
+ */
+const COPY_BUDGET = 2_000_000;
 /**
  * A chunk of fewer than this many members whose geometries average at least
  * `LARGE_MEMBER_VERTICES` vertices stays individual meshes. Batching them
@@ -174,6 +203,8 @@ export class MaterialBatchManager {
 	private _chunkSerial = 0;
 	/** Draw static batches as ranges (SS-10682). */
 	private _drawRanges = true;
+	/** Chunks pack() sized by their copies; build() copies exactly these. */
+	private _copyChunks = new WeakSet<BatchEntry[]>();
 	/** The batch a batch material belongs to: its shader reads that batch's vertex table. */
 	private _rangeMeshes = new WeakMap<THREE.Material, SDBatchedMesh>();
 	private _closed = false;
@@ -837,13 +868,42 @@ export class MaterialBatchManager {
 			const unique = new Set<THREE.BufferGeometry>();
 			let vertices = 0;
 			let indices = 0;
+			let allVertices = 0;
+			let allIndices = 0;
 			for (const entry of chunk) {
+				allVertices += entry.vertices;
+				allIndices += entry.indices;
 				if (unique.has(entry.mesh.geometry)) continue;
 				unique.add(entry.mesh.geometry);
 				vertices += entry.vertices;
 				indices += entry.indices;
 			}
 			const lineMode = this.lineModeOf(chunk[0].mesh);
+			// SS-10924: without WEBGL_multi_draw every range is one draw call.
+			// Give each member its own copy of a shared geometry so neighbours
+			// join into one range. Only chunks pack() sized by their copies
+			// copy; pack() planned their extra within COPY_BUDGET, and nothing
+			// else changes the budget between pack() and here. A chunk that
+			// fails another condition below is built shared, which fits too.
+			// Only a batch that draws a range list gains from it: the same
+			// condition as `SDBatchedMesh.drawsRanges`. A per-member list
+			// draws one call per member anyway, so copies would only cost
+			// memory.
+			const extra = allVertices - vertices;
+			const copyShared =
+				lineMode === null &&
+				this._copyChunks.has(chunk) &&
+				this.copiesSharedGeometry() &&
+				canPatchBatchMaterial(batchMaterial) &&
+				!(batchMaterial as THREE.Material & {wireframe?: boolean})
+					.wireframe &&
+				allVertices <= MAX_VERTICES &&
+				(!indexed || allIndices <= MAX_INDICES) &&
+				this.copiedTotal() + extra <= COPY_BUDGET;
+			if (copyShared) {
+				vertices = allVertices;
+				indices = allIndices;
+			}
 			let batchMesh: THREE.BatchedMesh;
 			if (lineMode !== null) {
 				// One range per member: a strip or a loop must not join the next
@@ -888,6 +948,9 @@ export class MaterialBatchManager {
 				indexed,
 				members: new Set(),
 				geometries: new Map(),
+				copyShared,
+				copyUsers: new Map(),
+				copiedVertices: 0,
 				maxInstances: chunk.length,
 				maxVertices: vertices,
 				maxIndices: indexed ? indices : 1,
@@ -935,11 +998,91 @@ export class MaterialBatchManager {
 		for (const entry of entries) this.rememberLone(entry);
 	}
 
+	/** Without WEBGL_multi_draw a batch copies shared geometry (SS-10924). */
+	private copiesSharedGeometry(): boolean {
+		return (
+			this._drawRanges &&
+			!this._renderingEngine.renderer.extensions.has("WEBGL_multi_draw")
+		);
+	}
+
+	/** The extra vertices all copying batches of this viewport hold. */
+	private copiedTotal(): number {
+		let total = 0;
+		for (const batch of this._batches) total += batch.copiedVertices;
+		return total;
+	}
+
+	/**
+	 * The key a geometry is stored under. A copy (SS-10924) gets a fresh key,
+	 * so no lookup finds another member's copy.
+	 */
+	private shareKey(geometry: THREE.BufferGeometry, copy: boolean): object {
+		return copy ? {} : geometry;
+	}
+
+	/** The vertices a copy of this buffer adds over sharing in this batch. */
+	private extraOf(
+		batch: MaterialBatch,
+		buffer: THREE.BufferGeometry,
+		vertices: number,
+	): number {
+		// A copy is free only when the batch holds nothing of this buffer yet.
+		// A shared entry has the buffer itself as its key.
+		return (batch.copyUsers.get(buffer)?.users ?? 0) >= 1 ||
+			batch.geometries.has(buffer)
+			? vertices
+			: 0;
+	}
+
+	/** A member is stored as a copy of `buffer`. Only copies beyond the first are extra. */
+	private chargeCopy(
+		batch: MaterialBatch,
+		buffer: THREE.BufferGeometry,
+	): void {
+		const vertices = buffer.getAttribute("position").count;
+		const state = batch.copyUsers.get(buffer) ?? {
+			users: 0,
+			extra: 0,
+			vertices,
+		};
+		if (this.extraOf(batch, buffer, vertices) > 0) {
+			batch.copiedVertices += vertices;
+			state.extra++;
+		}
+		state.users++;
+		batch.copyUsers.set(buffer, state);
+	}
+
+	/**
+	 * The reverse of `chargeCopy`. A leaving copy gives back one extra copy
+	 * of its buffer if any is charged, so the count never goes below what was
+	 * charged.
+	 */
+	private creditCopy(
+		batch: MaterialBatch,
+		buffer: THREE.BufferGeometry,
+	): void {
+		const state = batch.copyUsers.get(buffer);
+		if (!state) return;
+		if (state.extra > 0) {
+			state.extra--;
+			batch.copiedVertices -= state.vertices;
+		}
+		state.users--;
+		if (state.users <= 0) batch.copyUsers.delete(buffer);
+	}
+
 	/** Add an entry to a batch that has room for it. */
-	private attach(batch: MaterialBatch, entry: BatchEntry): boolean {
+	private attach(
+		batch: MaterialBatch,
+		entry: BatchEntry,
+		copy: boolean = batch.copyShared,
+	): boolean {
 		const batchMesh = batch.mesh;
 		this.rememberBounds(entry);
-		let info = batch.geometries.get(entry.mesh.geometry);
+		let info = copy ? undefined : batch.geometries.get(entry.mesh.geometry);
+		let key: object = entry.mesh.geometry;
 		if (!info) {
 			let id: number;
 			try {
@@ -949,10 +1092,13 @@ export class MaterialBatchManager {
 				return false;
 			}
 			info = {id, count: 0};
-			batch.geometries.set(entry.mesh.geometry, info);
+			key = this.shareKey(entry.mesh.geometry, copy);
+			batch.geometries.set(key, info);
 		}
 		info.count++;
 		const instanceId = batchMesh.addInstance(info.id);
+		if (key !== entry.mesh.geometry)
+			this.chargeCopy(batch, entry.mesh.geometry);
 		(batchMesh.userData.batchNodes as (ITreeNode | undefined)[])[
 			instanceId
 		] = entry.node;
@@ -969,6 +1115,7 @@ export class MaterialBatchManager {
 			instanceId,
 			mesh: entry.mesh,
 			buffer: entry.mesh.geometry,
+			geometryKey: key,
 			node: entry.node,
 			geometry: entry.geometry,
 			orphan: false,
@@ -990,13 +1137,24 @@ export class MaterialBatchManager {
 	/** Add an entry to a batch that already exists. False if it does not fit. */
 	private tryAdd(batch: MaterialBatch, entry: BatchEntry): boolean {
 		if (batch.members.size >= MAX_INSTANCES) return false;
+		// SS-10924: copy within the budget (a copy is extra when the batch
+		// holds one of this buffer already), otherwise attach shared.
+		let copy =
+			batch.copyShared &&
+			this._drawRanges &&
+			this.copiedTotal() +
+				this.extraOf(batch, entry.mesh.geometry, entry.vertices) <=
+				COPY_BUDGET;
 		if (
-			!batch.geometries.has(entry.mesh.geometry) &&
+			(copy || !batch.geometries.has(entry.mesh.geometry)) &&
 			!this.reserve(batch, entry.vertices, entry.indices)
-		)
-			return false;
+		) {
+			// No room for a copy: share the buffer the batch holds already.
+			if (!batch.geometries.has(entry.mesh.geometry)) return false;
+			copy = false;
+		}
 		this.reserveInstance(batch);
-		return this.attach(batch, entry);
+		return this.attach(batch, entry, copy);
 	}
 
 	/** Make room for a geometry of the given size, growing the buffers if needed. */
@@ -1070,11 +1228,21 @@ export class MaterialBatchManager {
 		const batch = member.batch;
 		const batchMesh = batch.mesh;
 		const target = entry.mesh.geometry;
-		const previous = batch.geometries.get(member.buffer);
+		const previous = batch.geometries.get(member.geometryKey);
 		if (!previous) return false;
+		// SS-10924: a member that is a copy stays one while the budget allows.
+		// A failure below rebuilds the chunk, which drops the batch's counts.
+		const wasCopy = member.geometryKey !== member.buffer;
+		if (wasCopy) this.creditCopy(batch, member.buffer);
+		const copy =
+			wasCopy &&
+			this._drawRanges &&
+			this.copiedTotal() + this.extraOf(batch, target, entry.vertices) <=
+				COPY_BUDGET;
 		try {
 			this.rememberBounds(entry);
-			let info = batch.geometries.get(target);
+			let info = copy ? undefined : batch.geometries.get(target);
+			let key: object = target;
 			if (info) {
 				// The batch holds this geometry already.
 				info.count++;
@@ -1091,9 +1259,12 @@ export class MaterialBatchManager {
 					// Nobody else draws the old geometry and the new one fits
 					// into its space: overwrite it.
 					batchMesh.setGeometryAt(previous.id, target);
-					batch.geometries.delete(member.buffer);
-					batch.geometries.set(target, previous);
+					batch.geometries.delete(member.geometryKey);
+					key = this.shareKey(target, copy);
+					batch.geometries.set(key, previous);
 					member.buffer = target;
+					member.geometryKey = key;
+					if (copy) this.chargeCopy(batch, target);
 					this.adopt(member, entry);
 					return true;
 				}
@@ -1101,15 +1272,19 @@ export class MaterialBatchManager {
 					return false;
 				const id = batchMesh.addGeometry(target);
 				info = {id, count: 1};
-				batch.geometries.set(target, info);
+				key = this.shareKey(target, copy);
+				batch.geometries.set(key, info);
 				batchMesh.setGeometryIdAt(member.instanceId, id);
 			}
 			this.markDrawListStale(batchMesh);
 			previous.count--;
 			if (previous.count === 0) this.deleteGeometry(batch, previous.id);
-			if (previous.count === 0) batch.geometries.delete(member.buffer);
+			if (previous.count === 0)
+				batch.geometries.delete(member.geometryKey);
 			member.buffer = target;
+			member.geometryKey = key;
 			member.geometryId = info.id;
+			if (copy) this.chargeCopy(batch, target);
 			this.adopt(member, entry);
 			return true;
 		} catch {
@@ -1176,17 +1351,44 @@ export class MaterialBatchManager {
 			geometries: Set<THREE.BufferGeometry>;
 			vertices: number;
 			indices: number;
+			/** Sized by copies (SS-10924): every member counts in full. */
+			copy: boolean;
 		}[] = [];
+		// SS-10924: a copy chunk counts its members in full, so their copies
+		// fit one batch. `planned` is the extra the copy chunks add (copies
+		// beyond the first of a geometry); a member joins a copy chunk only
+		// while that stays within the budget left. Later members go to
+		// chunks sized by unique geometries, as without copying. Lines never
+		// copy. Wireframe and unpatched materials are not known here: build()
+		// does not copy them, so their chunks are only smaller than needed
+		// and still use planned budget in this call.
+		// A chunk of large members that ends below FEW_MEMBERS members would
+		// stay lone meshes (isFewLarge) and waste planned budget, so a large
+		// member starts a copy chunk only when the room covers that many.
+		const canCopy = this.copiesSharedGeometry();
+		let planned = 0;
+		const room = () => COPY_BUDGET - this.copiedTotal() - planned;
 		for (const entry of entries) {
-			// A geometry the chunk already holds adds an instance and no
-			// vertices.
+			const copies = canCopy && this.lineModeOf(entry.mesh) === null;
+			const geometry = entry.mesh.geometry;
 			let chunk = chunks.find(
 				(candidate) =>
 					candidate.key === entry.key &&
 					candidate.entries.length < MAX_INSTANCES &&
-					(candidate.geometries.has(entry.mesh.geometry) ||
-						(candidate.vertices + entry.vertices <= MAX_VERTICES &&
-							candidate.indices + entry.indices <= MAX_INDICES)),
+					(candidate.copy
+						? copies &&
+							candidate.vertices + entry.vertices <=
+								MAX_VERTICES &&
+							candidate.indices + entry.indices <= MAX_INDICES &&
+							(!candidate.geometries.has(geometry) ||
+								entry.vertices <= room())
+						: // A geometry the chunk already holds adds an
+							// instance and no vertices.
+							candidate.geometries.has(geometry) ||
+							(candidate.vertices + entry.vertices <=
+								MAX_VERTICES &&
+								candidate.indices + entry.indices <=
+									MAX_INDICES)),
 			);
 			if (!chunk) {
 				chunk = {
@@ -1195,15 +1397,26 @@ export class MaterialBatchManager {
 					geometries: new Set(),
 					vertices: 0,
 					indices: 0,
+					// Without that room, the member only shares.
+					copy:
+						copies &&
+						room() >=
+							(entry.vertices >= LARGE_MEMBER_VERTICES
+								? (FEW_MEMBERS - 1) * entry.vertices
+								: entry.vertices),
 				};
 				chunks.push(chunk);
 			}
 			chunk.entries.push(entry);
-			if (chunk.geometries.has(entry.mesh.geometry)) continue;
-			chunk.geometries.add(entry.mesh.geometry);
+			if (chunk.copy) {
+				if (chunk.geometries.has(geometry)) planned += entry.vertices;
+			} else if (chunk.geometries.has(geometry)) continue;
+			chunk.geometries.add(geometry);
 			chunk.vertices += entry.vertices;
 			chunk.indices += entry.indices;
 		}
+		for (const chunk of chunks)
+			if (chunk.copy) this._copyChunks.add(chunk.entries);
 		return chunks.map((chunk) => chunk.entries);
 	}
 
@@ -1551,11 +1764,13 @@ export class MaterialBatchManager {
 		(batchMesh.userData.batchGeometries as (GeometryData | undefined)[])[
 			member.instanceId
 		] = undefined;
-		const info = batch.geometries.get(member.buffer);
+		if (member.geometryKey !== member.buffer)
+			this.creditCopy(batch, member.buffer);
+		const info = batch.geometries.get(member.geometryKey);
 		if (!info) return;
 		info.count--;
 		if (info.count > 0) return;
-		batch.geometries.delete(member.buffer);
+		batch.geometries.delete(member.geometryKey);
 		this.deleteGeometry(batch, info.id);
 	}
 
