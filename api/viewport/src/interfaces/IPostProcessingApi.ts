@@ -42,7 +42,7 @@ export interface IPostProcessingApi {
 	readonly effectComposer: EffectComposer | undefined;
 
 	/**
-	 * Whether the SMAA or FXAA pass of {@link antiAliasingTechnique} also runs on the averaged still image of `IViewportApi.accumulationMode` "hdr", once it holds two or more frames. (default: true)
+	 * Whether the SMAA or FXAA pass of {@link antiAliasingTechnique} also runs on the averaged still image of `IViewportApi.accumulationMode` "hdr", once it holds two or more frames. (default: true) Applying settings sets true.
 	 *
 	 * With false, the jittered frames are the only anti-aliasing of the still image, which keeps fine detail (facet edges, small highlights) sharper.
 	 * The first frame and the frames drawn while the camera moves are still anti-aliased.
@@ -53,7 +53,7 @@ export interface IPostProcessingApi {
 	antiAliasingOnAccumulation: boolean;
 
 	/**
-	 * Blends each frame drawn while the camera moves with the reprojected previous frame (temporal anti-aliasing). (default: false, the legacy look)
+	 * Blends each frame drawn while the camera moves with the reprojected previous frame (temporal anti-aliasing). (default: false, the legacy look) Applying settings sets false.
 	 *
 	 * Noise that changes per frame (screen-space reflections, ambient occlusion) and edge crawl are averaged over time; the image is slightly softer in motion.
 	 * After the camera stops, the first frames of the HDR mean of the still frames (`IViewportApi.accumulationMode` "hdr") are cross-faded from the filtered image; the settled image is not changed.
@@ -65,7 +65,7 @@ export interface IPostProcessingApi {
 	temporalAntiAliasing: boolean;
 
 	/**
-	 * Like {@link temporalAntiAliasing}, for mobile devices. (default: false)
+	 * Like {@link temporalAntiAliasing}, for mobile devices. (default: false) Applying settings sets false.
 	 *
 	 * Note: The post-processing API is still WIP. Breaking changes are to be expected.
 	 */
@@ -113,7 +113,7 @@ export interface IPostProcessingApi {
 	 *
 	 * Changing this value replaces the {@link effectComposer}. With {@link manualPostProcessing}, set it before adding your own passes.
 	 *
-	 * This setting is not stored in the viewer settings.
+	 * This setting is not stored in the viewer settings. Applying settings sets false.
 	 *
 	 * Note: The post-processing API is still WIP. Breaking changes are to be expected.
 	 */

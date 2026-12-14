@@ -359,18 +359,18 @@ export interface ISSREffectDefinition extends IPostProcessingEffectDefinition {
 		/**
 		 * How a reflection is combined with the material. (default: "radiance")
 		 * - "radiance": the reflected color replaces the environment reflection before the material's reflectance is applied; the reflection fades with the hit distance, at the screen edges and from half of `maxRoughness`.
-		 * - "specular": the reflected color times the material's reflectance, at most white, replaces the whole indirect specular light. Every hit counts fully, surfaces that face the camera get no reflection, the reflections fade towards the screen edges, and `maxRoughness` applies to the material's roughness without the curvature of the surface. Used by the `jewelry` preset.
+		 * - "specular": the reflected color times the material's reflectance, at most white, replaces the whole indirect specular light. Every hit counts fully, surfaces that face the camera get no reflection, the reflections fade towards the screen edges, and `maxRoughness` applies to the material's roughness without the curvature of the surface. Recommended for jewelry.
 		 */
 		compositing?: "radiance" | "specular";
 		/**
 		 * Whether a hit is refined to the exact point where the reflected ray meets the surface. (default: true)
-		 * Without it, the reflected color is taken at the first ray march step behind the surface, a little further along the ray. In narrow gaps and grooves the exact point mostly lies on the nearby dark walls; without the refinement the reflections there come out lighter and closer to the reference renderer's accumulated image. Used by the `jewelry` preset (false).
+		 * Without it, the reflected color is taken at the first ray march step behind the surface, a little further along the ray. In narrow gaps and grooves the exact point mostly lies on the nearby dark walls; without the refinement the reflections there come out lighter and closer to the reference renderer's accumulated image. Recommended for jewelry (false).
 		 */
 		refineHits?: boolean;
 		/**
 		 * How the reflected ray is searched for a hit. (default: "view")
 		 * - "view": the ray is sampled in even steps in space, up to `distance`; a sample is a hit when it lies behind a surface by less than `thickness`.
-		 * - "screen": the ray is sampled in even steps on the screen, so a long ray does not skip geometry close to the camera and does not waste samples far away. `distance` is the length of the ray and `thickness` how far behind a surface a sample still counts as a hit; both want larger values than with "view" (the `jewelry` preset uses 5 and 0.625). The hit is placed between the last sample in front of the surface and the first one behind it; `refineHits` is not used. Close-ups show more and wider reflections of nearby geometry. Used by the `jewelry` preset.
+		 * - "screen": the ray is sampled in even steps on the screen, so a long ray does not skip geometry close to the camera and does not waste samples far away. `distance` is the length of the ray and `thickness` how far behind a surface a sample still counts as a hit; both want larger values than with "view" (5 and 0.625 are recommended for jewelry). The hit is placed between the last sample in front of the surface and the first one behind it; `refineHits` is not used. Close-ups show more and wider reflections of nearby geometry. Recommended for jewelry.
 		 */
 		tracer?: "view" | "screen";
 		/** Whether the reflections are rendered on mobile devices. (default: false) */
