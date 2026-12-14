@@ -327,7 +327,14 @@ export const IRectangleTransformParameterPropsJsonSchema = z
 				min: z.number().nullable().optional(),
 				max: z.number().nullable().optional(),
 				handleDistance: z.number().nullable().optional(),
+				minHandleDistance: z.number().nullable().optional(),
 				visualization: IDrawingParameterVisualizationSettingsJsonSchema,
+			})
+			.nullable()
+			.optional(),
+		handles: z
+			.object({
+				shrinkBelow: z.number().nullable().optional(),
 			})
 			.nullable()
 			.optional(),

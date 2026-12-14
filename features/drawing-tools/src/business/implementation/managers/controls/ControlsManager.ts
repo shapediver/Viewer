@@ -98,6 +98,14 @@ export class ControlsManager {
 		return this.#controls.length;
 	}
 
+	// the size of the drawn controls
+	get #drawnSize(): number | undefined {
+		return (
+			this.#settings.visualization.edgeControlVisualization?.points ??
+			this.#settings.visualization.points
+		).size_0;
+	}
+
 	public get hoveredControlIndex(): number | undefined {
 		return this.#hoveredControlIndex;
 	}
@@ -120,6 +128,7 @@ export class ControlsManager {
 		const distances = this.#geometryMathManager.checkPointDistances(
 			ray,
 			this.#positionArray,
+			this.#drawnSize,
 		);
 		return distances?.[0]?.distance;
 	}
@@ -134,6 +143,7 @@ export class ControlsManager {
 		const distances = this.#geometryMathManager.checkPointDistances(
 			ray,
 			this.#positionArray,
+			this.#drawnSize,
 		);
 
 		if (distances) {

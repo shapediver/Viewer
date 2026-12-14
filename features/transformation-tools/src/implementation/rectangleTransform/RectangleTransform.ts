@@ -13,6 +13,7 @@ import {
 } from "@shapediver/viewer.shared.node-tree";
 import {
 	EventEngine,
+	EVENTTYPE_CAMERA,
 	EVENTTYPE_DRAWING_TOOLS,
 	EVENTTYPE_TRANSFORMATION_TOOLS,
 	Logger,
@@ -30,6 +31,12 @@ import {
 } from "../../interfaces/rectangleTransform/IRectangleTransformEvents";
 import {TransformationToolsManager} from "../TransformationToolsManager";
 import {type IRectangleTransformHandler} from "./IRectangleTransformHandler";
+import {
+	computeGrabScale,
+	computeRotationHandleOffset,
+	type HandleScale,
+	shorterSideOfQuad,
+} from "./rectangleTransformHandleMath";
 import {RectangleTransformRotationHandler} from "./RectangleTransformRotationHandler";
 import {RectangleTransformScalingHandler} from "./RectangleTransformScalingHandler";
 import {RectangleTransformTranslationHandler} from "./RectangleTransformTranslationHandler";
@@ -76,8 +83,12 @@ export class RectangleTransform
 	// matching how the Gumball's placeholder starts at this matrix.
 	#initialTransformationMatrix: mat4 = mat4.create();
 
+	#cameraListeners: string[] = [];
 	#dragEndListener: string;
 	#dragMoveListener: string;
+	// The grab scale of the handles while a press is in progress, so that a
+	// drag does not change the hit area of the handle it grabbed.
+	#frozenGrabScale: number | undefined;
 	#hasPendingTemporaryTransform: boolean = false;
 	#isDTDragging: boolean = false;
 	#initialLocalPoints: vec3[] = [];
@@ -199,6 +210,29 @@ export class RectangleTransform
 			(e) => this.dispatchDrag(e as IDrawingToolsEvent, true),
 		);
 
+		// the rotation handle keeps a distance on screen (follows camera zoom)
+		if ((this.settings?.rotation?.minHandleDistance ?? 30) > 0)
+			for (const type of [
+				EVENTTYPE_CAMERA.CAMERA_MOVE,
+				EVENTTYPE_CAMERA.CAMERA_END,
+			])
+				this.#cameraListeners.push(
+					this.#eventEngine.addListener(type, (e) => {
+						// CAMERA_MOVE is sent on every update of the camera
+						// controls, also while idle: the refresh returns early
+						// when nothing changed. A change during a move only
+						// updates the drawn point (no history entry), the end of
+						// the camera settles it
+						if (
+							(e as {viewportId?: string}).viewportId ===
+							this.viewport.id
+						)
+							this.refreshRotationHandle(
+								type === EVENTTYPE_CAMERA.CAMERA_MOVE,
+							);
+					}),
+				);
+
 		this.viewport.render();
 	}
 
@@ -250,8 +284,15 @@ export class RectangleTransform
 		const vs = this.#localPoints.map((p) => p[1]);
 		const minV = Math.min(...vs);
 		const maxV = Math.max(...vs);
+		const handleScale = this.handleScale(this.#localPoints);
 		const gap = this.#rotationHandler
-			? (maxV - minV) * (this.settings?.rotation?.handleDistance ?? 0.25)
+			? computeRotationHandleOffset(
+					maxV - minV,
+					this.settings?.rotation?.handleDistance ?? 0.25,
+					this.settings?.rotation?.minHandleDistance ?? 30,
+					handleScale.localPerCssPx,
+					handleScale.foreshortening,
+				)
 			: 0;
 		return (
 			u >= Math.min(...us) &&
@@ -336,6 +377,9 @@ export class RectangleTransform
 	protected closeLogic(): void {
 		this.#eventEngine.removeListener(this.#dragMoveListener);
 		this.#eventEngine.removeListener(this.#dragEndListener);
+		for (const token of this.#cameraListeners)
+			this.#eventEngine.removeListener(token);
+		this.#cameraListeners = [];
 
 		for (const handler of this.#handlers) handler?.close();
 
@@ -370,6 +414,8 @@ export class RectangleTransform
 		this.#pointerOver = show;
 		if (show) {
 			if (!this.paused) this.continueHandlers();
+			// (the camera may have changed while it was hidden)
+			this.refreshRotationHandle(false);
 		} else {
 			this.cancelGesture();
 		}
@@ -381,6 +427,8 @@ export class RectangleTransform
 
 	protected onPointerDownLogic(event: PointerEvent): void {
 		if (!this.show) return;
+		this.refreshRotationHandle(false);
+		this.#frozenGrabScale = this.currentGrabScale();
 		let target: "handle" | "plane" | "object" | undefined;
 		if (
 			this.handleHitsPointer(event) &&
@@ -407,7 +455,12 @@ export class RectangleTransform
 			this.#translationHandler?.startDrag(event, false);
 	}
 
+	protected onPointerUpLogic(): void {
+		this.#frozenGrabScale = undefined;
+	}
+
 	protected onPointerCancelLogic(): void {
+		this.#frozenGrabScale = undefined;
 		// the translation is cancelled by its interaction engine, a scaling or
 		// rotation gesture returns to its start
 		const rotationStart = this.#rotationHandler?.cancelGesture();
@@ -431,6 +484,7 @@ export class RectangleTransform
 	protected onPointerOutLogic(event: PointerEvent): void {
 		if (this.#preview && this.#pointerOver && event.buttons === 0)
 			this.setPointerOver(false);
+		this.#frozenGrabScale = undefined;
 		this.#rotationHandler?.clearDragState();
 		// the drawing tools end a drag on a pointer out without a DRAG_END:
 		// the gesture ends (it is committed below if it changed anything), a
@@ -548,6 +602,9 @@ export class RectangleTransform
 	}
 
 	protected onPointerMoveLogic(event: PointerEvent): void {
+		// (a camera set without movement sends no camera event; a pressed
+		// button is a camera drag at most, it settles when it ends)
+		this.refreshRotationHandle(event.buttons !== 0);
 		// a preview follows the pointer while no button is pressed (a drag,
 		// also of the camera, does not change it)
 		if (this.#preview && this.show && event.buttons === 0) {
@@ -586,7 +643,20 @@ export class RectangleTransform
 			this.#localPointsAtDTDragStart = this.#localPoints.map((p) =>
 				vec3.clone(p),
 			);
-		if (commit) this.#localPointsAtDTDragStart = undefined;
+		if (commit) {
+			this.#localPointsAtDTDragStart = undefined;
+			// the end of a drag of the handles of this rectangle transform
+			if (
+				ev.drawingToolsId ===
+					this.#rotationHandler?.drawingTools.uuid ||
+				ev.drawingToolsId === this.#scalingHandler?.drawingTools.uuid
+			) {
+				// (the commit of both drags places the rotation handle with the
+				// current camera and matrix, see handleRectDrag and
+				// RectangleTransformRotationHandler.commitAndFlush)
+				this.#frozenGrabScale = undefined;
+			}
+		}
 		if (ev.drawingToolsId === this.#rotationHandler?.drawingTools.uuid) {
 			this.#isDTDragging = !commit;
 			this.#rotationHandler.processDrag(ev, this.#localPoints, commit);
@@ -930,6 +1000,7 @@ export class RectangleTransform
 					this.#dtParentNode.updateVersion();
 					this.calculateTransformationMatrix(localPoints, true);
 				},
+				(localPoints) => this.handleScale(localPoints),
 			);
 		}
 
@@ -997,9 +1068,166 @@ export class RectangleTransform
 		// a preview gives a press to the rectangle transforms which are not
 		// a preview, see RectangleTransformSettings.preview
 		for (const handler of [this.#scalingHandler, this.#rotationHandler])
-			if (handler)
+			if (handler) {
 				handler.drawingTools.pointerDownFilter = (event) =>
 					!this.#preview || !this.otherTransformHitsPointer(event);
+				handler.drawingTools.setGrabScaleProvider?.(
+					() => this.#frozenGrabScale ?? this.currentGrabScale(),
+				);
+			}
+	}
+
+	/**
+	 * Move the rotation handle when its distance on screen changed (camera),
+	 * not while a gesture is in progress or while hidden (it is refreshed when
+	 * shown). A temporary move does not add a history entry.
+	 */
+	private refreshRotationHandle(temporary: boolean): void {
+		if (
+			this.closed ||
+			!this.show ||
+			this.#isDTDragging ||
+			this.#hasPendingTemporaryTransform ||
+			this.#translationHandler?.isDragging
+		)
+			return;
+		this.#rotationHandler?.refreshOffset(this.#localPoints, temporary);
+	}
+
+	/**
+	 * The local units (of the plane) of one CSS px at the top edge of the
+	 * rectangle, measured by projecting the middle of the top edge and a point
+	 * a small step (1 % of the height) above it. 0 if it cannot be measured.
+	 * The foreshortening compares that step with one of the same length
+	 * sideways.
+	 */
+	private handleScale(localPoints: vec3[]): HandleScale {
+		const unknown = {localPerCssPx: 0, foreshortening: 1};
+		const camera = this.viewport.camera;
+		const canvas = this.viewport.canvas;
+		if (
+			!camera ||
+			!canvas.clientWidth ||
+			!canvas.clientHeight ||
+			localPoints.length < 7
+		)
+			return unknown;
+		const m5 = localPoints[5];
+		const center = [
+			(localPoints[0][0] + localPoints[4][0]) / 2,
+			(localPoints[0][1] + localPoints[4][1]) / 2,
+		];
+		const length = Math.hypot(m5[0] - center[0], m5[1] - center[1]);
+		if (!(length > 0)) return unknown;
+		// a small step: the projection is not linear
+		const step = 0.02 * length;
+		const up = vec3.fromValues(
+			((m5[0] - center[0]) / length) * step,
+			((m5[1] - center[1]) / length) * step,
+			0,
+		);
+		const toScreen = (p: vec3) => {
+			const ndc = camera.project(
+				vec3.transformMat4(
+					vec3.create(),
+					p,
+					this.#dtParentTransformation.matrix,
+				),
+			);
+			return [
+				(ndc[0] * canvas.clientWidth) / 2,
+				(ndc[1] * canvas.clientHeight) / 2,
+			];
+		};
+		// both points must be in front of the camera (project does not tell)
+		const m5Top = vec3.add(vec3.create(), m5, up);
+		for (const p of [m5, m5Top])
+			if (
+				!this.inFrontOfCamera(
+					vec3.transformMat4(
+						vec3.create(),
+						p,
+						this.#dtParentTransformation.matrix,
+					),
+				)
+			)
+				return unknown;
+		const a = toScreen(m5);
+		const b = toScreen(m5Top);
+		const pixels = Math.hypot(b[0] - a[0], b[1] - a[1]);
+		// (a step which is hardly visible cannot be measured)
+		if (!(pixels > 1e-3)) return unknown;
+		const localPerPx = step / pixels;
+		if (!Number.isFinite(localPerPx) || !(localPerPx > 0)) return unknown;
+		// a step of the same local length sideways; the axes of the plane may
+		// have different lengths in the world, so compare the pixels per
+		// world length (only the view angle counts)
+		const m5Side = vec3.fromValues(m5[0] + up[1], m5[1] - up[0], m5[2]);
+		const side = toScreen(m5Side);
+		const sidePixels = Math.hypot(side[0] - a[0], side[1] - a[1]);
+		const toWorld = (p: vec3) =>
+			vec3.transformMat4(
+				vec3.create(),
+				p,
+				this.#dtParentTransformation.matrix,
+			);
+		const worldM5 = toWorld(m5);
+		const upWorld = vec3.distance(worldM5, toWorld(m5Top));
+		const sideWorld = vec3.distance(worldM5, toWorld(m5Side));
+		if (!(upWorld > 0) || !(sideWorld > 0) || !(sidePixels > 1e-9))
+			return {localPerCssPx: localPerPx, foreshortening: 1};
+		return {
+			localPerCssPx: localPerPx,
+			foreshortening: pixels / upWorld / (sidePixels / sideWorld),
+		};
+	}
+
+	/**
+	 * Whether a world position is in front of the camera (the projection of
+	 * the camera does not tell).
+	 */
+	private inFrontOfCamera(ws: vec3): boolean {
+		const camera = this.viewport.camera;
+		if (!camera) return false;
+		const forward = vec3.normalize(
+			vec3.create(),
+			vec3.sub(vec3.create(), camera.target, camera.position),
+		);
+		return (
+			vec3.dot(vec3.sub(vec3.create(), ws, camera.position), forward) > 0
+		);
+	}
+
+	/**
+	 * The scale of the grab area of the handles (0 to 1), from the size of the
+	 * rectangle on screen, see RectangleTransformSettings.handles.
+	 */
+	private currentGrabScale(): number {
+		const shrinkBelow = this.settings?.handles?.shrinkBelow ?? 60;
+		if (!(shrinkBelow > 0) || this.#localPoints.length < 7) return 1;
+		const camera = this.viewport.camera;
+		const canvas = this.viewport.canvas;
+		if (!camera || !canvas.clientWidth || !canvas.clientHeight) return 1;
+
+		// NDC to canvas px (width / 2 per unit, as in the hit test of the
+		// drawing tools), then to CSS px (canvas.clientWidth / canvas.width)
+		const toCssX = (canvas.width / 2) * (canvas.clientWidth / canvas.width);
+		const toCssY =
+			(canvas.height / 2) * (canvas.clientHeight / canvas.height);
+		const corners: number[][] = [];
+		for (const i of [0, 2, 4, 6]) {
+			const ws = vec3.transformMat4(
+				vec3.create(),
+				this.#localPoints[i],
+				this.#dtParentTransformation.matrix,
+			);
+			// a corner which is not in front of the camera cannot be projected
+			// (the regular grab area)
+			if (!this.inFrontOfCamera(ws)) return 1;
+			const ndc = camera.project(ws);
+			corners.push([ndc[0] * toCssX, ndc[1] * toCssY]);
+		}
+		return computeGrabScale(shorterSideOfQuad(corners), shrinkBelow);
 	}
 
 	private continueDrawingTools(): void {
@@ -1036,6 +1264,7 @@ export class RectangleTransform
 				this.#localPoints = this.#localPointsAtDTDragStart;
 		}
 		this.#localPointsAtDTDragStart = undefined;
+		this.#frozenGrabScale = undefined;
 		this.#isDTDragging = false;
 		// the drawing tools reset a point drag in progress, the translation
 		// returns to the committed translation

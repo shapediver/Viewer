@@ -9,6 +9,10 @@ import {type ITreeNode} from "@shapediver/viewer.shared.node-tree";
 import {mat4, vec3} from "gl-matrix";
 import {type RectangleTransformSettings} from "../../interfaces/rectangleTransform/IRectangleTransform";
 import {type IRectangleTransformHandler} from "./IRectangleTransformHandler";
+import {
+	computeRotationHandleOffset,
+	type HandleScale,
+} from "./rectangleTransformHandleMath";
 
 const rotationDefaultTextures: {[key: string]: Promise<IMapData> | IMapData} =
 	{};
@@ -34,11 +38,15 @@ export class RectangleTransformRotationHandler
 {
 	readonly #drawingTools: IDrawingToolsApi;
 	readonly #handleDistance: number;
+	readonly #minHandleDistance: number;
+	readonly #handleScale: (localPoints: vec3[]) => HandleScale;
 	readonly #rotationConfig: RectangleTransformSettings["rotation"];
 	readonly #onMove: (rotated: vec3[]) => void;
 	readonly #onCommit: (localPoints: vec3[]) => void;
 
 	#handleLocalPoint: vec3;
+	// false while the handle is only moved temporarily (a camera move)
+	#handleSettled: boolean = true;
 
 	// Running cumulative rotation used for min/max enforcement and snapping.
 	#cumulativeRotation: number = 0;
@@ -71,7 +79,14 @@ export class RectangleTransformRotationHandler
 		},
 		onMove: (rotated: vec3[]) => void = () => {},
 		onCommit: (localPoints: vec3[]) => void = () => {},
+		// the local units of one CSS px at the top edge of the rectangle
+		handleScale: (localPoints: vec3[]) => HandleScale = () => ({
+			localPerCssPx: 0,
+			foreshortening: 1,
+		}),
 	) {
+		this.#handleScale = handleScale;
+		this.#minHandleDistance = rotationConfig.minHandleDistance ?? 30;
 		this.#onMove = onMove;
 		this.#onCommit = onCommit;
 		this.#handleDistance = rotationConfig.handleDistance ?? 0.25;
@@ -103,7 +118,7 @@ export class RectangleTransformRotationHandler
 		// Place the handle above the top edge (M5) by handleDistance * height
 		const min = localPoints[0]; // C0 in local space (bottom-left)
 		const max = localPoints[4]; // C4 in local space (top-right)
-		const rotHandleDist = (max[1] - min[1]) * this.#handleDistance;
+		const rotHandleDist = this.handleOffset(localPoints, max[1] - min[1]);
 		this.#handleLocalPoint = vec3.fromValues(
 			(min[0] + max[0]) / 2,
 			max[1] + rotHandleDist,
@@ -296,6 +311,8 @@ export class RectangleTransformRotationHandler
 		this.#dragStart = undefined;
 		this.recompute(localPoints, false);
 		this.#onCommit(localPoints);
+		// the parent matrix changed: the offset on screen is measured again
+		this.refreshOffset(localPoints, false);
 	}
 
 	#composeDeltaIntoMatrix(center: vec3, deltaAngle: number): void {
@@ -452,28 +469,79 @@ export class RectangleTransformRotationHandler
 	}
 
 	/**
+	 * Move the handle if its offset above the top edge changed (e.g. by a
+	 * camera change), see rotation.minHandleDistance.
+	 * A temporary move only updates the drawn point (no history entry); the
+	 * next refresh which is not temporary settles it.
+	 * @param localPoints
+	 * @param temporary
+	 */
+	public refreshOffset(localPoints: vec3[], temporary: boolean): void {
+		if (!(this.#minHandleDistance > 0)) return;
+		const next = this.handlePosition(localPoints);
+		const height = localPoints[4][1] - localPoints[0][1];
+		const moved =
+			vec3.distance(next, this.#handleLocalPoint) > height * 1e-4;
+		if (!moved && (temporary || this.#handleSettled)) return;
+		this.recompute(localPoints, temporary, false);
+	}
+
+	/**
 	 * Recompute the handle position based on the new rectangle points, and move the drawing-tools point accordingly.
 	 * @param localPoints
 	 * @param temporary
 	 */
-	public recompute(localPoints: vec3[], temporary: boolean): void {
+	public recompute(
+		localPoints: vec3[],
+		temporary: boolean,
+		recordHistory: boolean = true,
+	): void {
+		const newHandle = this.handlePosition(localPoints);
+		this.#handleLocalPoint = newHandle;
+		this.#handleSettled = !temporary;
+		this.#drawingTools.movePoint(
+			0,
+			[newHandle[0], newHandle[1], newHandle[2]],
+			temporary,
+			undefined,
+			recordHistory,
+		);
+	}
+
+	/**
+	 * The offset of the handle above the top edge (local units).
+	 */
+	private handleOffset(localPoints: vec3[], height: number): number {
+		const scale =
+			this.#minHandleDistance > 0
+				? this.#handleScale(localPoints)
+				: {localPerCssPx: 0, foreshortening: 1};
+		return computeRotationHandleOffset(
+			height,
+			this.#handleDistance,
+			this.#minHandleDistance,
+			scale.localPerCssPx,
+			scale.foreshortening,
+		);
+	}
+
+	private handlePosition(localPoints: vec3[]): vec3 {
 		const center = vec3.fromValues(
 			(localPoints[0][0] + localPoints[4][0]) / 2,
 			(localPoints[0][1] + localPoints[4][1]) / 2,
 			0,
 		);
 		const m5 = localPoints[5];
-		const dist = 2 * this.#handleDistance;
-		const newHandle = vec3.fromValues(
+		// the offset is a multiple of the half height along centre -> M5
+		const half = Math.hypot(m5[0] - center[0], m5[1] - center[1]);
+		const dist =
+			this.#minHandleDistance > 0 && half > 0
+				? this.handleOffset(localPoints, 2 * half) / half
+				: 2 * this.#handleDistance;
+		return vec3.fromValues(
 			m5[0] + dist * (m5[0] - center[0]),
 			m5[1] + dist * (m5[1] - center[1]),
 			0,
-		);
-		this.#handleLocalPoint = newHandle;
-		this.#drawingTools.movePoint(
-			0,
-			[newHandle[0], newHandle[1], newHandle[2]],
-			temporary,
 		);
 	}
 }

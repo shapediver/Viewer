@@ -30,6 +30,7 @@ export interface IDrawingToolsManager {
 
 	pauseWhileBusy: boolean;
 	pointerDownFilter?: (event: PointerEvent) => boolean;
+	setGrabScaleProvider(provider?: () => number): void;
 	showDistanceLabels: boolean;
 	showPointLabels: boolean;
 	showPointerPosition: boolean;
@@ -60,6 +61,7 @@ export interface IDrawingToolsManager {
 		metaData?: RayTraceResult,
 		temporary?: boolean,
 		skipConstraints?: boolean,
+		recordHistory?: boolean,
 	): void;
 	redo(): void;
 	removePoint(index: number, temporary?: boolean): void;
