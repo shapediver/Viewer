@@ -7,11 +7,14 @@ module.exports = {
 	projects: [
 		"<rootDir>/features/attribute-visualization",
 		"<rootDir>/features/interaction",
+		"<rootDir>/features/transformation-tools",
 		"<rootDir>/rendering-engine/intersection-engine",
+		"<rootDir>/rendering-engine/intersection-restriction-engine",
 		"<rootDir>/rendering-engine/rendering-engine-threejs",
 		"<rootDir>/session-engine/session-engine",
 		"<rootDir>/shared/node-tree",
 		"<rootDir>/shared/services",
+		"<rootDir>/shared/types",
 		"<rootDir>/utils/settings",
 	],
 };

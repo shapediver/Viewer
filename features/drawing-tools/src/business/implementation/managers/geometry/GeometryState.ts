@@ -573,6 +573,7 @@ export class GeometryState {
 		metadataArray: (RayTraceResult | undefined)[],
 		temporary: boolean = false,
 		fromHistory: boolean = false,
+		recordHistory?: boolean,
 	): void {
 		this.#positionArray = positionArray;
 		this.#metadataArray = metadataArray;
@@ -651,6 +652,7 @@ export class GeometryState {
 			metaData: this.#metadataArray,
 			temporary,
 			fromHistory,
+			recordHistory,
 		} as IDrawingToolsEvent);
 	}
 

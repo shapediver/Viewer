@@ -145,24 +145,26 @@ There are different settings that can be used to tailor the RectangleTransform t
 
 **RectangleTransform-specific**:
 
-| Name                    | Description                                                                                  | Default     |
-| ----------------------- | -------------------------------------------------------------------------------------------- | ----------- |
-| plane                   | The plane on which the rectangle is drawn. Requires `origin`, `vector_u`, and `vector_v`.    | `XY plane`  |
-| corners.topLeft         | Enable or disable the top-left corner handle.                                                | `true`      |
-| corners.topRight        | Enable or disable the top-right corner handle.                                               | `true`      |
-| corners.bottomLeft      | Enable or disable the bottom-left corner handle.                                             | `true`      |
-| corners.bottomRight     | Enable or disable the bottom-right corner handle.                                            | `true`      |
-| edgeControls.top        | Enable or disable the top edge handle.                                                       | `true`      |
-| edgeControls.bottom     | Enable or disable the bottom edge handle.                                                    | `true`      |
-| edgeControls.left       | Enable or disable the left edge handle.                                                      | `true`      |
-| edgeControls.right      | Enable or disable the right edge handle.                                                     | `true`      |
-| scaling.uniform         | If `true`, scale equally in both directions.                                                 | `false`     |
-| scaling.uMin / uMax     | Minimum / maximum allowed length along the U axis.                                           | `undefined` |
-| scaling.vMin / vMax     | Minimum / maximum allowed length along the V axis.                                           | `undefined` |
-| scaling.step            | Snap step size for scaling (in world units).                                                 | `undefined` |
-| scaling.visualization   | Customize the appearance of the scaling handles and outline.                                 | `undefined` |
-| rotation.step           | Snap step size for rotation (in degrees).                                                    | `undefined` |
-| rotation.stepThreshold  | Proximity threshold for snapping during rotation (in degrees).                               | `undefined` |
-| rotation.min / max      | Minimum / maximum allowed rotation angle (in degrees).                                       | `undefined` |
-| rotation.handleDistance | Distance of the rotation handle above the top edge, as a fraction of the rectangle's height. | `0.25`      |
-| rotation.visualization  | Customize the appearance of the rotation handle.                                             | `undefined` |
+| Name                       | Description                                                                                                                                                                           | Default     |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| plane                      | The plane on which the rectangle is drawn. Requires `origin`, `vector_u`, and `vector_v`.                                                                                             | `XY plane`  |
+| corners.topLeft            | Enable or disable the top-left corner handle.                                                                                                                                         | `true`      |
+| corners.topRight           | Enable or disable the top-right corner handle.                                                                                                                                        | `true`      |
+| corners.bottomLeft         | Enable or disable the bottom-left corner handle.                                                                                                                                      | `true`      |
+| corners.bottomRight        | Enable or disable the bottom-right corner handle.                                                                                                                                     | `true`      |
+| edgeControls.top           | Enable or disable the top edge handle.                                                                                                                                                | `true`      |
+| edgeControls.bottom        | Enable or disable the bottom edge handle.                                                                                                                                             | `true`      |
+| edgeControls.left          | Enable or disable the left edge handle.                                                                                                                                               | `true`      |
+| edgeControls.right         | Enable or disable the right edge handle.                                                                                                                                              | `true`      |
+| scaling.uniform            | If `true`, scale equally in both directions.                                                                                                                                          | `false`     |
+| scaling.uMin / uMax        | Minimum / maximum allowed length along the U axis.                                                                                                                                    | `undefined` |
+| scaling.vMin / vMax        | Minimum / maximum allowed length along the V axis.                                                                                                                                    | `undefined` |
+| scaling.step               | Snap step size for scaling (in world units).                                                                                                                                          | `undefined` |
+| scaling.visualization      | Customize the appearance of the scaling handles and outline.                                                                                                                          | `undefined` |
+| rotation.step              | Snap step size for rotation (in degrees).                                                                                                                                             | `undefined` |
+| rotation.stepThreshold     | Proximity threshold for snapping during rotation (in degrees).                                                                                                                        | `undefined` |
+| rotation.min / max         | Minimum / maximum allowed rotation angle (in degrees).                                                                                                                                | `undefined` |
+| rotation.handleDistance    | Distance of the rotation handle above the top edge, as a fraction of the rectangle's height.                                                                                          | `0.25`      |
+| rotation.minHandleDistance | Minimum distance of the rotation handle above the top edge on screen (CSS px); the handle follows camera zoom. `0` keeps `handleDistance` only.                                       | `30`        |
+| rotation.visualization     | Customize the appearance of the rotation handle.                                                                                                                                      | `undefined` |
+| handles.shrinkBelow        | Rectangles whose shorter side on screen is below this size (CSS px) shrink the grab area of their handles; at half of it a handle is grabbed only on its drawn dot. `0` turns it off. | `60`        |

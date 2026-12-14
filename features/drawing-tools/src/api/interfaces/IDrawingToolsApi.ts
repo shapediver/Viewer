@@ -30,6 +30,18 @@ export interface IDrawingToolsApi {
 	 */
 	pointerDownFilter?: (event: PointerEvent) => boolean;
 	/**
+	 * Set a provider for the grab scale of the points, a value in [0, 1]:
+	 * 1 (or no provider) is the regular grab area of a point, 0 shrinks it to
+	 * the drawn point, in between it shrinks linearly. The provider is called
+	 * on each hit test of a point.
+	 *
+	 * This is meant for transformation tools (e.g. to shrink the handles of
+	 * small rectangles), not for general use.
+	 *
+	 * @param provider the provider, undefined removes it
+	 */
+	setGrabScaleProvider?(provider?: () => number): void;
+	/**
 	 * The points data of the drawing tool.
 	 */
 	readonly pointsData: PointsData;
@@ -120,12 +132,15 @@ export interface IDrawingToolsApi {
 	 * @param index The index of the point in the position array.
 	 * @param position The new position of the point.
 	 * @param temporary If true, the move will not be applied immediately (default: false).
+	 * @param skipConstraints If true, the constraints are not applied.
+	 * @param recordHistory If false, the move is not recorded in the history (undo / redo), it is meant for programmatic moves (default: true).
 	 */
 	movePoint(
 		index: number,
 		position: vec3,
 		temporary?: boolean,
 		skipConstraints?: boolean,
+		recordHistory?: boolean,
 	): void;
 	/**
 	 * Redo the last action of the drawing tool.

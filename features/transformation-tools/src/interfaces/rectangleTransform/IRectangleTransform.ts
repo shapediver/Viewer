@@ -194,11 +194,32 @@ export type RectangleTransformSettings = {
 		 */
 		handleDistance?: number;
 		/**
+		 * The minimum distance of the rotation handle above the top edge of
+		 * the rectangle, on screen (CSS px). The handle sits at
+		 * max(handleDistance × height, this distance) and follows camera zoom.
+		 * Default: 30. 0 keeps today's placement.
+		 */
+		minHandleDistance?: number;
+		/**
 		 * The visualization settings for the rotation handle.
 		 * This allows customizing the appearance of the rotation handle, such as its color, size, and shape.
 		 * Default is undefined (uses default visualization settings).
 		 */
 		visualization?: Partial<IVisualizationSettings>;
+	};
+
+	/**
+	 * Options for the handles (corners, edge controls and the rotation handle).
+	 */
+	handles?: {
+		/**
+		 * Rectangles whose shorter side on screen is below this size (CSS px)
+		 * shrink the grab area of their handles. At half this size and below,
+		 * a handle is grabbed only on its drawn dot; in between, the grab area
+		 * shrinks linearly from today's size to the drawn dot.
+		 * Default: 60. 0 turns the shrinking off.
+		 */
+		shrinkBelow?: number;
 	};
 } & Settings;
 

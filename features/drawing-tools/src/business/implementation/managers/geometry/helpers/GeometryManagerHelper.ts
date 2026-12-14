@@ -147,6 +147,7 @@ export class GeometryManagerHelper {
 		metaData: RayTraceResult | undefined,
 		temporary = false,
 		skipConstraints?: boolean,
+		recordHistory?: boolean,
 	): void {
 		if (!skipConstraints) {
 			point = this.#drawingToolsManager.applyConstraints(point, index);
@@ -200,6 +201,8 @@ export class GeometryManagerHelper {
 				positionArray,
 				metadataArray,
 				temporary,
+				false,
+				recordHistory,
 			);
 		}
 

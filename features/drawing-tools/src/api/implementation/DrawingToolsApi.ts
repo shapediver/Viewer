@@ -129,6 +129,10 @@ export class DrawingToolsApi implements IDrawingToolsApi {
 		this.#drawingToolsManager.pointerDownFilter = value;
 	}
 
+	public setGrabScaleProvider(provider?: () => number): void {
+		this.#drawingToolsManager.setGrabScaleProvider(provider);
+	}
+
 	public get pointsData(): PointsData {
 		return this.#drawingToolsManager.getPointsData();
 	}
@@ -265,6 +269,7 @@ export class DrawingToolsApi implements IDrawingToolsApi {
 		position: vec3,
 		temporary?: boolean,
 		skipConstraints?: boolean,
+		recordHistory?: boolean,
 	): void {
 		this.#drawingToolsManager.movePoint(
 			index,
@@ -272,6 +277,7 @@ export class DrawingToolsApi implements IDrawingToolsApi {
 			undefined,
 			temporary,
 			skipConstraints,
+			recordHistory,
 		);
 	}
 

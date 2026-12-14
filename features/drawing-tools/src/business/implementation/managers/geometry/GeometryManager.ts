@@ -92,6 +92,7 @@ export class GeometryManager {
 		metaData: RayTraceResult | undefined,
 		temporary = false,
 		skipConstraints?: boolean,
+		recordHistory?: boolean,
 	): void {
 		this.#geometryManagerHelper.movePoint(
 			index,
@@ -99,6 +100,7 @@ export class GeometryManager {
 			metaData,
 			temporary,
 			skipConstraints,
+			recordHistory,
 		);
 	}
 
