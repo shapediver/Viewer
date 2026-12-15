@@ -420,6 +420,9 @@ export class GeometryState {
 				PRIMITIVE_MODE.LINES,
 			);
 			this.#geometryDataLines.renderOrder = 999;
+			// a temporary move writes the vertices of the drawn lines in
+			// place, which a static batch would not see
+			this.#geometryDataLines.batchable = false;
 			this.#parentNode.addData(this.#geometryDataLines);
 
 			if (

@@ -649,6 +649,9 @@ export class MaterialBatchManager {
 	}
 
 	private isBatchable(mesh: BatchSource, geometry: GeometryData): boolean {
+		// The owner changes the vertices in place (drawing tools during a
+		// drag); a batch would keep drawing its copy of the old ones.
+		if (!geometry.batchable) return false;
 		if (Array.isArray(mesh.material)) return false;
 		if (mesh.material instanceof GemMaterial) return false;
 		const lineMode = this.lineModeOf(mesh);
