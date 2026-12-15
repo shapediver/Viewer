@@ -80,6 +80,21 @@ function isInvisibleLineOrPoints(
 		: material.opacity <= threshold;
 }
 
+/** The three.js type of the objects a batch draws, for the occlusion check. */
+function batchObjectType(batch: THREE.BatchedMesh): string {
+	const flags = batch as {
+		isLine?: boolean;
+		isLineSegments?: boolean;
+		isLineLoop?: boolean;
+	};
+	if (!flags.isLine) return "Mesh";
+	return flags.isLineSegments
+		? "LineSegments"
+		: flags.isLineLoop
+			? "LineLoop"
+			: "Line";
+}
+
 export class IntersectionEngine implements IIntersectionEngine {
 	// #region Properties (9)
 
@@ -848,7 +863,14 @@ export class IntersectionEngine implements IIntersectionEngine {
 					node,
 					geometryData: hitGeometry,
 					type: "RayTracingIntersection",
-				});
+					// The members of a batch share its material (aside from
+					// color), so an invisible member does not occlude either.
+					occludePrimitive: {
+						objectType: batchObjectType(mesh),
+						materialOpacity: (mesh.material as THREE.Material)
+							.opacity,
+					},
+				} as IRayTracingIntersection);
 			});
 		});
 
