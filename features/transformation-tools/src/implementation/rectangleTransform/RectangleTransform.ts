@@ -798,6 +798,51 @@ export class RectangleTransform
 			),
 		);
 
+		// The 8 world-space corners of the combined geometry extent.
+		const worldCorners: vec3[] = [];
+		if (this.singleNode) {
+			// Single-node: use local GeometryData BBs + M_initialWorldOrient
+			// for a tight rectangle aligned to the object's local axes.
+			const localBB = new Box();
+			this.nodes[0].traverseData((d) => {
+				if (d instanceof GeometryData)
+					localBB.union(this.geometryBoundingBox(d));
+			});
+			for (let i = 0; i < 8; i++) {
+				const localPt = vec3.fromValues(
+					localBB.min[0] +
+						(i & 1) * (localBB.max[0] - localBB.min[0]),
+					localBB.min[1] +
+						((i >> 1) & 1) * (localBB.max[1] - localBB.min[1]),
+					localBB.min[2] +
+						((i >> 2) & 1) * (localBB.max[2] - localBB.min[2]),
+				);
+				worldCorners.push(
+					vec3.transformMat4(
+						vec3.create(),
+						localPt,
+						this.#M_initialWorldOrient,
+					),
+				);
+			}
+		} else {
+			// Multi-node: each node has its own world transform, so local
+			// GeometryData BBs cannot be meaningfully unioned. Use the
+			// world-space bounding boxes instead.
+			const wsBB = new Box();
+			this.nodes.forEach((node) => wsBB.union(node.boundingBox));
+			for (let i = 0; i < 8; i++)
+				worldCorners.push(
+					vec3.fromValues(
+						wsBB.min[0] + (i & 1) * (wsBB.max[0] - wsBB.min[0]),
+						wsBB.min[1] +
+							((i >> 1) & 1) * (wsBB.max[1] - wsBB.min[1]),
+						wsBB.min[2] +
+							((i >> 2) & 1) * (wsBB.max[2] - wsBB.min[2]),
+					),
+				);
+		}
+
 		// Rotate the interaction plane by the object's initial world orientation
 		// so the DT handles and interaction plane are aligned with the object's
 		// local axes. The plane definition's vector_u/v only provide the base
@@ -830,10 +875,38 @@ export class RectangleTransform
 				this.initialOffset,
 				this.#M_initialWorldOrient,
 			);
-			this.#plane.constant = -vec3.dot(
-				this.#plane.normal,
-				geometryCenterWS,
-			);
+			// The offset of the plane along its normal, see
+			// RectangleTransformSettings.placement. "auto" is decided here only.
+			let placement = this.settings?.placement ?? "center";
+			if (placement === "auto") {
+				const cameraPosition = this.viewport.camera?.position;
+				placement =
+					!cameraPosition ||
+					vec3.dot(
+						this.#plane.normal,
+						vec3.sub(
+							vec3.create(),
+							cameraPosition,
+							geometryCenterWS,
+						),
+					) >= 0
+						? "front"
+						: "back";
+			}
+			if (placement !== "front" && placement !== "back") {
+				this.#plane.constant = -vec3.dot(
+					this.#plane.normal,
+					geometryCenterWS,
+				);
+			} else {
+				const offsets = worldCorners.map((c) =>
+					vec3.dot(this.#plane.normal, c),
+				);
+				this.#plane.constant =
+					placement === "front"
+						? -Math.max(...offsets)
+						: -Math.min(...offsets);
+			}
 		}
 
 		// Build M_planeToWS from the (now rotated) plane vectors.
@@ -863,53 +936,10 @@ export class RectangleTransform
 		);
 		mat4.copy(this.#dtParentTransformation.matrix, this.#M_planeToWS);
 
-		// Compute 8 world-space corners of the combined geometry extent,
-		// then project them onto the interaction plane.
-		let projectedPoints: vec3[] = [];
-		if (this.singleNode) {
-			// Single-node: use local GeometryData BBs + M_initialWorldOrient
-			// for a tight rectangle aligned to the object's local axes.
-			const localBB = new Box();
-			this.nodes[0].traverseData((d) => {
-				if (d instanceof GeometryData)
-					localBB.union(this.geometryBoundingBox(d));
-			});
-			for (let i = 0; i < 8; i++) {
-				const localPt = vec3.fromValues(
-					localBB.min[0] +
-						(i & 1) * (localBB.max[0] - localBB.min[0]),
-					localBB.min[1] +
-						((i >> 1) & 1) * (localBB.max[1] - localBB.min[1]),
-					localBB.min[2] +
-						((i >> 2) & 1) * (localBB.max[2] - localBB.min[2]),
-				);
-				const worldPt = vec3.transformMat4(
-					vec3.create(),
-					localPt,
-					this.#M_initialWorldOrient,
-				);
-				projectedPoints.push(this.#plane.clampPoint(worldPt));
-			}
-		} else {
-			// Multi-node: each node has its own world transform, so local
-			// GeometryData BBs cannot be meaningfully unioned. Use the
-			// world-space bounding boxes instead.
-			const wsBB = new Box();
-			this.nodes.forEach((node) => wsBB.union(node.boundingBox));
-			for (let i = 0; i < 8; i++) {
-				const wsPt = vec3.fromValues(
-					wsBB.min[0] + (i & 1) * (wsBB.max[0] - wsBB.min[0]),
-					wsBB.min[1] + ((i >> 1) & 1) * (wsBB.max[1] - wsBB.min[1]),
-					wsBB.min[2] + ((i >> 2) & 1) * (wsBB.max[2] - wsBB.min[2]),
-				);
-				projectedPoints.push(this.#plane.clampPoint(wsPt));
-			}
-		}
-
-		for (let i = 0; i < projectedPoints.length; i++)
-			projectedPoints[i] = this.#plane.convertFromWSToLS(
-				projectedPoints[i],
-			);
+		// Project the corners onto the interaction plane.
+		const projectedPoints = worldCorners.map((corner) =>
+			this.#plane.convertFromWSToLS(this.#plane.clampPoint(corner)),
+		);
 
 		const min = vec3.fromValues(
 			Math.min(...projectedPoints.map((p) => p[0])),

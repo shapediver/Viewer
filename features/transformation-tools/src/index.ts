@@ -10,6 +10,7 @@ import {type IGumballTransformEvent} from "./interfaces/gumballTransform/IGumbal
 import {type Settings} from "./interfaces/ITransformationToolsManager";
 import {
 	type IRectangleTransform,
+	type RectangleTransformPlacement,
 	type RectangleTransformSettings,
 } from "./interfaces/rectangleTransform/IRectangleTransform";
 import {
@@ -30,6 +31,7 @@ export type {
 	IRectangleTransformGestureEvent,
 	IRectangleTransformHoverEvent,
 	ITransformationToolsEvent,
+	RectangleTransformPlacement,
 	RectangleTransformSettings,
 	Settings as TransformationToolsSettings,
 };
