@@ -27,6 +27,21 @@ describe("IRectangleTransformParameterPropsJsonSchema", () => {
 		expect(parse({handles: {}, rotation: {}}).success).toBe(true);
 	});
 
+	it("accepts the placement values, null and a missing value", () => {
+		for (const placement of ["center", "front", "back", "auto"]) {
+			const result = parse({placement});
+			expect(result.success).toBe(true);
+			if (result.success) expect(result.data.placement).toBe(placement);
+		}
+		expect(parse({placement: null}).success).toBe(true);
+		expect(parse({}).success).toBe(true);
+	});
+
+	it("rejects an invalid placement", () => {
+		expect(parse({placement: "middle"}).success).toBe(false);
+		expect(parse({placement: 1}).success).toBe(false);
+	});
+
 	it("rejects a value of the wrong type", () => {
 		expect(parse({handles: {shrinkBelow: "60"}}).success).toBe(false);
 		expect(parse({rotation: {minHandleDistance: "30"}}).success).toBe(
