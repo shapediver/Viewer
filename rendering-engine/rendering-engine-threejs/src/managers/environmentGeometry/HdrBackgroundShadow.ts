@@ -114,7 +114,9 @@ void main() {`,
 		exposure: number,
 	): void {
 		const material = this._material;
-		if (!background) {
+		// A black (or transparent, clearAlpha 0) background has nothing to
+		// darken, and a factor cannot add the shadow colour: blend as usual.
+		if (!background || background.stored.every((v) => v <= 1e-6)) {
 			this._active.value = 0;
 			material.blending = THREE.NormalBlending;
 			return;
