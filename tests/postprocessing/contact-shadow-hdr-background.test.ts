@@ -11,6 +11,10 @@ import * as path from "path";
  * so that the picture matches "display", where the tone mapping leaves the
  * background (and the shadow on it) untouched.
  *
+ * The stored HDR value is capped at 1.0, which ACES shows as #e2e2e2. A
+ * lighter clear colour (white) therefore showed as #e2e2e2 in "hdr"; the tone
+ * mapping now lifts the background onto the clear colour.
+ *
  * Without a session, so it runs against a local build as well.
  */
 
@@ -161,6 +165,8 @@ const compare = (
 			}
 		}
 	return {
+		// the top left pixel, which shows the background
+		corner: [display[0], hdr[0]],
 		darkening,
 		difference,
 		displayMean: displaySum / Math.max(count, 1),
@@ -171,9 +177,9 @@ const compare = (
 test.describe("Shadow planes over the HDR background", () => {
 	test.use({viewport: {width: 400, height: 300}, deviceScaleFactor: 1});
 
-	// clear colours that "hdr" shows exactly (white would be capped)
 	for (const shadow of ["contact", "groundPlane"] as const)
 		for (const [clearColor, background] of [
+			["#ffffff", 0xff],
 			["#e2e2e2", 0xe2],
 			["#808080", 0x80],
 		] as const) {
@@ -184,6 +190,15 @@ test.describe("Shadow planes over the HDR background", () => {
 					await shots(page, clearColor, shadow),
 					background,
 				);
+				// the background shows the clear colour in both modes
+				expect(
+					Math.abs(result.corner[0] - background),
+					JSON.stringify(result),
+				).toBeLessThanOrEqual(1);
+				expect(
+					Math.abs(result.corner[1] - result.corner[0]),
+					JSON.stringify(result),
+				).toBeLessThanOrEqual(1);
 				// the shadow is there at all
 				expect(
 					result.darkening,

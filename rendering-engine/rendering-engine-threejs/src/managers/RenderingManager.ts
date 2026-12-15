@@ -51,7 +51,10 @@ import {
 	ParallelCompileWait,
 	startParallelCompileProbe,
 } from "./ParallelCompileStatus";
-import {inverseToneMapping} from "./postprocessing/effects/tone-mapping/inverseToneMapping";
+import {
+	inverseToneMapping,
+	toneMapping,
+} from "./postprocessing/effects/tone-mapping/inverseToneMapping";
 import {ToneMappingEffect} from "./postprocessing/effects/tone-mapping/ToneMappingEffect";
 import {SSAARenderPass} from "./postprocessing/SSAARenderPass";
 import {SSREffect} from "./postprocessing/ssr/SSREffect";
@@ -343,6 +346,11 @@ export class RenderingManager implements IManager {
 		color: THREE.Color;
 		/** the value in the buffer: linear, premultiplied with the alpha */
 		stored: [number, number, number];
+		/**
+		 * per channel, what the tone-mapped background is multiplied by to
+		 * show the clear colour: 1, or above 1 where `stored` is capped
+		 */
+		scale: [number, number, number];
 	};
 	// whether the current mean is averaged by the post-processing in HDR
 	private _accumulatedInHdr = false;
@@ -1752,9 +1760,12 @@ export class RenderingManager implements IManager {
 	 * its white background as 1.0 too). A light clear colour would otherwise be
 	 * stored far above 1 (white: about 15 with ACES) and the effects before the
 	 * tone mapping (bloom, vignette) would see it, e.g. bloom glowing around
-	 * silhouettes. Consequence: in "hdr" a clear colour lighter than about
-	 * #e2e2e2 (ACES) shows as at most the tone-mapped 1.0; darker colours are
-	 * exact.
+	 * silhouettes, and the HDR mean would turn an edge pixel that is half
+	 * object, half background almost into background. ACES makes about #e2e2e2
+	 * of 1.0, so for a lighter clear colour the tone mapping multiplies the
+	 * background (depth 1) by `scale` afterwards
+	 * (`ToneMappingEffect.backgroundScaleUniform`): every clear colour shows
+	 * exactly, white included.
 	 *
 	 * three.js multiplies the clear colour by the clear alpha
 	 * (premultiplied alpha), so the buffer holds `B * a`. For `0 < a < 1` the
@@ -1777,13 +1788,25 @@ export class RenderingManager implements IManager {
 				).map((v) => Math.min(v / a, 1)) as [number, number, number];
 			}
 			const storedAlpha = Math.max(0, Math.min(alpha, 1));
+			const stored = rgb.map((v) => v * storedAlpha) as [
+				number,
+				number,
+				number,
+			];
+			const target = [linear.r, linear.g, linear.b].map(
+				(v) => v * storedAlpha,
+			);
+			const shown = toneMapping(
+				stored,
+				engine.toneMapping,
+				engine.toneMappingExposure,
+			);
 			this._backgroundInHdr = {
 				key,
-				stored: rgb.map((v) => v * storedAlpha) as [
-					number,
-					number,
-					number,
-				],
+				stored,
+				scale: shown.map((v, k) =>
+					v > 1e-6 ? Math.max(1, target[k] / v) : 1,
+				) as [number, number, number],
 				color: new THREE.Color()
 					.setRGB(rgb[0], rgb[1], rgb[2], THREE.LinearSRGBColorSpace)
 					.convertLinearToSRGB(),
@@ -2780,7 +2803,7 @@ export class RenderingManager implements IManager {
 		// the shadow planes darken the HDR background as much as the clear
 		// colour without it
 		this._renderingEngine.environmentGeometryManager.updateHdrBackground(
-			toneMapBackground ? this._backgroundInHdr!.stored : undefined,
+			toneMapBackground ? this._backgroundInHdr : undefined,
 			this._renderingEngine.toneMapping,
 			this._renderingEngine.toneMappingExposure,
 		);
@@ -2809,6 +2832,14 @@ export class RenderingManager implements IManager {
 			ToneMappingEffect.toneMapBackgroundUniform.value = toneMapBackground
 				? 1
 				: 0;
+			const scale = toneMapBackground
+				? this._backgroundInHdr!.scale
+				: [1, 1, 1];
+			ToneMappingEffect.backgroundScaleUniform.value.set(
+				scale[0],
+				scale[1],
+				scale[2],
+			);
 			if (renderPostProcessing) {
 				// a frame outside the render loop (screenshot) is drawn on its own
 				this._renderingEngine.postProcessingManager.render(

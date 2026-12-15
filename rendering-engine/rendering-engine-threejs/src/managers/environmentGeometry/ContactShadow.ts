@@ -5,7 +5,7 @@ import {HorizontalBlurShader} from "three/examples/jsm/shaders/HorizontalBlurSha
 import {VerticalBlurShader} from "three/examples/jsm/shaders/VerticalBlurShader.js";
 import {SDObject} from "../../objects/SDObject";
 import {RenderingEngine} from "../../RenderingEngine";
-import {HdrBackgroundShadow} from "./HdrBackgroundShadow";
+import {type HdrBackground, HdrBackgroundShadow} from "./HdrBackgroundShadow";
 import {type IEnvironmentGeometry} from "./IEnvironmentGeometry";
 
 export class ContactShadow implements IEnvironmentGeometry {
@@ -373,7 +373,7 @@ export class ContactShadow implements IEnvironmentGeometry {
 
 	/** See {@link HdrBackgroundShadow.update}; the contact shadow is black. */
 	public updateHdrBackground(
-		background: [number, number, number] | undefined,
+		background: HdrBackground | undefined,
 		mode: TONE_MAPPING,
 		exposure: number,
 	): void {

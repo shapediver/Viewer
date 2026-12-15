@@ -5,7 +5,7 @@ import {vec3} from "gl-matrix";
 import * as THREE from "three";
 import {RenderingEngine} from "../..";
 import {SDObject} from "../../objects/SDObject";
-import {HdrBackgroundShadow} from "./HdrBackgroundShadow";
+import {type HdrBackground, HdrBackgroundShadow} from "./HdrBackgroundShadow";
 import {type IEnvironmentGeometry} from "./IEnvironmentGeometry";
 
 export class GroundPlaneShadow implements IEnvironmentGeometry {
@@ -95,7 +95,7 @@ export class GroundPlaneShadow implements IEnvironmentGeometry {
 
 	/** See {@link HdrBackgroundShadow.update}. */
 	public updateHdrBackground(
-		background: [number, number, number] | undefined,
+		background: HdrBackground | undefined,
 		mode: TONE_MAPPING,
 		exposure: number,
 	): void {

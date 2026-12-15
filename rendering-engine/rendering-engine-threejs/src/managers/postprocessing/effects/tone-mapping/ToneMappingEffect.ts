@@ -11,6 +11,7 @@ import {
 	LinearMipmapLinearFilter,
 	REVISION,
 	Uniform,
+	Vector3,
 	WebGLRenderer,
 	WebGLRenderTarget,
 } from "three";
@@ -33,6 +34,16 @@ export class ToneMappingEffect extends Effect {
 	 * viewports, so it is set for each draw (accumulationMode "hdr").
 	 */
 	public static readonly toneMapBackgroundUniform = new Uniform(0);
+
+	/**
+	 * With {@link toneMapBackgroundUniform}: the factor per channel that the
+	 * tone-mapped background (depth 1) is multiplied by, so that its stored
+	 * HDR colour, capped at 1.0, still shows as the clear colour. Shared by
+	 * all viewports, so it is set for each draw.
+	 */
+	public static readonly backgroundScaleUniform = new Uniform(
+		new Vector3(1, 1, 1),
+	);
 
 	adaptiveLuminancePass: AdaptiveLuminancePass;
 	public luminancePass: LuminancePass;
@@ -93,6 +104,7 @@ export class ToneMappingEffect extends Effect {
 					"toneMapBackground",
 					ToneMappingEffect.toneMapBackgroundUniform,
 				],
+				["backgroundScale", ToneMappingEffect.backgroundScaleUniform],
 			] as any),
 		});
 		/**

@@ -14,6 +14,7 @@ import {ContactShadow} from "./environmentGeometry/ContactShadow";
 import {Grid} from "./environmentGeometry/Grid";
 import {GroundPlane} from "./environmentGeometry/GroundPlane";
 import {GroundPlaneShadow} from "./environmentGeometry/GroundPlaneShadow";
+import {type HdrBackground} from "./environmentGeometry/HdrBackgroundShadow";
 import {type IEnvironmentGeometry} from "./environmentGeometry/IEnvironmentGeometry";
 
 export class EnvironmentGeometryManager implements IManager {
@@ -158,7 +159,7 @@ export class EnvironmentGeometryManager implements IManager {
 	 * `HdrBackgroundShadow`.
 	 */
 	public updateHdrBackground(
-		background: [number, number, number] | undefined,
+		background: HdrBackground | undefined,
 		mode: TONE_MAPPING,
 		exposure: number,
 	): void {

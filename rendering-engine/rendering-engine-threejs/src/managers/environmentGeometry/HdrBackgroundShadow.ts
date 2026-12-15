@@ -7,6 +7,14 @@ import {
 
 type Vec3 = [number, number, number];
 
+/** The background of accumulationMode "hdr", see `RenderingManager.backgroundInHdr`. */
+export type HdrBackground = {
+	/** as stored in the HDR buffer: linear, premultiplied with the clear alpha */
+	stored: Vec3;
+	/** what the tone mapping multiplies the tone-mapped background by */
+	scale: Vec3;
+};
+
 /** The number of alpha values in the lookup texture. */
 const STEPS = 64;
 
@@ -24,8 +32,9 @@ const STEPS = 64;
  *
  * While active, the plane therefore multiplies the background by the factor
  * per channel that gives the same picture after the tone mapping: the HDR
- * colour `H` with `T(H) = shadowColor * a + T(background) * (1 - a)`, divided
- * by the background. A lookup texture holds `1 - factor` per alpha, the plane
+ * colour `H` with `scale * T(H) = shadowColor * a + scale * T(background) *
+ * (1 - a)`, divided by the background (`scale` lifts a capped background
+ * onto the clear colour, see `HdrBackground`). A lookup texture holds `1 - factor` per alpha, the plane
  * writes it as its colour, and the blending `dst * (1 - src)` applies it.
  * The plane is drawn before the model, so what lies under it is the
  * background. A shadow colour lighter than the background is capped at the
@@ -92,14 +101,14 @@ void main() {`,
 	/**
 	 * Sets the plane up for the next frame.
 	 *
-	 * @param background The background as stored in the HDR buffer (linear,
-	 * premultiplied with the clear alpha), or undefined when the tone mapping
-	 * leaves the background untouched: the plane is then blended as usual.
+	 * @param background The background of the HDR buffer, or undefined when
+	 * the tone mapping leaves the background untouched: the plane is then
+	 * blended as usual.
 	 * @param shadowColor The colour of the shadow (linear sRGB), black for the
 	 * contact shadow.
 	 */
 	public update(
-		background: Vec3 | undefined,
+		background: HdrBackground | undefined,
 		shadowColor: Vec3,
 		mode: TONE_MAPPING,
 		exposure: number,
@@ -119,7 +128,7 @@ void main() {`,
 		material.blendSrcAlpha = THREE.OneFactor;
 		material.blendDstAlpha = THREE.OneMinusSrcAlphaFactor;
 
-		const key = `${background},${shadowColor},${mode},${exposure}`;
+		const key = `${background.stored},${background.scale},${shadowColor},${mode},${exposure}`;
 		if (key === this._key) return;
 		this._key = key;
 		const data = this._texture.image.data as Uint8Array;
@@ -135,7 +144,7 @@ void main() {`,
  * described in {@link HdrBackgroundShadow}.
  */
 const darkeningTable = (
-	background: Vec3,
+	{stored: background, scale}: HdrBackground,
 	shadowColor: Vec3,
 	mode: TONE_MAPPING,
 	exposure: number,
@@ -144,7 +153,9 @@ const darkeningTable = (
 	const shown = toneMapping(background, mode, exposure);
 	for (let i = 0; i < STEPS; i++) {
 		const a = i / (STEPS - 1);
-		const target = shown.map((v, k) => shadowColor[k] * a + v * (1 - a));
+		const target = shown.map(
+			(v, k) => (shadowColor[k] * a) / scale[k] + v * (1 - a),
+		);
 		const hdr = inverseToneMapping(target as Vec3, mode, exposure);
 		for (let k = 0; k < 3; k++) {
 			// a black channel stays black: blend as usual
