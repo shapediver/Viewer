@@ -95,8 +95,9 @@ test.describe("Accumulation mode", () => {
 
 	// SS-10656: in hdr the background is tone-mapped like the scene, stored
 	// as the HDR colour that the tone mapping turns back into the clear colour.
-	// The HDR value of the background is capped at 1.0, so colours lighter than
-	// #e2e2e2 (what ACES makes of 1.0) show as #e2e2e2 in hdr.
+	// The HDR value of the background is capped at 1.0 (ACES makes #e2e2e2 of
+	// it); SS-10939: the tone mapping lifts a lighter background onto the clear
+	// colour afterwards.
 	const cornerInBothModes = async (
 		page: Page,
 		displayColor: string,
@@ -176,8 +177,7 @@ test.describe("Accumulation mode", () => {
 		});
 	}
 
-	test("hdr caps a white background at 1.0", async ({page}) => {
-		// #e2e2e2 is what ACES makes of 1.0
-		expectSameCorner(await cornerInBothModes(page, "#e2e2e2", "#ffffff"));
+	test("hdr shows a white background as display does", async ({page}) => {
+		expectSameCorner(await cornerInBothModes(page, "#ffffff", "#ffffff"));
 	});
 });

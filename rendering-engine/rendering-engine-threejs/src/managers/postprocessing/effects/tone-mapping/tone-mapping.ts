@@ -4,6 +4,9 @@ export const tone_mapping = `
 uniform float whitePoint;
 // 1: the background (depth 1) holds an HDR colour and is tone-mapped like the scene
 uniform float toneMapBackground;
+// with toneMapBackground: the factor that brings the tone-mapped background
+// onto the clear colour (above 1 where its HDR value is capped)
+uniform vec3 backgroundScale;
 
 #if TONE_MAPPING_MODE == 2 || TONE_MAPPING_MODE == 3
 
@@ -88,8 +91,12 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, const in float depth,
 
 	#endif
 
-    if(depth >= 1.0 && toneMapBackground < 0.5) {
-        outputColor = inputColor;
+    if(depth >= 1.0) {
+        if(toneMapBackground < 0.5) {
+            outputColor = inputColor;
+        } else {
+            outputColor.rgb *= backgroundScale;
+        }
     }
 }
 `;
