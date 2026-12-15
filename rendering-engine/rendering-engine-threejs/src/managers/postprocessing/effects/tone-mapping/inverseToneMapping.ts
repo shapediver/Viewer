@@ -132,6 +132,21 @@ const toneMappingCurve = (
 };
 
 /**
+ * The colour (linear sRGB) that the tone mapping of `mode` and `exposure`
+ * makes of the HDR colour `color`. Without tone mapping, `color` is returned
+ * unchanged.
+ */
+export const toneMapping = (
+	color: Vec3,
+	mode: TONE_MAPPING,
+	exposure: number,
+): Vec3 => {
+	const curve = toneMappingCurve(mode);
+	if (!curve || !(exposure > 0)) return [...color];
+	return curve(color.map((v) => v * exposure) as Vec3);
+};
+
+/**
  * The HDR colour that the tone mapping of `mode` and `exposure` maps to
  * `target` (linear sRGB), so a background stored with it shows `target`
  * after the tone mapping. Channels the curve never reaches stop at

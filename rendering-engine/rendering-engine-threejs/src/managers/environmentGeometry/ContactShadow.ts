@@ -1,9 +1,11 @@
+import {TONE_MAPPING} from "@shapediver/viewer.shared.types";
 import {vec3} from "gl-matrix";
 import * as THREE from "three";
 import {HorizontalBlurShader} from "three/examples/jsm/shaders/HorizontalBlurShader.js";
 import {VerticalBlurShader} from "three/examples/jsm/shaders/VerticalBlurShader.js";
 import {SDObject} from "../../objects/SDObject";
 import {RenderingEngine} from "../../RenderingEngine";
+import {HdrBackgroundShadow} from "./HdrBackgroundShadow";
 import {type IEnvironmentGeometry} from "./IEnvironmentGeometry";
 
 export class ContactShadow implements IEnvironmentGeometry {
@@ -23,6 +25,7 @@ export class ContactShadow implements IEnvironmentGeometry {
 		THREE.MeshBasicMaterial,
 		THREE.Object3DEventMap
 	>;
+	private _hdrBackgroundShadow!: HdrBackgroundShadow;
 	private _height: number = 0.25;
 	private _horizontalBlurMaterial!: THREE.ShaderMaterial;
 	private _opacity: number = 1;
@@ -368,6 +371,15 @@ export class ContactShadow implements IEnvironmentGeometry {
 			initialCheckShaderErrors;
 	}
 
+	/** See {@link HdrBackgroundShadow.update}; the contact shadow is black. */
+	public updateHdrBackground(
+		background: [number, number, number] | undefined,
+		mode: TONE_MAPPING,
+		exposure: number,
+	): void {
+		this._hdrBackgroundShadow.update(background, [0, 0, 0], mode, exposure);
+	}
+
 	public updatePosition(position: vec3): void {
 		this._contactShadowObject.position.set(
 			position[0],
@@ -525,6 +537,7 @@ export class ContactShadow implements IEnvironmentGeometry {
 			depthWrite: false,
 		});
 		this._plane = new THREE.Mesh(planeGeometry, planeMaterial);
+		this._hdrBackgroundShadow = new HdrBackgroundShadow(planeMaterial);
 		// make sure it's rendered after the fillPlane
 		// SS-10905: the order follows the 3.23 scene order: fill plane -5, this
 		// plane -4, grid -3, ground plane shadow -2, ground plane -1, all before

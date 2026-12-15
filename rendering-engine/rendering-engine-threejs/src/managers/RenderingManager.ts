@@ -338,7 +338,12 @@ export class RenderingManager implements IManager {
 	private _accumulator?: StillFrameAccumulator;
 	/** The programs of the accumulator were compiled (and waited for). */
 	private _accumulatorCompiled = false;
-	private _backgroundInHdr?: {key: string; color: THREE.Color};
+	private _backgroundInHdr?: {
+		key: string;
+		color: THREE.Color;
+		/** the value in the buffer: linear, premultiplied with the alpha */
+		stored: [number, number, number];
+	};
 	// whether the current mean is averaged by the post-processing in HDR
 	private _accumulatedInHdr = false;
 	/** SS-10610: the frame drawn last was the first frame of a mean. */
@@ -1771,8 +1776,14 @@ export class RenderingManager implements IManager {
 					engine.toneMappingExposure,
 				).map((v) => Math.min(v / a, 1)) as [number, number, number];
 			}
+			const storedAlpha = Math.max(0, Math.min(alpha, 1));
 			this._backgroundInHdr = {
 				key,
+				stored: rgb.map((v) => v * storedAlpha) as [
+					number,
+					number,
+					number,
+				],
 				color: new THREE.Color()
 					.setRGB(rgb[0], rgb[1], rgb[2], THREE.LinearSRGBColorSpace)
 					.convertLinearToSRGB(),
@@ -2765,6 +2776,13 @@ export class RenderingManager implements IManager {
 		this._renderingEngine.renderer.setClearColor(
 			toneMapBackground ? this.backgroundInHdr(clearColor) : clearColor,
 			this._renderingEngine.rendererClearAlpha,
+		);
+		// the shadow planes darken the HDR background as much as the clear
+		// colour without it
+		this._renderingEngine.environmentGeometryManager.updateHdrBackground(
+			toneMapBackground ? this._backgroundInHdr!.stored : undefined,
+			this._renderingEngine.toneMapping,
+			this._renderingEngine.toneMappingExposure,
 		);
 
 		const scene = (<SceneTreeManager>this._renderingEngine.sceneTreeManager)

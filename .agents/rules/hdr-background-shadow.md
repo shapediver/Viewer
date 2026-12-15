@@ -1,0 +1,6 @@
+# Shadow planes over the HDR background
+
+- With `accumulationMode` "hdr" (and tone mapping on, no environment map background) the clear colour is stored as its inverse-tone-mapped HDR value (`RenderingManager.backgroundInHdr`, capped at 1.0). A transparent plane blended over it with alpha `a` is mixed in HDR, and the tone mapping squeezes the darkening: with ACES a shadow on a light background keeps less than half of its darkening.
+- The contact shadow plane and the ground plane shadow use `HdrBackgroundShadow`: in that mode they multiply the background by a per-alpha factor from a lookup texture, so the result after the tone mapping equals "display". `RenderingManager` feeds them the stored background every frame through `EnvironmentGeometryManager.updateHdrBackground`.
+- This assumes that what lies under the plane is the background (the planes are drawn before the model). A new transparent helper drawn over the background needs the same treatment, or it fades in "hdr".
+- Check with `tests/postprocessing/contact-shadow-hdr-background.test.ts`: it compares "display" and "hdr" on clear colours that "hdr" shows exactly (white is capped to #e2e2e2 with ACES, so it is not comparable). Post-processing is on only with at least one effect.

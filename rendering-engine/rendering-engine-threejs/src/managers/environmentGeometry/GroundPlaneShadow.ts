@@ -1,10 +1,11 @@
 import {MaterialShadowData} from "@shapediver/viewer.shared.node-tree";
 import {Converter} from "@shapediver/viewer.shared.services";
-import {type Color} from "@shapediver/viewer.shared.types";
+import {type Color, TONE_MAPPING} from "@shapediver/viewer.shared.types";
 import {vec3} from "gl-matrix";
 import * as THREE from "three";
 import {RenderingEngine} from "../..";
 import {SDObject} from "../../objects/SDObject";
+import {HdrBackgroundShadow} from "./HdrBackgroundShadow";
 import {type IEnvironmentGeometry} from "./IEnvironmentGeometry";
 
 export class GroundPlaneShadow implements IEnvironmentGeometry {
@@ -14,6 +15,7 @@ export class GroundPlaneShadow implements IEnvironmentGeometry {
 
 	private _color: Color = "#d3d3d3ff";
 	private _groundPlaneShadow!: THREE.Mesh;
+	private _hdrBackgroundShadow: HdrBackgroundShadow;
 	private _groundPlaneShadowObject!: SDObject;
 
 	// #endregion Properties (4)
@@ -34,6 +36,9 @@ export class GroundPlaneShadow implements IEnvironmentGeometry {
 		);
 		this._groundPlaneShadow.receiveShadow = true;
 		this._groundPlaneShadow.renderOrder = -2;
+		this._hdrBackgroundShadow = new HdrBackgroundShadow(
+			<THREE.Material>this._groundPlaneShadow.material,
+		);
 		this._groundPlaneShadow.visible = false;
 		this._groundPlaneShadowObject.add(this._groundPlaneShadow);
 		this._groundPlaneShadowObject.userData.ambientOcclusion = false;
@@ -85,6 +90,22 @@ export class GroundPlaneShadow implements IEnvironmentGeometry {
 			position[0],
 			position[1],
 			position[2],
+		);
+	}
+
+	/** See {@link HdrBackgroundShadow.update}. */
+	public updateHdrBackground(
+		background: [number, number, number] | undefined,
+		mode: TONE_MAPPING,
+		exposure: number,
+	): void {
+		const color = (<THREE.ShadowMaterial>this._groundPlaneShadow.material)
+			.color;
+		this._hdrBackgroundShadow.update(
+			background,
+			[color.r, color.g, color.b],
+			mode,
+			exposure,
 		);
 	}
 
