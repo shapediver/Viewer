@@ -96,6 +96,9 @@ export interface IGeometryData extends ITreeNodeData {
 	 * Set it to false for geometry whose vertices are changed in place
 	 * between scene updates, such as the lines of the drawing tools: a batch
 	 * holds a copy of the vertices.
+	 *
+	 * Set it before the geometry is added to the scene. To change it later,
+	 * call `updateVersion()` afterwards, so the batches are built again.
 	 */
 	batchable: boolean;
 	boundingBox: IBox;
