@@ -195,6 +195,48 @@ function lineRaycasts(objects: THREE.Object3D[]): number {
 	return objects.reduce((sum, o) => sum + (raycasts.get(o) ?? 0), 0);
 }
 
+/**
+ * A plane of a node (non-interactive by default) that is drawn through a
+ * static `THREE.BatchedMesh`, filled the way `MaterialBatchManager` does: the
+ * hidden source mesh points to the batch, the batch maps instances to node and
+ * data. `asLineSegments` sets the flags of `BatchedLines` on the batch.
+ */
+function batchedPlane(
+	x: number,
+	z: number,
+	opacity: number,
+	interactive = false,
+	asLineSegments = false,
+): Scenario {
+	const source = plane(x, 0, opacity);
+	source.visible = false;
+	const scenario = addNode(`batched plane ${x}`, [source], interactive);
+	const batch = new THREE.BatchedMesh(
+		1,
+		4,
+		6,
+		new THREE.MeshBasicMaterial({
+			transparent: true,
+			opacity,
+			side: THREE.DoubleSide,
+		}),
+	);
+	// flags of `BatchedLines`; the plane geometry keeps the ray hit simple
+	if (asLineSegments)
+		Object.assign(batch, {isLine: true, isLineSegments: true});
+	const geometryId = batch.addGeometry(new THREE.PlaneGeometry(2, 2));
+	const instanceId = batch.addInstance(geometryId);
+	batch.setMatrixAt(instanceId, new THREE.Matrix4().makeTranslation(x, 0, z));
+	batch.updateMatrixWorld(true);
+	const geometry = scenario.data[0];
+	batch.userData.batchNodes = [scenario.node];
+	batch.userData.batchKeys = [`${scenario.node.id}:${geometry.id}`];
+	batch.userData.batchGeometries = [geometry];
+	source.userData.batchedMesh = batch;
+	source.userData.batchId = instanceId;
+	return scenario;
+}
+
 // The engines read the tree when they are first asked, so it is built once.
 let invisibleLines: Scenario;
 let visibleLines: Scenario;
@@ -223,6 +265,13 @@ test.beforeAll(() => {
 	);
 	for (const c of edgeCases)
 		edgeScenarios.set(c.name, addNode(c.name, [c.make(c.x)]));
+	// an interactive opaque mesh at z = 0 behind a batched plane at z = -10
+	addNode("behind invisible batched plane", [plane(120, 0, 1)], true);
+	batchedPlane(120, -10, 0);
+	addNode("behind opaque batched plane", [plane(130, 0, 1)], true);
+	batchedPlane(130, -10, 1);
+	addNode("behind invisible batched lines", [plane(140, 0, 1)], true);
+	batchedPlane(140, -10, 0, true, true);
 	refreshEngines();
 });
 
@@ -375,5 +424,32 @@ test.describe("raycasts of lines and points (SS-10844)", () => {
 				VIEWPORT,
 			),
 		).toBe(Infinity);
+	});
+
+	test("an invisible batched mesh does not hide an interactive mesh behind it", () => {
+		expect(
+			IntersectionManager.instance.closestSceneGeometryDistance(
+				rayAt(120),
+				VIEWPORT,
+			),
+		).toBeCloseTo(100);
+	});
+
+	test("invisible batched lines of an interactive node do not occlude", () => {
+		expect(
+			IntersectionManager.instance.closestSceneGeometryDistance(
+				rayAt(140),
+				VIEWPORT,
+			),
+		).toBeCloseTo(100);
+	});
+
+	test("an opaque batched mesh in front still occludes", () => {
+		expect(
+			IntersectionManager.instance.closestSceneGeometryDistance(
+				rayAt(130),
+				VIEWPORT,
+			),
+		).toBeCloseTo(90);
 	});
 });
