@@ -264,6 +264,10 @@ export const IRectangleTransformParameterPropsJsonSchema = z
 		enableScaling: optionalBoolean,
 		enableTranslation: optionalBoolean,
 		exclusive: optionalBoolean,
+		placement: z
+			.enum(["center", "front", "back", "auto"])
+			.nullable()
+			.optional(),
 		nameFilter: z.array(z.string()).nullable().optional(),
 		selectionColor: interactionEffectSchema.optional(),
 		availableColor: interactionEffectSchema.optional(),
