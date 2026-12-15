@@ -1,11 +1,13 @@
 import {
 	type IVisualizationSettings,
 	type PlaneRestrictionProperties,
-	type RestrictionProperties} from "@shapediver/viewer.rendering-engine.intersection-restriction-engine";
+	type RestrictionProperties,
+} from "@shapediver/viewer.rendering-engine.intersection-restriction-engine";
 import {type ITreeNode} from "@shapediver/viewer.shared.node-tree";
 import {
 	type ITransformationToolsManager,
-	type Settings} from "../ITransformationToolsManager";
+	type Settings,
+} from "../ITransformationToolsManager";
 
 export interface IRectangleTransform extends ITransformationToolsManager {
 	/**
@@ -68,6 +70,8 @@ export interface IRectangleTransform extends ITransformationToolsManager {
 	startTranslation(event: PointerEvent): boolean;
 }
 
+export type RectangleTransformPlacement = "center" | "front" | "back" | "auto";
+
 export type RectangleTransformSettings = {
 	/**
 	 * Create the rectangle transform as a preview (default: false): a
@@ -92,9 +96,23 @@ export type RectangleTransformSettings = {
 	translateOnObjects?: boolean;
 	/**
 	 * The plane restriction for the RectangleTransform.
-	 * This is required for the RectangleTransform to work, as it determines the plane on which the RectangleTransform will be displayed and interacted with.
+	 * Only vector_u and vector_v are used, they define the orientation of the plane on which the RectangleTransform is displayed and interacted with. The origin is ignored, the position along the plane normal comes from `placement`.
 	 */
 	plane: PlaneRestrictionProperties;
+	/**
+	 * Where the rectangle lies along the plane normal (default: "center").
+	 * - "center": through the center of the bounding box of the objects.
+	 * - "front": touching the bounding box at its furthest point along the
+	 *   plane normal (its face, when the plane is aligned with the box).
+	 * - "back": at its nearest point along the normal (the opposite face).
+	 * - "auto": "front" or "back", whichever faces the camera. This is decided
+	 *   when the rectangle is placed on the objects, not when the camera moves.
+	 * The normal is the cross product of the plane vectors, rotated with the
+	 * object when a single object is transformed.
+	 * Moving the rectangle follows the pointer on a plane 0.1 units from the
+	 * rectangle along the plane normal (in the direction the normal points to).
+	 */
+	placement?: RectangleTransformPlacement;
 	/**
 	 * Options to disable specific points of the rectangle.
 	 * Disabled points are not interactive but still visible as locked handles.
