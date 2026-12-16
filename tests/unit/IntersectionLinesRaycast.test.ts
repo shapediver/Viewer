@@ -2,11 +2,15 @@ import {expect, test} from "@playwright/test";
 import {IntersectionEngine} from "@shapediver/viewer.rendering-engine.intersection-engine";
 import {
 	GeometryData,
+	MaterialBasicLineData,
 	Tree,
 	TreeNode,
 } from "@shapediver/viewer.shared.node-tree";
 import {EventEngine, EVENTTYPE} from "@shapediver/viewer.shared.services";
 import * as THREE from "three";
+import {LineMaterial} from "three/examples/jsm/lines/LineMaterial.js";
+import {LineSegments2} from "three/examples/jsm/lines/LineSegments2.js";
+import {LineSegmentsGeometry} from "three/examples/jsm/lines/LineSegmentsGeometry.js";
 import {InteractionData} from "../../features/interaction/src/implementation/InteractionData";
 import {IntersectionManager} from "../../features/interaction/src/implementation/IntersectionManager";
 
@@ -96,6 +100,8 @@ const edgeCases: {
 	name: string;
 	x: number;
 	make: (x: number) => THREE.Object3D;
+	/** opacity of the material of the geometry data, if it has one */
+	dataOpacity?: number;
 	raycast: boolean;
 }[] = [
 	{
@@ -151,6 +157,39 @@ const edgeCases: {
 					new THREE.PointsMaterial({transparent: true, opacity: 0}),
 				),
 			),
+		raycast: false,
+	},
+	{
+		// an effect (hover color, pulse) replaces the three.js material only
+		name: "a line whose geometry data is invisible is skipped, whatever its three.js material shows",
+		x: 170,
+		make: (x) => line(x, 0, 1),
+		dataOpacity: 0,
+		raycast: false,
+	},
+	{
+		name: "a line whose geometry data is visible is raycast, whatever its three.js material shows",
+		x: 180,
+		make: (x) => line(x, 0, 0),
+		dataOpacity: 1,
+		raycast: true,
+	},
+	{
+		name: "invisible fat line segments are skipped",
+		x: 190,
+		make: (x) => {
+			const geometry = new LineSegmentsGeometry();
+			geometry.setPositions([x - 0.5, 0, 0, x + 0.5, 0, 0]);
+			const object = new LineSegments2(
+				geometry,
+				new LineMaterial({transparent: true, opacity: 0}),
+			);
+			// the real raycast needs the camera of the raycaster: count only
+			object.raycast = () => {
+				raycasts.set(object, (raycasts.get(object) ?? 0) + 1);
+			};
+			return object;
+		},
 		raycast: false,
 	},
 	{
@@ -242,6 +281,7 @@ let invisibleLines: Scenario;
 let visibleLines: Scenario;
 let unmatched: Scenario;
 let unownedLine: THREE.Line;
+let ownInvisibleLine: Scenario;
 
 test.beforeAll(() => {
 	invisibleLines = addNode(
@@ -263,8 +303,18 @@ test.beforeAll(() => {
 		false,
 		[unownedLine],
 	);
-	for (const c of edgeCases)
-		edgeScenarios.set(c.name, addNode(c.name, [c.make(c.x)]));
+	for (const c of edgeCases) {
+		const scenario = addNode(c.name, [c.make(c.x)]);
+		if (c.dataOpacity !== undefined) {
+			scenario.data[0].material = new MaterialBasicLineData({
+				opacity: c.dataOpacity,
+			});
+			// the rendering engine writes the id to the object it makes
+			scenario.objects[0].userData.SDid = scenario.data[0].id;
+			scenario.objects[0].userData.SDversion = scenario.data[0].version;
+		}
+		edgeScenarios.set(c.name, scenario);
+	}
 	// an interactive opaque mesh at z = 0 behind a batched plane at z = -10
 	addNode("behind invisible batched plane", [plane(120, 0, 1)], true);
 	batchedPlane(120, -10, 0);
@@ -272,6 +322,14 @@ test.beforeAll(() => {
 	batchedPlane(130, -10, 1);
 	addNode("behind invisible batched lines", [plane(140, 0, 1)], true);
 	batchedPlane(140, -10, 0, true, true);
+	addNode("behind visible batched lines", [plane(150, 0, 1)], true);
+	batchedPlane(150, -10, 1, true, true);
+	// an interactive node with an invisible line in front of its own plane
+	ownInvisibleLine = addNode(
+		"own invisible line",
+		[line(160, 0, 0), plane(160, 10, 1)],
+		true,
+	);
 	refreshEngines();
 });
 
@@ -309,7 +367,7 @@ test.describe("raycasts of lines and points (SS-10844)", () => {
 		expect(all.length).toBe(LINES);
 	});
 
-	test("visible lines are still raycast and occlude with the option", () => {
+	test("visible lines are still raycast by the engine but do not occlude (SS-10915)", () => {
 		raycasts.clear();
 		const hits = IntersectionEngine.instance.intersect(
 			rayAt(10),
@@ -319,12 +377,69 @@ test.describe("raycasts of lines and points (SS-10844)", () => {
 		);
 		expect(hits.length).toBe(VISIBLE_LINES);
 		expect(lineRaycasts(visibleLines.objects)).toBe(VISIBLE_LINES);
+		raycasts.clear();
 		expect(
 			IntersectionManager.instance.closestSceneGeometryDistance(
 				rayAt(10),
 				VIEWPORT,
 			),
+		).toBe(Infinity);
+		// lines never occlude, so they are not raycast for the check
+		expect(lineRaycasts(visibleLines.objects)).toBe(0);
+	});
+
+	test("visible batched lines in front of an interactive mesh do not occlude", () => {
+		// the interactive plane at z = 0 is the closest occluder, not the
+		// batched visible lines at z = -10
+		expect(
+			IntersectionManager.instance.closestSceneGeometryDistance(
+				rayAt(150),
+				VIEWPORT,
+			),
 		).toBeCloseTo(100);
+	});
+
+	test("the hits of the interaction managers leave out invisible lines of an interactive node", () => {
+		const options = {skipInvisibleLinesAndPointsBelow: THRESHOLD};
+		const distances = (skip: boolean) =>
+			IntersectionManager.instance
+				.intersect(
+					rayAt(160),
+					VIEWPORT,
+					[() => true],
+					skip ? options : undefined,
+				)
+				.map((hit) =>
+					hit.type === "RayTracingIntersection" ? hit.distance : NaN,
+				);
+		// without the option the invisible line at z = 0 is the closest hit
+		expect(Math.min(...distances(false))).toBeCloseTo(100);
+		// with it only the plane at z = 10 is left
+		const kept = distances(true);
+		expect(kept.length).toBeGreaterThan(0);
+		kept.forEach((distance) => expect(distance).toBeCloseTo(110));
+	});
+
+	test("the hits of the interaction managers leave out invisible batched lines", () => {
+		const distances = (skip: boolean) =>
+			IntersectionManager.instance
+				.intersect(
+					rayAt(140),
+					VIEWPORT,
+					[() => true],
+					skip
+						? {skipInvisibleLinesAndPointsBelow: THRESHOLD}
+						: undefined,
+				)
+				.map((hit) =>
+					hit.type === "RayTracingIntersection" ? hit.distance : NaN,
+				);
+		// the invisible batched lines at z = -10 are hits without the option
+		expect(Math.min(...distances(false))).toBeCloseTo(90);
+		// with it only the interactive plane at z = 0 is left
+		const kept = distances(true);
+		expect(kept.length).toBeGreaterThan(0);
+		kept.forEach((distance) => expect(distance).toBeCloseTo(100));
 	});
 
 	for (const c of edgeCases)
@@ -341,6 +456,67 @@ test.describe("raycasts of lines and points (SS-10844)", () => {
 			const count = lineRaycasts(edgeScenarios.get(c.name)!.objects);
 			expect(count).toBe(c.raycast ? 1 : 0);
 		});
+
+	test("the lines judged by their geometry data are recorded with their state", () => {
+		// the nodes of these lines are not interactive: the engine records
+		const states = new Map<GeometryData, boolean>();
+		for (const x of [170, 180])
+			IntersectionEngine.instance.intersect(
+				rayAt(x),
+				VIEWPORT,
+				undefined,
+				{
+					skipInvisibleLinesAndPointsBelow: THRESHOLD,
+					lineStates: states,
+				},
+			);
+		const invisible = edgeScenarios.get(
+			"a line whose geometry data is invisible is skipped, whatever its three.js material shows",
+		)!.data[0];
+		const visible = edgeScenarios.get(
+			"a line whose geometry data is visible is raycast, whatever its three.js material shows",
+		)!.data[0];
+		expect(states.get(invisible)).toBe(true);
+		expect(states.get(visible)).toBe(false);
+		// without the option nothing is recorded
+		const none = new Map<GeometryData, boolean>();
+		IntersectionEngine.instance.intersect(rayAt(170), VIEWPORT, undefined, {
+			lineStates: none,
+		});
+		expect(none.size).toBe(0);
+	});
+
+	test("the interaction manager records the state of the lines of its interactive nodes", () => {
+		const states = new Map<GeometryData, boolean>();
+		IntersectionManager.instance.intersect(
+			rayAt(160),
+			VIEWPORT,
+			[() => true],
+			{skipInvisibleLinesAndPointsBelow: THRESHOLD, lineStates: states},
+		);
+		// the invisible line of the interactive node has no geometry data
+		// material: it is judged by its three.js material and not recorded
+		expect(states.size).toBe(0);
+		// give it one: the state is recorded
+		const data = ownInvisibleLine.data[0];
+		data.material = new MaterialBasicLineData({opacity: 0});
+		ownInvisibleLine.objects[0].userData.SDid = data.id;
+		try {
+			IntersectionManager.instance.intersect(
+				rayAt(160),
+				VIEWPORT,
+				[() => true],
+				{
+					skipInvisibleLinesAndPointsBelow: THRESHOLD,
+					lineStates: states,
+				},
+			);
+			expect(states.get(data)).toBe(true);
+		} finally {
+			data.material = null;
+			delete ownInvisibleLine.objects[0].userData.SDid;
+		}
+	});
 
 	test("every visible line is raycast once and hit once", () => {
 		raycasts.clear();
