@@ -179,11 +179,11 @@ export class IntersectionManager implements IIntersectionEngine {
 			 */
 			skipInvisibleLinesAndPointsBelow?: number;
 			/**
-			 * Filled with the geometry data of the lines and points the
-			 * skip rule judged by their material, and whether each was
-			 * invisible. Lets the caller see that a kept result is stale.
+			 * Filled with what the skip rule judged lines and points by
+			 * (the geometry data, or the object if its three.js material
+			 * counted), and whether each was invisible. Lets the caller see that a kept result is stale.
 			 */
-			lineStates?: Map<GeometryData, boolean>;
+			lineStates?: Map<GeometryData | THREE.Object3D, boolean>;
 		},
 	): IIntersectionDefinition[] {
 		if (options?.selectionBox) {
@@ -336,7 +336,7 @@ export class IntersectionManager implements IIntersectionEngine {
 		filterCriteria: IIntersectionFilter[] = [],
 		rayCasterParams?: RaycasterParameters,
 		skipInvisibleLinesAndPointsBelow?: number,
-		lineStates?: Map<GeometryData, boolean>,
+		lineStates?: Map<GeometryData | THREE.Object3D, boolean>,
 	): IRayTracingIntersection[] {
 		let intersections: IRayTracingIntersection[] = [];
 		const instancedIntersectionCache = new Map<

@@ -28,11 +28,12 @@ export interface IIntersectionEngine {
 			 */
 			skipInvisibleLinesAndPointsBelow?: number;
 			/**
-			 * Filled with the geometry data of the lines and points the
-			 * skip rule judged by their material, and whether each was
-			 * invisible.
+			 * Filled with what the skip rule judged lines and points by
+			 * (their geometry data, or the object if its three.js material
+			 * counted) and whether each was invisible. Batched lines are not
+			 * recorded.
 			 */
-			lineStates?: Map<GeometryData, boolean>;
+			lineStates?: Map<GeometryData | THREE.Object3D, boolean>;
 		},
 	): IIntersectionDefinition[];
 

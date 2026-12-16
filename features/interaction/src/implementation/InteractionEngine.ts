@@ -25,6 +25,7 @@ import {
 	type ISceneEvent,
 	type IViewportEvent,
 } from "@shapediver/viewer.shared.types";
+import type {Line, Material, Object3D} from "three";
 
 import {
 	type IInteractionEngine,
@@ -83,11 +84,14 @@ type QueryCache = {
 	hits: IIntersectionDefinition[];
 	occluders: Map<string, number>;
 	/**
-	 * The lines and points the query judged by the material of their geometry
-	 * data, and whether each was invisible. A material change does not
+	 * The lines and points the query judged, by the geometry data (or, without
+	 * one, the object and its three.js material), and whether each was
+	 * invisible. A material change does not
 	 * invalidate the hits by itself (highlights would defeat the cache).
+	 * Not noticed: a line judged by its object whose geometry data gets a
+	 * material afterwards without its three.js material being rebuilt.
 	 */
-	lineStates: Map<GeometryData, boolean>;
+	lineStates: Map<GeometryData | Object3D, boolean>;
 };
 
 type ClaimedPress = {
@@ -1151,7 +1155,7 @@ export class InteractionEngine implements IInteractionEngine {
 				this.lineStatesChanged(cached)
 			) {
 				const builtAt = currentSerial();
-				const lineStates = new Map<GeometryData, boolean>();
+				const lineStates = new Map<GeometryData | Object3D, boolean>();
 				cached = this.#queryCache = {
 					key,
 					builtAt,
@@ -1218,13 +1222,27 @@ export class InteractionEngine implements IInteractionEngine {
 	 * lies on the other side of the invisibility threshold.
 	 */
 	private lineStatesChanged(query: QueryCache): boolean {
-		for (const [data, invisible] of query.lineStates) {
-			const opacity = data.material?.opacity;
-			if (
-				typeof opacity !== "number" ||
-				invisible !== opacity <= this.#intersectionOpacity
-			)
-				return true;
+		const threshold = this.#intersectionOpacity;
+		for (const [key, invisible] of query.lineStates) {
+			let now: boolean;
+			if (key instanceof GeometryData) {
+				const opacity = key.material?.opacity;
+				// without a material the object may be judged another way
+				if (typeof opacity !== "number") return true;
+				now = opacity <= threshold;
+			} else {
+				// like the skip rule of the intersection engine
+				const material = (key as Line).material as
+					| Material
+					| Material[]
+					| undefined;
+				now = material
+					? Array.isArray(material)
+						? material.every((entry) => entry.opacity <= threshold)
+						: material.opacity <= threshold
+					: false;
+			}
+			if (now !== invisible) return true;
 		}
 		return false;
 	}
