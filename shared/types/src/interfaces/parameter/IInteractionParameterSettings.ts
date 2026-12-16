@@ -71,7 +71,7 @@ export interface IInteractionParameterProps {
 	 * @default 500
 	 */
 	automaticSceneUpdateTimeout?: number;
-	/** When true, interactions are blocked by non-interactive solid geometry in front of the target. (default: false) */
+	/** When true, interactions are blocked by non-interactive meshes in front of the target. Lines and points do not block. (default: false) */
 	occludeBySceneGeometry?: boolean;
 	/** The presentation of the interaction parameter. (default: 'toolbar') */
 	presentation?: "widget" | "toolbar";

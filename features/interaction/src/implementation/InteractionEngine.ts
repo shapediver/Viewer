@@ -82,6 +82,12 @@ type QueryCache = {
 	builtAt: number;
 	hits: IIntersectionDefinition[];
 	occluders: Map<string, number>;
+	/**
+	 * The lines and points the query judged by the material of their geometry
+	 * data, and whether each was invisible. A material change does not
+	 * invalidate the hits by itself (highlights would defeat the cache).
+	 */
+	lineStates: Map<GeometryData, boolean>;
 };
 
 type ClaimedPress = {
@@ -111,8 +117,10 @@ type PointerClaimDecision = {
 /* eslint-disable @typescript-eslint/no-unused-vars */
 export interface IInteractionEngineProperties {
 	/**
-	 * Opacity at or below which scene geometry does not occlude interactions
-	 * when occludeBySceneGeometry is enabled. (default: 0.01)
+	 * Opacity at or below which scene geometry is not hit by interactions.
+	 * Invisible lines and points are never hit. Invisible meshes do not occlude
+	 * other objects when occludeBySceneGeometry is enabled (an invisible mesh
+	 * of an interactive object is still hit). (default: 0.01)
 	 */
 	intersectionOpacity: number;
 
@@ -905,6 +913,12 @@ export class InteractionEngine implements IInteractionEngine {
 					this.#viewport.id,
 					undefined,
 					this.#rayCasterParams,
+					undefined,
+					undefined,
+					undefined,
+					undefined,
+					undefined,
+					this.#intersectionOpacity,
 				);
 				if (hits && hits.length > 0)
 					closest = Math.min(closest, hits[0].distance);
@@ -1127,14 +1141,17 @@ export class InteractionEngine implements IInteractionEngine {
 				...ray.origin,
 				...ray.direction,
 				JSON.stringify(this.#rayCasterParams),
+				this.#intersectionOpacity,
 			].join(",");
 			let cached = this.#queryCache;
 			if (
 				!cached ||
 				cached.key !== key ||
-				!this.sceneUnchangedSince(cached.builtAt)
+				!this.sceneUnchangedSince(cached.builtAt) ||
+				this.lineStatesChanged(cached)
 			) {
 				const builtAt = currentSerial();
+				const lineStates = new Map<GeometryData, boolean>();
 				cached = this.#queryCache = {
 					key,
 					builtAt,
@@ -1143,9 +1160,16 @@ export class InteractionEngine implements IInteractionEngine {
 							ray,
 							this.#viewport.id,
 							[() => true],
-							{rayCasterParams: this.#rayCasterParams},
+							{
+								rayCasterParams: this.#rayCasterParams,
+								// invisible lines and points are no hits
+								skipInvisibleLinesAndPointsBelow:
+									this.#intersectionOpacity,
+								lineStates,
+							},
 						) || [],
 					occluders: new Map(),
+					lineStates,
 				};
 			}
 			query = cached;
@@ -1187,6 +1211,22 @@ export class InteractionEngine implements IInteractionEngine {
 
 		if (event && !selectionBox) this.#intersectionCache = {event, lists};
 		return lists;
+	}
+
+	/**
+	 * Whether the material of a line or points object the query judged now
+	 * lies on the other side of the invisibility threshold.
+	 */
+	private lineStatesChanged(query: QueryCache): boolean {
+		for (const [data, invisible] of query.lineStates) {
+			const opacity = data.material?.opacity;
+			if (
+				typeof opacity !== "number" ||
+				invisible !== opacity <= this.#intersectionOpacity
+			)
+				return true;
+		}
+		return false;
 	}
 
 	/**

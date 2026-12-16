@@ -31,6 +31,7 @@ const LINE_OR_POINT_TYPES = new Set([
 	"LineLoop",
 	"LineSegments",
 	"Line2",
+	"LineSegments2",
 	"Points",
 ]);
 
@@ -171,6 +172,18 @@ export class IntersectionManager implements IIntersectionEngine {
 		options?: {
 			rayCasterParams?: THREE.RaycasterParameters;
 			selectionBox?: SelectionBox;
+			/**
+			 * Lines and points whose material opacity is at or below this
+			 * value are not hit. Meshes are always hit. Not used with a
+			 * selection box.
+			 */
+			skipInvisibleLinesAndPointsBelow?: number;
+			/**
+			 * Filled with the geometry data of the lines and points the
+			 * skip rule judged by their material, and whether each was
+			 * invisible. Lets the caller see that a kept result is stale.
+			 */
+			lineStates?: Map<GeometryData, boolean>;
 		},
 	): IIntersectionDefinition[] {
 		if (options?.selectionBox) {
@@ -185,6 +198,8 @@ export class IntersectionManager implements IIntersectionEngine {
 				viewportId,
 				filterCriteria,
 				options?.rayCasterParams,
+				options?.skipInvisibleLinesAndPointsBelow,
+				options?.lineStates,
 			);
 		}
 	}
@@ -194,10 +209,12 @@ export class IntersectionManager implements IIntersectionEngine {
 	 * ray, regardless of whether it has InteractionData. Used to occlude
 	 * interactive intersections that are behind solid non-interactive geometry.
 	 *
-	 * Primitives (meshes, lines, points) whose material opacity is at or below
-	 * `opacityThreshold` are skipped. Everything above that opacity still occludes.
-	 * An invisible mesh of an interactive node of the given managers (e.g. the
-	 * hover area of a text) still occludes: it is the closest object there.
+	 * Only meshes occlude. Lines and points (visible or not, batched or not)
+	 * never do, so they are not raycast. Meshes whose material opacity is at or
+	 * below `opacityThreshold` are skipped, everything above that opacity still
+	 * occludes. An invisible mesh of an interactive node of the given managers
+	 * (e.g. the hover area of a text) still occludes: it is the closest object
+	 * there.
 	 */
 	public closestSceneGeometryDistance(
 		ray: IRay,
@@ -212,14 +229,17 @@ export class IntersectionManager implements IIntersectionEngine {
 			undefined,
 			{
 				rayCasterParams,
-				skipInvisibleLinesAndPointsBelow: opacityThreshold,
+				// every line and point opacity is at or below Infinity: none is
+				// raycast
+				skipInvisibleLinesAndPointsBelow: Infinity,
 			},
 		);
 		for (const hit of hits) {
 			if (hit.type !== "RayTracingIntersection") continue;
+			if (isLineOrPoint(hit)) continue;
 			if (
 				isInvisiblePrimitive(hit, opacityThreshold) &&
-				(isLineOrPoint(hit) || !isInteractiveFor(hit.node, managerIds))
+				!isInteractiveFor(hit.node, managerIds)
 			)
 				continue;
 			return (hit as IRayTracingIntersection).distance;
@@ -315,6 +335,8 @@ export class IntersectionManager implements IIntersectionEngine {
 		viewportId: string,
 		filterCriteria: IIntersectionFilter[] = [],
 		rayCasterParams?: RaycasterParameters,
+		skipInvisibleLinesAndPointsBelow?: number,
+		lineStates?: Map<GeometryData, boolean>,
 	): IRayTracingIntersection[] {
 		let intersections: IRayTracingIntersection[] = [];
 		const instancedIntersectionCache = new Map<
@@ -357,6 +379,9 @@ export class IntersectionManager implements IIntersectionEngine {
 						batchedIntersectionCache,
 						hierarchy.instanceSlots(index),
 						instanceSlotCache,
+						undefined,
+						skipInvisibleLinesAndPointsBelow,
+						lineStates,
 					);
 				if (currentIntersection)
 					intersections = intersections.concat(currentIntersection);
