@@ -72,6 +72,10 @@ const INSTANCING_MATRIX = new THREE.Matrix4();
 const INSTANCING_OFFSET = new THREE.Matrix4();
 // Nodes converted between two yields of a sliced pass.
 const NODES_PER_SLICE = 200;
+// Id of the transformation that features/transformation-tools writes into
+// node.transformations; a node that carries it gets its whole node matrix
+// applied exactly, keeping shear (SS-10947).
+const TRANSFORMATION_TOOLS_MATRIX_ID = "SD_transformation_tools_matrix";
 
 /** Runs a generator to its end. */
 function drain(gen: Generator<void, void, undefined>): void {
@@ -948,7 +952,12 @@ export class SceneTreeManager implements IManager {
 			// ancestors. Apply this node's matrix first, or a transform-only
 			// update leaves descendants at the previous pose until a rebuild.
 			convertedObject.visible = isVisible;
-			convertedObject.applyTransformation(nodeMatrix);
+			convertedObject.applyTransformation(
+				nodeMatrix,
+				treeNode.transformations.some(
+					(t) => t.id === TRANSFORMATION_TOOLS_MATRIX_ID,
+				),
+			);
 			convertedObject.SDvisibleInHierarchy = isVisibleInHierarchy;
 			if (filter.transformationOnly === false)
 				this.applyChangedKinds(

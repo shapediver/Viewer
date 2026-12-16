@@ -182,6 +182,7 @@ export class SDObject extends Object3D implements ISDObject {
 	private _sdVersion: string;
 	private _sdType: SD_DATA_TYPE;
 	private _appliedTransformation?: mat4;
+	private _appliedExact = false;
 	private readonly _appliedMatrix = new THREE.Matrix4();
 
 	/**
@@ -295,22 +296,30 @@ export class SDObject extends Object3D implements ISDObject {
 		});
 	}
 
-	public applyTransformation(transformation: mat4): void {
+	public applyTransformation(transformation: mat4, exact = false): void {
 		// A scene update visits the nodes it checks. Writing the same matrix
 		// again would mark the node, and with it the whole branch below, for
 		// the matrix walk of the next pass.
-		if (this.hasTransformation(transformation)) return;
+		if (
+			this.hasTransformation(transformation) &&
+			this._appliedExact === exact
+		)
+			return;
 		this.matrixWorld.identity();
 		this.matrix.fromArray(transformation);
 		this.matrix.decompose(this.position, this.quaternion, this.scale);
-		// Compose the matrix from position, quaternion and scale, as three.js
-		// does before rendering an object with matrixAutoUpdate. Node objects
-		// of the scene tree do not auto-update (SS-10439): their matrix is
-		// only written here, and a transformation with shear renders as it
-		// did with matrixAutoUpdate.
-		this.matrix.compose(this.position, this.quaternion, this.scale);
+		// Default: compose the matrix from position, quaternion and scale, as
+		// three.js does before rendering an object with matrixAutoUpdate. Node
+		// objects of the scene tree do not auto-update (SS-10439): their matrix
+		// is only written here, and a transformation with shear renders as it
+		// did with matrixAutoUpdate (without the shear).
+		// Exact (transformation tools, SS-10947): keep the matrix as given, so
+		// the shear of a scale along rotated axes shows while dragging.
+		if (!exact)
+			this.matrix.compose(this.position, this.quaternion, this.scale);
 		this.matrixWorldNeedsUpdate = true;
 		this._appliedTransformation = mat4.clone(transformation);
+		this._appliedExact = exact;
 		this._appliedMatrix.copy(this.matrix);
 	}
 
