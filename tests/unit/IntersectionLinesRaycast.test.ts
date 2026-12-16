@@ -348,6 +348,12 @@ function refreshEngines() {
 	} as never);
 }
 
+/** Every recorded object is a line: meshes are not judged. */
+function expectOnlyLines(states: Map<GeometryData | THREE.Object3D, boolean>) {
+	for (const key of states.keys())
+		if (!(key instanceof GeometryData)) expect(key.type).toBe("Line");
+}
+
 test.describe("raycasts of lines and points (SS-10844)", () => {
 	test("invisible lines are not raycast by closestSceneGeometryDistance", () => {
 		raycasts.clear();
@@ -459,8 +465,8 @@ test.describe("raycasts of lines and points (SS-10844)", () => {
 
 	test("the lines judged by their geometry data are recorded with their state", () => {
 		// the nodes of these lines are not interactive: the engine records
-		const states = new Map<GeometryData, boolean>();
-		for (const x of [170, 180])
+		const states = new Map<GeometryData | THREE.Object3D, boolean>();
+		for (const x of [60, 70, 170, 180])
 			IntersectionEngine.instance.intersect(
 				rayAt(x),
 				VIEWPORT,
@@ -478,8 +484,18 @@ test.describe("raycasts of lines and points (SS-10844)", () => {
 		)!.data[0];
 		expect(states.get(invisible)).toBe(true);
 		expect(states.get(visible)).toBe(false);
+		// a line without geometry data is recorded by the object, judged by
+		// its three.js material
+		const fallbackInvisible = edgeScenarios.get(
+			"opacity at the threshold is skipped",
+		)!.objects[0];
+		const fallbackVisible = edgeScenarios.get(
+			"opacity above the threshold is raycast",
+		)!.objects[0];
+		expect(states.get(fallbackInvisible)).toBe(true);
+		expect(states.get(fallbackVisible)).toBe(false);
 		// without the option nothing is recorded
-		const none = new Map<GeometryData, boolean>();
+		const none = new Map<GeometryData | THREE.Object3D, boolean>();
 		IntersectionEngine.instance.intersect(rayAt(170), VIEWPORT, undefined, {
 			lineStates: none,
 		});
@@ -487,7 +503,7 @@ test.describe("raycasts of lines and points (SS-10844)", () => {
 	});
 
 	test("the interaction manager records the state of the lines of its interactive nodes", () => {
-		const states = new Map<GeometryData, boolean>();
+		const states = new Map<GeometryData | THREE.Object3D, boolean>();
 		IntersectionManager.instance.intersect(
 			rayAt(160),
 			VIEWPORT,
@@ -495,9 +511,14 @@ test.describe("raycasts of lines and points (SS-10844)", () => {
 			{skipInvisibleLinesAndPointsBelow: THRESHOLD, lineStates: states},
 		);
 		// the invisible line of the interactive node has no geometry data
-		// material: it is judged by its three.js material and not recorded
-		expect(states.size).toBe(0);
-		// give it one: the state is recorded
+		// material: it is judged by its three.js material and recorded
+		// by the object
+		expect(states.get(ownInvisibleLine.objects[0])).toBe(true);
+		// only lines are recorded, no mesh (the other interactive lines the
+		// ray can reach are judged too)
+		expectOnlyLines(states);
+		states.clear();
+		// give it one: the state is recorded by the geometry data
 		const data = ownInvisibleLine.data[0];
 		data.material = new MaterialBasicLineData({opacity: 0});
 		ownInvisibleLine.objects[0].userData.SDid = data.id;
@@ -512,6 +533,8 @@ test.describe("raycasts of lines and points (SS-10844)", () => {
 				},
 			);
 			expect(states.get(data)).toBe(true);
+			expectOnlyLines(states);
+			expect(states.has(ownInvisibleLine.objects[0])).toBe(false);
 		} finally {
 			data.material = null;
 			delete ownInvisibleLine.objects[0].userData.SDid;

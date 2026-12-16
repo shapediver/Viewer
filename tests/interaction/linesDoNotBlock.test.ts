@@ -25,6 +25,9 @@ const setUpScene = async (
 		transform?: boolean;
 		// hovering the vase replaces its material (and that of its line)
 		hoverEffect?: boolean;
+		// a custom three.js line (a ThreejsData without a geometry data) in
+		// front of the target, on a node "custom" which is interactive
+		threeLine?: boolean;
 	},
 ) => {
 	await page.goto("test-cdn/index.html");
@@ -130,6 +133,42 @@ const setUpScene = async (
 		await viewport.camera.set([0, -1, 20], [0, 0, 0], {duration: 0});
 		viewport.render();
 
+		let custom: any;
+		if (options.threeLine) {
+			// a line like the ones of the scene, but with a material of its
+			// own and without a geometry data
+			let proto: any;
+			viewport.threeJsCoreObjects.scene.traverse((o: any) => {
+				if (!proto && o.isLine && o.material?.isLineBasicMaterial)
+					proto = o;
+			});
+			if (!proto) throw new Error("no three.js line in the scene");
+			// the grid is a helper: use the class it extends
+			const LineClass =
+				proto.type === "Line" || proto.type === "LineSegments"
+					? proto.constructor
+					: Object.getPrototypeOf(proto.constructor.prototype)
+							.constructor;
+			const geometry = new proto.geometry.constructor();
+			geometry.setFromPoints([
+				{x: -1, y: 0, z: 1.6},
+				{x: 1, y: 0, z: 1.6},
+			]);
+			const material = new proto.material.constructor({
+				color: "#00aa00",
+				transparent: true,
+				opacity: options.lineOpacity,
+			});
+			(<any>window).linesBlockThreeMaterial = material;
+			// the node of the line has a geometry data off the ray
+			custom = createBox("custom", [5, 3, 0], [6, 4, 1]);
+			custom.addData(
+				new SDV.ThreejsData(new LineClass(geometry, material)),
+			);
+			custom.updateVersion();
+			await viewport.update();
+		}
+
 		const state = {hovered: [] as string[], selected: [] as string[]};
 		(<any>window).linesBlockState = state;
 		(<any>window).linesBlockViewport = viewport;
@@ -162,6 +201,7 @@ const setUpScene = async (
 		};
 		add("target", target);
 		add("vase", vase);
+		if (custom) add("custom", custom);
 		await viewport.update();
 
 		if (options.transform) {
@@ -234,7 +274,9 @@ const state = (page: Page) =>
 // of the hits of the engine anyway.
 const setLineOpacity = (page: Page, opacity: number) =>
 	page.evaluate((opacity) => {
-		(<any>window).linesBlockLineData.material.opacity = opacity;
+		const w = <any>window;
+		(w.linesBlockThreeMaterial ?? w.linesBlockLineData.material).opacity =
+			opacity;
 		(<any>window).linesBlockViewport.render();
 	}, opacity);
 
@@ -325,6 +367,48 @@ test.describe("Lines in front of interactive objects", () => {
 		await expect
 			.poll(async () => (await state(page)).hovered)
 			.toEqual(["vase"]);
+		await setLineOpacity(page, 0);
+		await page.mouse.down();
+		await page.mouse.up();
+		await page.waitForTimeout(300);
+		await expect
+			.poll(async () => (await state(page)).selected)
+			.toEqual(["target"]);
+	});
+
+	test("a custom three.js line which becomes visible under a still pointer is a hit at the click", async ({
+		page,
+	}) => {
+		await setUpScene(page, {
+			lineOpacity: 0,
+			lineInVase: false,
+			threeLine: true,
+		});
+		await hoverAt(page, TARGET);
+		await expect
+			.poll(async () => (await state(page)).hovered)
+			.toEqual(["target"]);
+		await setLineOpacity(page, 1);
+		await page.mouse.down();
+		await page.mouse.up();
+		await page.waitForTimeout(300);
+		await expect
+			.poll(async () => (await state(page)).selected)
+			.toEqual(["custom"]);
+	});
+
+	test("a custom three.js line which becomes invisible under a still pointer is no hit at the click", async ({
+		page,
+	}) => {
+		await setUpScene(page, {
+			lineOpacity: 1,
+			lineInVase: false,
+			threeLine: true,
+		});
+		await hoverAt(page, TARGET);
+		await expect
+			.poll(async () => (await state(page)).hovered)
+			.toEqual(["custom"]);
 		await setLineOpacity(page, 0);
 		await page.mouse.down();
 		await page.mouse.up();
