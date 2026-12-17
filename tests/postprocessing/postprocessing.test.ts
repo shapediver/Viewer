@@ -10,9 +10,7 @@ test.describe("Post-processing", () => {
 	test.describe.configure({mode: "parallel"});
 
 	test.beforeEach(async ({page}) => {
-		await page.goto(
-			"test-cdn/index.html",
-		);
+		await page.goto("test-cdn/index.html");
 	});
 
 	test("on_off", async ({page}) => {
@@ -29,6 +27,8 @@ test.describe("Post-processing", () => {
 			});
 			viewport.beautyRenderDelay = 100;
 			viewport.beautyRenderBlendingDuration = 1;
+			// settings 8.0 average 32 frames, which takes over a minute in the software-rendered test browser (SS-10910)
+			viewport.accumulationFrames = 0;
 			await new Promise<void>((resolve) => {
 				SDV.addListener(
 					(<any>window).SDV.EVENTTYPE.RENDERING
@@ -189,6 +189,8 @@ test.describe("Post-processing", () => {
 			});
 			viewport.beautyRenderDelay = 100;
 			viewport.beautyRenderBlendingDuration = 1;
+			// settings 8.0 average 32 frames, which takes over a minute in the software-rendered test browser (SS-10910)
+			viewport.accumulationFrames = 0;
 			viewport.postProcessing.addEffect({
 				type: SDV.POST_PROCESSING_EFFECT_TYPE.DEPTH_OF_FIELD,
 				properties: {

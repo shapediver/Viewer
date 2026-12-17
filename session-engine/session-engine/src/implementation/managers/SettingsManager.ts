@@ -265,6 +265,28 @@ export class SettingsManager {
 				settings.rendering.toneMapping;
 			currentSettings.rendering.toneMappingExposure =
 				settings.rendering.toneMappingExposure;
+			const rendering = settings.rendering;
+			const currentRendering = currentSettings.rendering;
+			currentRendering.accumulationFrames = rendering.accumulationFrames;
+			currentRendering.accumulationFramesMobile =
+				rendering.accumulationFramesMobile;
+			currentRendering.accumulationMode = rendering.accumulationMode;
+			currentRendering.ambientOcclusionWhileMoving =
+				rendering.ambientOcclusionWhileMoving;
+			currentRendering.softShadowsWhileMoving =
+				rendering.softShadowsWhileMoving;
+			currentRendering.shadowFilter = rendering.shadowFilter;
+			currentRendering.renderScaleWhileMoving =
+				rendering.renderScaleWhileMoving;
+			currentRendering.renderScaleFilter = rendering.renderScaleFilter;
+			currentRendering.renderScaleWhileMovingMin =
+				rendering.renderScaleWhileMovingMin;
+			currentRendering.settleReflectionsOverFrames =
+				rendering.settleReflectionsOverFrames;
+			currentRendering.maximumRenderingSize =
+				rendering.maximumRenderingSize;
+			currentRendering.maximumRenderingSizeMobile =
+				rendering.maximumRenderingSizeMobile;
 		}
 
 		if (sections.viewport.general) {
@@ -274,6 +296,28 @@ export class SettingsManager {
 				settings.material.defaultMaterialColor;
 			currentSettings.material.materialOverrideType =
 				settings.material.materialOverrideType;
+			const material = settings.material;
+			const currentMaterial = currentSettings.material;
+			currentMaterial.physicalGemDispersion =
+				material.physicalGemDispersion;
+			currentMaterial.physicalGemFresnel = material.physicalGemFresnel;
+			currentMaterial.gemExitRefraction = material.gemExitRefraction;
+			currentMaterial.gemEnvironmentMapLookup =
+				material.gemEnvironmentMapLookup;
+			currentMaterial.gemExitPointSearch = material.gemExitPointSearch;
+			currentMaterial.gemDispersionMode = material.gemDispersionMode;
+			currentMaterial.gemInternalLight = material.gemInternalLight;
+			currentMaterial.gemLighting = material.gemLighting;
+			currentMaterial.gemSceneRefraction = material.gemSceneRefraction;
+			currentMaterial.gemEnvironmentMapIntensity =
+				material.gemEnvironmentMapIntensity;
+			currentMaterial.gemEnvironmentMap = material.gemEnvironmentMap;
+			currentMaterial.gemEnvironmentMapRotation =
+				material.gemEnvironmentMapRotation;
+			currentMaterial.gemClampColor = material.gemClampColor;
+			currentMaterial.gemTracing = material.gemTracing;
+			currentMaterial.gemNormalMapResolution =
+				material.gemNormalMapResolution;
 		}
 
 		// apply postprocessing settings
@@ -295,6 +339,16 @@ export class SettingsManager {
 				settings.environment.blurriness;
 			currentSettings.environment.intensity =
 				settings.environment.intensity;
+			currentSettings.environment.mapPbrMode =
+				settings.environment.mapPbrMode;
+			currentSettings.environment.mapOrientation =
+				settings.environment.mapOrientation;
+			currentSettings.environment.mapAnalyticDfg =
+				settings.environment.mapAnalyticDfg;
+			currentSettings.environment.mapFiltering =
+				settings.environment.mapFiltering;
+			currentSettings.environment.mapSquaredRoughnessBend =
+				settings.environment.mapSquaredRoughnessBend;
 		}
 	}
 

@@ -1,29 +1,46 @@
 import {type versions} from "../..";
 import {type IGlobalSettings} from "../../interfaces/IGlobalSettings";
 import {type ISettings as ISettingsV7_1} from "../v7_1/ISettings";
-import {type ISettings as ISettingsV7_2} from "./ISettings";
+import {type ISettings as ISettingsV8_0} from "./ISettings";
 
+/**
+ * Replaces a value only if it equals the old default. Any other value was chosen on purpose and stays.
+ */
+const replaceOldDefault = <T>(value: T, oldDefault: T, newValue: T): T =>
+	value === oldDefault ? newValue : value;
+
+/**
+ * 7.1 -> 8.0 (SS-10910): existing models get the new look, the jewelry preset's values
+ * for everything except gems and ambient occlusion, which keep their look.
+ * Kept as before: the maximum rendering size, the environment map orientation
+ * ("threejs" turns custom .hdr maps a quarter turn) and the averaging mode
+ * ("hdr" turns light backgrounds grey).
+ * Moving frames start at 0.85 of the size, drop to 0.7 while they are slow and are
+ * enlarged bicubic. Phones get SMAA instead of FXAA.
+ * Only missing values are filled: the Viewer already saves some of these keys into
+ * 7.1-labelled settings, and those values stay.
+ */
 export const convertFromPrevious = (
 	s: IGlobalSettings,
 	v: versions,
 ): IGlobalSettings => {
 	const oldSettings = <ISettingsV7_1>s;
 
-	// Fill the old-look value of every new option, so that existing models render unchanged.
-	// Add every new 7.2 option here, with the value that reproduces the look before 7.2.
-	// Only fill missing values: the Viewer already saves these keys into 7.1-labelled settings.
 	const effects = oldSettings.postprocessing.effects.map((effect) => {
-		if (effect.type === "bloom" && effect.properties) {
-			const existing: any = effect.properties;
+		// Bloom keeps its strength and gets the new style; no bloom is added.
+		if (effect.type === "bloom") {
+			const existing: any = effect.properties ?? {};
 			return {
 				...effect,
 				properties: {
-					...effect.properties,
-					backgroundBloom: existing.backgroundBloom ?? true,
-					highlightsOnly: existing.highlightsOnly ?? false,
+					...existing,
+					backgroundBloom: existing.backgroundBloom ?? false,
+					highlightsOnly: existing.highlightsOnly ?? true,
+					filter: existing.filter ?? "dualFilter",
 				},
 			};
 		}
+		// Ambient occlusion keeps its look.
 		if (
 			(effect.type === "hbao" || effect.type === "ssao") &&
 			effect.properties
@@ -47,41 +64,41 @@ export const convertFromPrevious = (
 
 	const settings = {
 		...oldSettings,
-		settings_version: "7.2",
+		settings_version: "8.0",
 		rendering: {
 			...oldSettings.rendering,
-			accumulationFrames: oldRendering.accumulationFrames ?? 0,
+			accumulationFrames: oldRendering.accumulationFrames ?? 32,
 			accumulationFramesMobile:
-				oldRendering.accumulationFramesMobile ?? 0,
+				oldRendering.accumulationFramesMobile ?? 8,
 			accumulationMode: oldRendering.accumulationMode ?? "display",
 			ambientOcclusionWhileMoving:
 				oldRendering.ambientOcclusionWhileMoving ?? true,
 			softShadowsWhileMoving: oldRendering.softShadowsWhileMoving ?? true,
 			shadowFilter: oldRendering.shadowFilter ?? "smooth",
-			renderScaleWhileMoving: oldRendering.renderScaleWhileMoving ?? 1,
-			renderScaleFilter: oldRendering.renderScaleFilter ?? "bilinear",
+			renderScaleWhileMoving: oldRendering.renderScaleWhileMoving ?? 0.85,
+			renderScaleFilter: oldRendering.renderScaleFilter ?? "bicubic",
 			renderScaleWhileMovingMin:
-				oldRendering.renderScaleWhileMovingMin ?? 1,
+				oldRendering.renderScaleWhileMovingMin ?? 0.7,
 			settleReflectionsOverFrames:
-				oldRendering.settleReflectionsOverFrames ?? false,
+				oldRendering.settleReflectionsOverFrames ?? true,
 			maximumRenderingSize: oldRendering.maximumRenderingSize ?? {
 				width: 1920,
 				height: 1080,
 			},
 			maximumRenderingSizeMobile:
 				oldRendering.maximumRenderingSizeMobile ?? {
-					width: 1280,
-					height: 720,
+					width: 1920,
+					height: 1080,
 				},
 		},
 		environment: {
 			...oldSettings.environment,
-			mapPbrMode: oldEnvironment.mapPbrMode ?? "legacy",
+			mapPbrMode: oldEnvironment.mapPbrMode ?? "modern",
 			mapOrientation: oldEnvironment.mapOrientation ?? "legacy",
-			mapAnalyticDfg: oldEnvironment.mapAnalyticDfg ?? false,
-			mapFiltering: oldEnvironment.mapFiltering ?? "ggx",
+			mapAnalyticDfg: oldEnvironment.mapAnalyticDfg ?? true,
+			mapFiltering: oldEnvironment.mapFiltering ?? "gaussian",
 			mapSquaredRoughnessBend:
-				oldEnvironment.mapSquaredRoughnessBend ?? false,
+				oldEnvironment.mapSquaredRoughnessBend ?? true,
 		},
 		material: {
 			...oldSettings.material,
@@ -112,26 +129,31 @@ export const convertFromPrevious = (
 		postprocessing: {
 			...oldSettings.postprocessing,
 			effects,
-			hdr: oldPostprocessing.hdr ?? false,
+			hdr: oldPostprocessing.hdr ?? true,
 			antiAliasingOnAccumulation:
-				oldPostprocessing.antiAliasingOnAccumulation ?? true,
+				oldPostprocessing.antiAliasingOnAccumulation ?? false,
 			temporalAntiAliasing:
-				oldPostprocessing.temporalAntiAliasing ?? false,
+				oldPostprocessing.temporalAntiAliasing ?? true,
 			temporalAntiAliasingMobile:
 				oldPostprocessing.temporalAntiAliasingMobile ?? false,
+			antiAliasingTechniqueMobile: replaceOldDefault<string>(
+				oldPostprocessing.antiAliasingTechniqueMobile,
+				"fxaa",
+				"smaa",
+			),
 		},
 	};
 
-	return <ISettingsV7_2>(<unknown>settings);
+	return <ISettingsV8_0>(<unknown>settings);
 };
 
 export const convertToPrevious = (
 	s: IGlobalSettings,
 	v: versions,
 ): IGlobalSettings => {
-	const newSettings = <ISettingsV7_2>s;
+	const newSettings = <ISettingsV8_0>s;
 
-	// Drop every option that does not exist in 7.1. Add new 7.2 options here.
+	// Drop every option that does not exist in 7.1. Add new 8.0 options here.
 	// - postprocessing.hdr, postprocessing.antiAliasingOnAccumulation,
 	//   postprocessing.temporalAntiAliasing, postprocessing.temporalAntiAliasingMobile
 	// - environment.mapPbrMode, environment.mapOrientation, environment.mapAnalyticDfg,

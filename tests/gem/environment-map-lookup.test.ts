@@ -262,19 +262,12 @@ test.describe("gem environment map lookup", () => {
 			expect(pageErrors).toEqual([]);
 		});
 
-	test("the settings don't store it and applying settings sets it back to metal", async ({
-		workerPage,
-	}) => {
+	test("the settings value is applied and saved", async ({workerPage}) => {
 		const result = await workerPage.evaluate(async () => {
 			const w = <any>window;
 			const SDV = w.SDV;
 			const settings = SDV.defaultSettings.default();
-			w.viewer.gemEnvironmentMapLookup = "mirrored";
-			// the API has set the define on the gem materials
-			const gemCount = w.gemMaterials().length;
-			const definedBefore = w
-				.gemMaterials()
-				.every((m: any) => "GEM_MIRRORED_LOOKUP" in m.defines);
+			settings.material.gemEnvironmentMapLookup = "mirrored";
 			await w.viewer.applyViewportSettings(settings, {
 				ar: false,
 				camera: false,
@@ -287,16 +280,14 @@ test.describe("gem environment map lookup", () => {
 			const applied = w.viewer.gemEnvironmentMapLookup;
 			const defined = w
 				.gemMaterials()
-				.some((m: any) => "GEM_MIRRORED_LOOKUP" in m.defines);
+				.every((m: any) => "GEM_MIRRORED_LOOKUP" in m.defines);
 			const saved =
-				"gemEnvironmentMapLookup" in
-				w.viewer.getViewportSettings().material;
-			return {gemCount, definedBefore, applied, defined, saved};
+				w.viewer.getViewportSettings().material.gemEnvironmentMapLookup;
+			w.viewer.gemEnvironmentMapLookup = "metal";
+			return {applied, defined, saved};
 		});
-		expect(result.applied).toBe("metal");
-		expect(result.defined).toBe(false);
-		expect(result.gemCount).toBeGreaterThan(0);
-		expect(result.definedBefore).toBe(true);
-		expect(result.saved).toBe(false);
+		expect(result.applied).toBe("mirrored");
+		expect(result.defined).toBe(true);
+		expect(result.saved).toBe("mirrored");
 	});
 });

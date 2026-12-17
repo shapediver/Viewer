@@ -26,6 +26,8 @@ test.describe("API", () => {
 			});
 			viewer.beautyRenderDelay = 100;
 			viewer.beautyRenderBlendingDuration = 100;
+			// settings 8.0 average 32 frames, which takes over a minute in the software-rendered test browser (SS-10910)
+			viewer.accumulationFrames = 0;
 			viewer.groundPlaneVisibility = false;
 			viewer.gridVisibility = false;
 			await new Promise<void>((resolve) => {
@@ -105,6 +107,8 @@ test.describe("API", () => {
 			});
 			viewer.beautyRenderDelay = 100;
 			viewer.beautyRenderBlendingDuration = 100;
+			// settings 8.0 average 32 frames, which takes over a minute in the software-rendered test browser (SS-10910)
+			viewer.accumulationFrames = 0;
 			viewer.groundPlaneVisibility = false;
 			viewer.gridVisibility = false;
 			await new Promise<void>((resolve) => {
@@ -184,6 +188,8 @@ test.describe("API", () => {
 			});
 			viewer.beautyRenderDelay = 100;
 			viewer.beautyRenderBlendingDuration = 100;
+			// settings 8.0 average 32 frames, which takes over a minute in the software-rendered test browser (SS-10910)
+			viewer.accumulationFrames = 0;
 			viewer.groundPlaneVisibility = false;
 			viewer.gridVisibility = false;
 			await new Promise<void>((resolve) => {

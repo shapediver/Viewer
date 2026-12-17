@@ -45,12 +45,12 @@ export interface IBloomEffectDefinition extends Omit<
 	properties?: NonNullable<IBloomEffectDefinitionV4["properties"]> & {
 		/**
 		 * Whether the background contributes to the bloom.
-		 * Settings converted from before 7.2 use true.
+		 * Settings converted from before 8.0 use true.
 		 */
 		backgroundBloom: boolean;
 		/**
 		 * Whether only highlights (bright spots) produce bloom.
-		 * Settings converted from before 7.2 use false.
+		 * Settings converted from before 8.0 use false.
 		 */
 		highlightsOnly: boolean;
 		/**
@@ -87,7 +87,7 @@ export interface IHBAOEffectDefinition extends Omit<
 		specularOcclusion?: IAmbientOcclusionSpecularOcclusion;
 		/**
 		 * Whether gems are left out of the ambient occlusion in the composite mode.
-		 * Settings converted from before 7.2 use false.
+		 * Settings converted from before 8.0 use false.
 		 */
 		excludeGems: boolean;
 	};
@@ -115,7 +115,7 @@ export interface ISSAOEffectDefinition extends Omit<
 		algorithm?: IAmbientOcclusionAlgorithm;
 		/**
 		 * Whether gems are left out of the ambient occlusion in the composite mode.
-		 * Settings converted from before 7.2 use false.
+		 * Settings converted from before 8.0 use false.
 		 */
 		excludeGems: boolean;
 	};

@@ -208,93 +208,6 @@ const SSR_SETTLE_DRAWS = 5;
 /** SS-10796: the strength of the "sharp" filter's unsharp mask. */
 const SHARPNESS = 0.5;
 
-/** Settings 7.1 store only these effect types and properties (8.0 brings the rest). */
-const SETTINGS_7_1_EFFECT_PROPERTIES: Partial<
-	Record<POST_PROCESSING_EFFECT_TYPE, readonly string[]>
-> = {
-	[POST_PROCESSING_EFFECT_TYPE.BLOOM]: [
-		"blendFunction",
-		"intensity",
-		"kernelSize",
-		"luminanceSmoothing",
-		"luminanceThreshold",
-		"mipmapBlur",
-	],
-	[POST_PROCESSING_EFFECT_TYPE.CHROMATIC_ABERRATION]: [
-		"blendFunction",
-		"modulationOffset",
-		"offset",
-		"radialModulation",
-	],
-	[POST_PROCESSING_EFFECT_TYPE.DEPTH_OF_FIELD]: [
-		"blendFunction",
-		"bokehScale",
-		"focusDistance",
-		"focusRange",
-	],
-	[POST_PROCESSING_EFFECT_TYPE.DOT_SCREEN]: [
-		"angle",
-		"blendFunction",
-		"scale",
-	],
-	[POST_PROCESSING_EFFECT_TYPE.GRID]: ["blendFunction", "scale"],
-	[POST_PROCESSING_EFFECT_TYPE.HBAO]: [
-		"resolutionScale",
-		"spp",
-		"distance",
-		"distanceIntensity",
-		"intensity",
-		"color",
-		"bias",
-		"thickness",
-		"iterations",
-		"radius",
-		"rings",
-		"lumaPhi",
-		"depthPhi",
-		"normalPhi",
-		"samples",
-	],
-	[POST_PROCESSING_EFFECT_TYPE.HUE_SATURATION]: [
-		"blendFunction",
-		"hue",
-		"saturation",
-	],
-	[POST_PROCESSING_EFFECT_TYPE.NOISE]: ["blendFunction", "premultiply"],
-	[POST_PROCESSING_EFFECT_TYPE.PIXELATION]: ["blendFunction", "granularity"],
-	[POST_PROCESSING_EFFECT_TYPE.SSAO]: [
-		"resolutionScale",
-		"spp",
-		"distance",
-		"distanceIntensity",
-		"intensity",
-		"color",
-		"iterations",
-		"radius",
-		"rings",
-		"lumaPhi",
-		"depthPhi",
-		"normalPhi",
-		"samples",
-	],
-	[POST_PROCESSING_EFFECT_TYPE.SCANLINE]: ["blendFunction", "density"],
-	[POST_PROCESSING_EFFECT_TYPE.SEPIA]: ["blendFunction"],
-	[POST_PROCESSING_EFFECT_TYPE.TILT_SHIFT]: [
-		"blendFunction",
-		"feather",
-		"focusArea",
-		"kernelSize",
-		"offset",
-		"rotation",
-	],
-	[POST_PROCESSING_EFFECT_TYPE.VIGNETTE]: [
-		"blendFunction",
-		"darkness",
-		"offset",
-		"technique",
-	],
-};
-
 export class PostProcessingManager implements IManager {
 	// #region Properties (23)
 
@@ -843,11 +756,15 @@ export class PostProcessingManager implements IManager {
 			settingsEngine.settings.postprocessing.enablePostProcessingOnMobile;
 		this.ssaaSampleLevel =
 			settingsEngine.settings.postprocessing.ssaaSampleLevel;
-		// settings 7.1 don't carry these options (only the API sets them): the old look
-		this.hdr = false;
-		this.antiAliasingOnAccumulation = true;
-		this.temporalAntiAliasing = false;
-		this.temporalAntiAliasingMobile = false;
+		// a missing value is the old look
+		this.hdr = settingsEngine.settings.postprocessing.hdr ?? false;
+		this.antiAliasingOnAccumulation =
+			settingsEngine.settings.postprocessing
+				.antiAliasingOnAccumulation !== false;
+		const temporal = settingsEngine.settings.postprocessing;
+		this.temporalAntiAliasing = temporal.temporalAntiAliasing === true;
+		this.temporalAntiAliasingMobile =
+			temporal.temporalAntiAliasingMobile === true;
 
 		this._effectDefinitions = [];
 		const effects = settingsEngine.settings.postprocessing.effects;
@@ -3024,17 +2941,38 @@ export class PostProcessingManager implements IManager {
 			this.enablePostProcessingOnMobile;
 		settingsEngine.settings.postprocessing.ssaaSampleLevel =
 			this.ssaaSampleLevel;
-		// the tokens are not saved, and the effect types and properties that
-		// settings 7.1 don't know are left out (copies, the definitions stay)
-		const effects = this.getPostProcessingEffectsArray().flatMap((e) => {
-			const allowed = SETTINGS_7_1_EFFECT_PROPERTIES[e.type];
-			if (!allowed) return [];
-			const source = (e.properties ?? {}) as Record<string, unknown>;
-			const properties: Record<string, unknown> = {};
-			for (const key of allowed)
-				if (source[key] !== undefined) properties[key] = source[key];
-			return [{type: e.type, properties}];
+		settingsEngine.settings.postprocessing.hdr = this.hdr;
+		settingsEngine.settings.postprocessing.antiAliasingOnAccumulation =
+			this.antiAliasingOnAccumulation;
+		settingsEngine.settings.postprocessing.temporalAntiAliasing =
+			this.temporalAntiAliasing;
+		settingsEngine.settings.postprocessing.temporalAntiAliasingMobile =
+			this.temporalAntiAliasingMobile;
+		const effects = this.getPostProcessingEffectsArray();
+		// delete the tokens as we don't want to save them
+		effects.forEach((e) => delete e.token);
+		// settings 8.0 states the look of every option, normalize the unset ones
+		// to the old look (an unset option is the old look at runtime)
+		effects.forEach((e) => {
+			const properties = e.properties as
+				| {
+						backgroundBloom?: boolean;
+						highlightsOnly?: boolean;
+						excludeGems?: boolean;
+				  }
+				| undefined;
+			if (!properties) return;
+			if (e.type === POST_PROCESSING_EFFECT_TYPE.BLOOM) {
+				properties.backgroundBloom ??= true;
+				properties.highlightsOnly ??= false;
+			} else if (
+				e.type === POST_PROCESSING_EFFECT_TYPE.HBAO ||
+				e.type === POST_PROCESSING_EFFECT_TYPE.SSAO
+			) {
+				properties.excludeGems ??= false;
+			}
 		});
+		// the normalization above fills the options that settings 8.0 requires
 		settingsEngine.settings.postprocessing.effects =
 			effects as typeof settingsEngine.settings.postprocessing.effects;
 	}

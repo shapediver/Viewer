@@ -50,8 +50,12 @@ test.describe("Screenshots", () => {
 					},
 					{ticket: modelTicket, modelViewUrl: backend},
 				);
+				// the 32 frames that settings 7.3 average take longer than the
+				// default timeout on heavy models in the software-rendered test
+				// browser (SS-10910)
 				await expect(page).toHaveScreenshot(
 					name + "/" + modelDescription.name + "/" + model + ".png",
+					{timeout: 80000},
 				);
 			});
 		}

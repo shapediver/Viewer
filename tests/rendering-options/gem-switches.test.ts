@@ -56,6 +56,34 @@ const installGemMapHelper = () => {
 		);
 	};
 	/**
+	 * Applies the current settings of the viewport with another gem map and
+	 * rotation, for the given sections only (nothing else changes). Waits for the
+	 * gem map task to end if there is a gem map.
+	 */
+	w.applyGemSettings = async (
+		sections: object,
+		map: string | null,
+		rotation: object,
+	) => {
+		const viewer = w.viewer;
+		const settings = JSON.parse(
+			JSON.stringify(viewer.getViewportSettings()),
+		);
+		settings.material.gemEnvironmentMap = map;
+		settings.material.gemEnvironmentMapRotation = rotation;
+		// without a map no task ends, so nothing may wait for (or listen to) one
+		if (map === null) {
+			await viewer.applyViewportSettings(settings, sections);
+			return;
+		}
+		let applying: Promise<void> | undefined;
+		const loading = w.reloadingEnvironment(() => {
+			applying = viewer.applyViewportSettings(settings, sections);
+		});
+		await applying;
+		await loading;
+	};
+	/**
 	 * Records the events of the environment map loading tasks in order. `until`
 	 * resolves when `condition` holds (checked after every event), it throws
 	 * after 20 seconds. `stop` removes the listeners.
@@ -1052,7 +1080,7 @@ test.describe("gem switches", () => {
 		expect(errors).toEqual([]);
 	});
 
-	test("the settings don't store the gem map and its rotation, and applying settings resets them", async ({
+	test("the gem map and its rotation are applied from the settings and saved", async ({
 		scenePage,
 	}) => {
 		const errors = collectErrors(scenePage);
@@ -1061,6 +1089,9 @@ test.describe("gem switches", () => {
 			const w = <any>window;
 			const viewer = w.viewer;
 			const state = w.gemState();
+			// the page is shared with other tests: only the gem map and its rotation
+			// of the current settings change
+			const before = w.settingsWithoutGemMap();
 			const sections = {
 				ar: false,
 				camera: false,
@@ -1070,34 +1101,34 @@ test.describe("gem switches", () => {
 				postprocessing: false,
 				scene: false,
 			};
+			const apply = async (map: string | null, rotation: object) => {
+				await w.applyGemSettings(sections, map, rotation);
+				return {
+					map: viewer.gemEnvironmentMap,
+					rotation: Array.from(viewer.gemEnvironmentMapRotation),
+					saved: {
+						map: viewer.getViewportSettings().material
+							.gemEnvironmentMap,
+						rotation:
+							viewer.getViewportSettings().material
+								.gemEnvironmentMapRotation,
+					},
+				};
+			};
 			try {
-				// set through the API
-				await w.reloadingEnvironment(() => {
-					viewer.gemEnvironmentMap = "photo_studio";
-					viewer.gemEnvironmentMapRotation = [
-						0, 0.7071068, 0, 0.7071068,
-					];
+				const set = await apply("photo_studio", {
+					x: 0,
+					y: 0.7071068,
+					z: 0,
+					w: 0.7071068,
 				});
-				const set = {
-					map: viewer.gemEnvironmentMap,
-					rotation: Array.from(viewer.gemEnvironmentMapRotation),
+				const unset = await apply(null, {x: 0, y: 0, z: 0, w: 1});
+				return {
+					set,
+					unset,
+					otherSettingsUnchanged:
+						w.settingsWithoutGemMap() === before,
 				};
-				// settings 7.1 have neither
-				const settings = JSON.parse(
-					JSON.stringify(viewer.getViewportSettings()),
-				);
-				const saved = {
-					version: settings.settings_version,
-					map: "gemEnvironmentMap" in settings.material,
-					rotation: "gemEnvironmentMapRotation" in settings.material,
-				};
-				// applying settings sets the 3.23 values: no gem map, no rotation
-				await viewer.applyViewportSettings(settings, sections);
-				const applied = {
-					map: viewer.gemEnvironmentMap,
-					rotation: Array.from(viewer.gemEnvironmentMapRotation),
-				};
-				return {set, saved, applied};
 			} finally {
 				await w.restoreGemState(state);
 			}
@@ -1110,17 +1141,18 @@ test.describe("gem switches", () => {
 		expect(result.set.map).toBe("photo_studio");
 		expect(result.set.rotation[1]).toBeCloseTo(0.7071068, 5);
 		expect(result.set.rotation[3]).toBeCloseTo(0.7071068, 5);
-		expect(result.saved).toEqual({
-			version: "7.1",
-			map: false,
-			rotation: false,
-		});
-		expect(result.applied.map).toBeUndefined();
-		expect(result.applied.rotation).toEqual([0, 0, 0, 1]);
+		expect(result.set.saved.map).toBe("photo_studio");
+		expect(result.set.saved.rotation.y).toBeCloseTo(0.7071068, 5);
+		expect(result.set.saved.rotation.w).toBeCloseTo(0.7071068, 5);
+		expect(result.unset.map).toBeUndefined();
+		expect(result.unset.rotation).toEqual([0, 0, 0, 1]);
+		expect(result.unset.saved.map).toBeNull();
+		expect(result.unset.saved.rotation).toEqual({x: 0, y: 0, z: 0, w: 1});
+		expect(result.otherSettingsUnchanged).toBe(true);
 		expect(errors).toEqual([]);
 	});
 
-	test("applying the general and environment settings removes a gem map set through the API", async ({
+	test("the gem map from the general and environment settings changes the stones", async ({
 		scenePage,
 	}) => {
 		const errors = collectErrors(scenePage);
@@ -1129,8 +1161,8 @@ test.describe("gem switches", () => {
 			const w = <any>window;
 			const state = w.gemState();
 			const before = w.settingsWithoutGemMap();
-			// the model load path: settings 7.1 have no gem map, so applying them
-			// sets the 3.23 look (no gem map)
+			// the model load path: the environment section sets the gem map right
+			// after the filtering, the viewport map stays (taken from the settings)
 			const sections = {
 				ar: false,
 				camera: false,
@@ -1144,22 +1176,23 @@ test.describe("gem switches", () => {
 				await w.show("gem");
 				await w.capture("plain");
 				w.mask("gem", "plain");
-				await w.setGemEnvironmentMap(
-					"photo_studio",
-					"plain",
-					"mapped",
-					"gem",
-				);
+				await w.applyGemSettings(sections, "photo_studio", {
+					x: 0,
+					y: 0,
+					z: 0,
+					w: 1,
+				});
+				await w.settleChanged("plain", "mapped", "gem");
 				const applied = w.viewer.gemEnvironmentMap;
-				await w.viewer.applyViewportSettings(
-					JSON.parse(JSON.stringify(w.viewer.getViewportSettings())),
-					sections,
-				);
-				const afterApplying = w.viewer.gemEnvironmentMap;
+				await w.applyGemSettings(sections, null, {
+					x: 0,
+					y: 0,
+					z: 0,
+					w: 1,
+				});
 				await w.settle("back", "gem");
 				return {
 					applied,
-					afterApplying,
 					changed: w.compare("plain", "mapped", "gem"),
 					back: w.compare("plain", "back", "gem"),
 					otherSettingsUnchanged:
@@ -1175,10 +1208,8 @@ test.describe("gem switches", () => {
 		});
 
 		expect(result.applied).toBe("photo_studio");
-		expect(result.afterApplying).toBeUndefined();
 		expect(result.changed.count).toBeGreaterThan(5000);
 		expect(result.changed.changed).toBeGreaterThan(1000);
-		// the stones look as they did without a gem map
 		expect(result.back.max).toBe(0);
 		expect(result.otherSettingsUnchanged).toBe(true);
 		expect(errors).toEqual([]);
