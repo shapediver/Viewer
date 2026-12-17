@@ -239,6 +239,9 @@ export type WorkerMode =
  * - `blockingProgramQueries`: `getProgramParameter` (not
  *   `COMPLETION_STATUS_KHR`) and `getProgramInfoLog` on a prefilter program
  *   whose parallel compile has not finished. These wait for the driver.
+ * - `equirectLinkedAtDecode`, `ggxLinkedAtDecode`: `equirectProgramsLinked`
+ *   and `ggxProgramsLinked` at the moment a Radiance file is posted to a
+ *   worker (SS-10926). 0 when no file was posted.
  */
 export function installEnvironmentMapProbe() {
 	const perf = (window as any).__perf;
@@ -258,6 +261,8 @@ export function installEnvironmentMapProbe() {
 		equirectProgramsLinked: 0,
 		pmremProgramsCreated: 0,
 		blockingProgramQueries: 0,
+		equirectLinkedAtDecode: 0,
+		ggxLinkedAtDecode: 0,
 	};
 	const env: any = {
 		parallel,
@@ -312,6 +317,9 @@ export function installEnvironmentMapProbe() {
 						"DataCloneError",
 					);
 				counters.hdrDecodesInWorker++;
+				counters.equirectLinkedAtDecode =
+					counters.equirectProgramsLinked;
+				counters.ggxLinkedAtDecode = counters.ggxProgramsLinked;
 			}
 			return (post as any)(message, transfer);
 		}) as Worker["postMessage"];

@@ -34,7 +34,7 @@ export interface IInteractionManager {
 	/**
 	 * When true, intersections are filtered against all scene geometry so that
 	 * objects occluded by non-interactive solid geometry cannot be interacted with.
-	 * Default: false.
+	 * Only meshes occlude; lines and points never block. Default: false.
 	 */
 	occludeBySceneGeometry: boolean;
 	/**

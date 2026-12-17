@@ -36,9 +36,11 @@ const POLL_INTERVAL = 5;
  * only when the viewport closes, not after each map.
  *
  * It relies on internals of THREE.PMREMGenerator. Where they are missing (a
- * three.js upgrade renamed them) or the extension is missing, {@link prepare}
- * resolves at once and the programs link on first use, as in three.js. The
- * same holds once the driver did not report finished programs (SS-10786).
+ * three.js upgrade renamed them), {@link prepare} resolves at once and the
+ * programs link on first use, as in three.js. The same holds once the driver
+ * did not report finished programs (SS-10786). Without the extension
+ * (SS-10926) it starts the links and resolves at once: the first use waits
+ * only for the rest of the link.
  */
 export class ViewerPMREMGenerator extends THREE.PMREMGenerator {
 	// #region Properties (4)
@@ -88,7 +90,12 @@ export class ViewerPMREMGenerator extends THREE.PMREMGenerator {
 			return Promise.reject(
 				new Error("The PMREM generator was disposed."),
 			);
-		if (!this.supported()) return Promise.resolve();
+		// SS-10926: without the extension (Firefox) the links still start
+		// here, without a wait. The browser links them in its GPU process; for
+		// the first .hdr call that overlaps the download. Only the first use
+		// waits for what is left.
+		const noExtension = this.internalsPresent() && !this.hasExtension();
+		if (!noExtension && !this.supported()) return Promise.resolve();
 
 		const internals = this as unknown as IPMREMGeneratorInternals;
 		const renderer = internals._renderer;
@@ -136,6 +143,11 @@ export class ViewerPMREMGenerator extends THREE.PMREMGenerator {
 			renderer.setRenderTarget(target, activeCubeFace, activeMipmapLevel);
 		}
 
+		if (noExtension) {
+			// send the links to the GPU process now, not with the next draw
+			renderer.getContext().flush();
+			return Promise.resolve();
+		}
 		return this.waitForPrograms(materials);
 	}
 
@@ -189,6 +201,24 @@ export class ViewerPMREMGenerator extends THREE.PMREMGenerator {
 
 	/** Whether the internals and the extension that {@link prepare} needs exist. */
 	private supported(): boolean {
+		return (
+			this.internalsPresent() &&
+			// SS-10786: false too when the driver does not report finished programs
+			canWaitForParallelCompile(
+				(this as unknown as IPMREMGeneratorInternals)._renderer,
+			)
+		);
+	}
+
+	/** Whether the browser has KHR_parallel_shader_compile. */
+	private hasExtension(): boolean {
+		return (
+			this as unknown as IPMREMGeneratorInternals
+		)._renderer.extensions.has("KHR_parallel_shader_compile");
+	}
+
+	/** Whether the internals of THREE.PMREMGenerator that {@link prepare} uses exist. */
+	private internalsPresent(): boolean {
 		const internals = this as unknown as IPMREMGeneratorInternals;
 		return (
 			typeof internals._setSize === "function" &&
@@ -199,9 +229,7 @@ export class ViewerPMREMGenerator extends THREE.PMREMGenerator {
 			"_equirectMaterial" in internals &&
 			"_cubemapMaterial" in internals &&
 			"_pingPongRenderTarget" in internals &&
-			!!internals._renderer &&
-			// SS-10786: false too when the driver does not report finished programs
-			canWaitForParallelCompile(internals._renderer)
+			!!internals._renderer
 		);
 	}
 

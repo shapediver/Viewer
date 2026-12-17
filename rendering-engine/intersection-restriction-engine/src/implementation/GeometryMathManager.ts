@@ -1,10 +1,12 @@
 import {type IViewportApi, SystemInfo} from "@shapediver/viewer";
 import {type IRay, type IVisualizationSettings} from "@shapediver/viewer.shared.types";
 import {mat4, vec3} from "gl-matrix";
+import {computePointGrabThreshold} from "./pointGrabThreshold";
 
 export class GeometryMathManager {
 	// #region Properties (6)
 
+	#grabScaleProvider: (() => number) | undefined;
 	#localToWorldMatrix: mat4 = mat4.create();
 	readonly #settings: IVisualizationSettings;
 	readonly #viewport: IViewportApi;
@@ -33,6 +35,27 @@ export class GeometryMathManager {
 	 */
 	public set localToWorldMatrix(m: mat4) {
 		this.#localToWorldMatrix = m;
+	}
+
+	/**
+	 * Set a provider for the grab scale of points, a value in [0, 1]. 1 (or no
+	 * provider) is the regular grab area of a point, 0 shrinks it to the drawn
+	 * point (size_0), in between it shrinks linearly. It only affects the point
+	 * distance checks (checkPointDistances).
+	 */
+	public setGrabScaleProvider(provider?: () => number): void {
+		this.#grabScaleProvider = provider;
+	}
+
+	/**
+	 * The size of a point as drawn (canvas px): the size setting, scaled with
+	 * the point size of the viewport and the height of the viewport, like the
+	 * rendering engine does (MaterialLoader.assignPointSize; the render scale
+	 * keeps the size on screen).
+	 */
+	private drawnPointSize(size: number): number {
+		const height = this.#viewport.canvas.clientHeight || 1080;
+		return size * this.#viewport.pointSize * (height / 1080);
 	}
 
 	// #region Public Methods (9)
@@ -101,11 +124,16 @@ export class GeometryMathManager {
 	 * Check which distances of points to ray
 	 *
 	 * @param ray
+	 * @param positionArray
+	 * @param drawnSize the size setting of the drawn points (default: the size
+	 * of the points settings), the grab area shrinks to it (as drawn, in canvas
+	 * px) with the grab scale
 	 * @returns
 	 */
 	public checkPointDistances(
 		ray: IRay,
 		positionArray: Float32Array,
+		drawnSize?: number,
 	):
 		| {
 				index: number;
@@ -119,6 +147,21 @@ export class GeometryMathManager {
 			index: number;
 			distance: number;
 		}[] = [];
+
+		// the grab area: the regular one (also on mobile) shrinks towards the
+		// drawn point with the grab scale
+		const grabScale = this.#grabScaleProvider?.();
+		const size = this.#settings.points.size_0!;
+		const threshold = computePointGrabThreshold(
+			size,
+			this.#settings.distanceMultiplicationFactor,
+			SystemInfo.instance.isMobile,
+			grabScale,
+			grabScale !== undefined && grabScale < 1
+				? this.drawnPointSize(drawnSize ?? size)
+				: undefined,
+		);
+
 		for (let i = 0; i < positionArray.length; i += 3) {
 			const point = vec3.fromValues(
 				positionArray.at(i)!,
@@ -132,8 +175,8 @@ export class GeometryMathManager {
 				this.screenSpaceDistanceCheck(
 					point,
 					closestPoint,
-					this.#settings.points.size_0! *
-						this.#settings.distanceMultiplicationFactor,
+					threshold,
+					true,
 				).check === false
 			)
 				continue;
@@ -388,6 +431,7 @@ export class GeometryMathManager {
 		point1: vec3,
 		point2: vec3,
 		threshold: number,
+		skipMobileDoubling: boolean = false,
 	) {
 		const camera = this.#viewport.camera!;
 
@@ -419,9 +463,10 @@ export class GeometryMathManager {
 
 		const distanceSquared = (x2 - x1) ** 2 + (y2 - y1) ** 2;
 
-		const thresholdValue = SystemInfo.instance.isMobile
-			? threshold * 2
-			: threshold;
+		const thresholdValue =
+			SystemInfo.instance.isMobile && !skipMobileDoubling
+				? threshold * 2
+				: threshold;
 		return {
 			distanceSquared: distanceSquared,
 			check: distanceSquared * 4 < thresholdValue ** 2,

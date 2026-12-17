@@ -89,6 +89,18 @@ export interface IGeometryData extends ITreeNodeData {
 	readonly primitive: IPrimitiveData;
 
 	attributeMaterial: IMaterialAbstractData | null;
+	/**
+	 * Whether the viewer may draw the geometry as part of a static batch
+	 * together with other geometry (default: true).
+	 *
+	 * Set it to false for geometry whose vertices are changed in place
+	 * between scene updates, such as the lines of the drawing tools: a batch
+	 * holds a copy of the vertices.
+	 *
+	 * Set it before the geometry is added to the scene. To change it later,
+	 * call `updateVersion()` afterwards, so the batches are built again.
+	 */
+	batchable: boolean;
 	boundingBox: IBox;
 	/**
 	 * Whether the geometry draws into the shadow map.

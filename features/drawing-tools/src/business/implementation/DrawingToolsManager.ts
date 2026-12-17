@@ -227,6 +227,15 @@ export class DrawingToolsManager implements IDrawingToolsManager {
 		return this.#geometryManager;
 	}
 
+	/**
+	 * Set the grab scale provider of the points, see
+	 * {@link IDrawingToolsApi.setGrabScaleProvider}. All hit tests of the
+	 * drawing tools use the one geometry math manager.
+	 */
+	public setGrabScaleProvider(provider?: () => number): void {
+		this.#geometryMathManager.setGrabScaleProvider(provider);
+	}
+
 	public get geometryMathManager(): GeometryMathManager {
 		return this.#geometryMathManager;
 	}
@@ -690,6 +699,7 @@ export class DrawingToolsManager implements IDrawingToolsManager {
 		metaData: RayTraceResult | undefined,
 		temporary = false,
 		skipConstraints?: boolean,
+		recordHistory?: boolean,
 	): void {
 		this.#geometryManager.movePoint(
 			index,
@@ -697,6 +707,7 @@ export class DrawingToolsManager implements IDrawingToolsManager {
 			metaData,
 			temporary,
 			skipConstraints,
+			recordHistory,
 		);
 	}
 

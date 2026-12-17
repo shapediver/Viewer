@@ -420,6 +420,9 @@ export class GeometryState {
 				PRIMITIVE_MODE.LINES,
 			);
 			this.#geometryDataLines.renderOrder = 999;
+			// a temporary move writes the vertices of the drawn lines in
+			// place, which a static batch would not see
+			this.#geometryDataLines.batchable = false;
 			this.#parentNode.addData(this.#geometryDataLines);
 
 			if (
@@ -573,6 +576,7 @@ export class GeometryState {
 		metadataArray: (RayTraceResult | undefined)[],
 		temporary: boolean = false,
 		fromHistory: boolean = false,
+		recordHistory?: boolean,
 	): void {
 		this.#positionArray = positionArray;
 		this.#metadataArray = metadataArray;
@@ -651,6 +655,7 @@ export class GeometryState {
 			metaData: this.#metadataArray,
 			temporary,
 			fromHistory,
+			recordHistory,
 		} as IDrawingToolsEvent);
 	}
 

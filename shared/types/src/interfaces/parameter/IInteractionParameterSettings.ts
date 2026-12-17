@@ -71,7 +71,7 @@ export interface IInteractionParameterProps {
 	 * @default 500
 	 */
 	automaticSceneUpdateTimeout?: number;
-	/** When true, interactions are blocked by non-interactive solid geometry in front of the target. (default: false) */
+	/** When true, interactions are blocked by non-interactive meshes in front of the target. Lines and points do not block. (default: false) */
 	occludeBySceneGeometry?: boolean;
 	/** The presentation of the interaction parameter. (default: 'toolbar') */
 	presentation?: "widget" | "toolbar";
@@ -264,6 +264,10 @@ export const IRectangleTransformParameterPropsJsonSchema = z
 		enableScaling: optionalBoolean,
 		enableTranslation: optionalBoolean,
 		exclusive: optionalBoolean,
+		placement: z
+			.enum(["center", "front", "back", "auto"])
+			.nullable()
+			.optional(),
 		nameFilter: z.array(z.string()).nullable().optional(),
 		selectionColor: interactionEffectSchema.optional(),
 		availableColor: interactionEffectSchema.optional(),
@@ -327,7 +331,14 @@ export const IRectangleTransformParameterPropsJsonSchema = z
 				min: z.number().nullable().optional(),
 				max: z.number().nullable().optional(),
 				handleDistance: z.number().nullable().optional(),
+				minHandleDistance: z.number().nullable().optional(),
 				visualization: IDrawingParameterVisualizationSettingsJsonSchema,
+			})
+			.nullable()
+			.optional(),
+		handles: z
+			.object({
+				shrinkBelow: z.number().nullable().optional(),
 			})
 			.nullable()
 			.optional(),

@@ -16,8 +16,7 @@ export interface IDraggableObject {
 /**
  * Properties of a selection parameter.
  */
-export interface IRectangleTransformParameterProps
-	extends ISelectionParameterProps {
+export interface IRectangleTransformParameterProps extends ISelectionParameterProps {
 	/**
 	 * Options to disable specific points of the rectangle.
 	 * Disabled points are not interactive but still visible as locked handles.
@@ -63,6 +62,23 @@ export interface IRectangleTransformParameterProps
 	};
 
 	/**
+	 * Where the rectangle lies along the plane normal.
+	 * - "center": through the center of the bounding box of the objects.
+	 * - "front": touching the bounding box at its furthest point along the
+	 *   plane normal (its face, when the plane is aligned with the box).
+	 * - "back": at its nearest point along the normal (the opposite face).
+	 * - "auto": "front" or "back", whichever faces the camera when the
+	 *   rectangle is placed on the objects (it does not change when the camera
+	 *   moves).
+	 * The normal is the cross product of the plane vectors, rotated with the
+	 * object when a single object is transformed. Moving the rectangle
+	 * follows the pointer on a plane 0.1 units from the rectangle along the
+	 * normal (in the direction it points to).
+	 * (default: "center")
+	 */
+	placement?: "center" | "front" | "back" | "auto";
+
+	/**
 	 * The objects that can be dragged.
 	 *
 	 * For each object, the name filter and the restrictions can be defined.
@@ -77,6 +93,7 @@ export interface IRectangleTransformParameterProps
 	 * The plane restriction for the RectangleTransform.
 	 * At least the plane type and the plane vectors need to be defined if a custom plane restriction is provided.
 	 * If not provided, a default plane restriction will be applied.
+	 * Only vector_u and vector_v are used; the origin is ignored, see `placement`.
 	 */
 	plane?: Partial<IPlaneRestrictionDefinition>;
 
@@ -111,6 +128,13 @@ export interface IRectangleTransformParameterProps
 		 * Default is 0.25.
 		 */
 		handleDistance?: number;
+		/**
+		 * The minimum distance of the rotation handle above the top edge of
+		 * the rectangle, on screen (CSS px). The handle sits at
+		 * max(handleDistance × height, this distance) and follows camera zoom.
+		 * Default: 30. 0 keeps today's placement.
+		 */
+		minHandleDistance?: number;
 	};
 
 	/**
@@ -153,6 +177,20 @@ export interface IRectangleTransformParameterProps
 		 * Default is undefined (no snapping).
 		 */
 		step?: number;
+	};
+
+	/**
+	 * Options for the handles (corners, edge controls and the rotation handle).
+	 */
+	handles?: {
+		/**
+		 * Rectangles whose shorter side on screen is below this size (CSS px)
+		 * shrink the grab area of their handles. At half this size and below,
+		 * a handle is grabbed only on its drawn dot; in between, the grab area
+		 * shrinks linearly from today's size to the drawn dot.
+		 * Default: 60. 0 turns the shrinking off.
+		 */
+		shrinkBelow?: number;
 	};
 }
 

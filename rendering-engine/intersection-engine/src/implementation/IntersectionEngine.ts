@@ -58,26 +58,64 @@ const LINE_OR_POINT_TYPES = new Set([
 	"LineLoop",
 	"LineSegments",
 	"Line2",
+	"LineSegments2",
 	"Points",
 ]);
 
 /**
- * Whether the object is a line or points object whose material opacity (every
- * entry of an array) is at or below the threshold.
+ * Whether the object is a line or points object whose material opacity is at
+ * or below the threshold. The material of the geometry data of the object
+ * counts (found by the id the rendering engine writes to `userData.SDid`),
+ * which interaction effects (hover, selection) and the pulse effect never
+ * replace; they only change the three.js material. Only without a geometry
+ * data (a custom three.js object) or without a material on it, the three.js
+ * material counts (every entry of an array).
  */
 function isInvisibleLineOrPoints(
 	object: THREE.Object3D,
 	threshold: number,
+	geometryDataOf: (id: string) => GeometryData | undefined,
+	/**
+	 * Called with what the decision rests on (the geometry data, or the object
+	 * if its three.js material counts) and the decision.
+	 */
+	judged?: (key: GeometryData | THREE.Object3D, invisible: boolean) => void,
 ): boolean {
 	if (!LINE_OR_POINT_TYPES.has(object.type)) return false;
+	const id = object.userData.SDid as string | undefined;
+	const data = id === undefined ? undefined : geometryDataOf(id);
+	const baseOpacity = data?.material?.opacity;
+	if (data && typeof baseOpacity === "number") {
+		const invisible = baseOpacity <= threshold;
+		judged?.(data, invisible);
+		return invisible;
+	}
 	const material = (object as THREE.Line).material as
 		| THREE.Material
 		| THREE.Material[]
 		| undefined;
-	if (!material) return false;
-	return Array.isArray(material)
-		? material.every((entry) => entry.opacity <= threshold)
-		: material.opacity <= threshold;
+	const invisible = material
+		? Array.isArray(material)
+			? material.every((entry) => entry.opacity <= threshold)
+			: material.opacity <= threshold
+		: false;
+	judged?.(object, invisible);
+	return invisible;
+}
+
+/** The three.js type of the objects a batch draws, for the occlusion check. */
+function batchObjectType(batch: THREE.BatchedMesh): string {
+	const flags = batch as {
+		isLine?: boolean;
+		isLineSegments?: boolean;
+		isLineLoop?: boolean;
+	};
+	if (!flags.isLine) return "Mesh";
+	return flags.isLineSegments
+		? "LineSegments"
+		: flags.isLineLoop
+			? "LineLoop"
+			: "Line";
 }
 
 export class IntersectionEngine implements IIntersectionEngine {
@@ -138,6 +176,10 @@ export class IntersectionEngine implements IIntersectionEngine {
 		geometryData: {[key: string]: GeometryData};
 	}[] = [];
 	private _listVersion = -1;
+	// The geometry data of the list by id, for the version of the list in
+	// `_byIdVersion`.
+	private readonly _byId = new Map<string, GeometryData>();
+	private _byIdVersion = -2;
 
 	// #endregion Properties (9)
 
@@ -179,10 +221,19 @@ export class IntersectionEngine implements IIntersectionEngine {
 			selectionBox?: SelectionBox;
 			/**
 			 * Lines and points whose material opacity is at or below this
-			 * value (for an array of materials: every entry) are not
-			 * raycast. Meshes are always raycast.
+			 * value are not raycast. The material of the geometry data of
+			 * the object counts (interaction effects replace only the
+			 * three.js material); the three.js material counts only if no
+			 * geometry data is found. Meshes are always raycast.
 			 */
 			skipInvisibleLinesAndPointsBelow?: number;
+			/**
+			 * Filled with what the skip rule judged lines and points by
+			 * (their geometry data, or the object if its three.js material
+			 * counted) and whether each was invisible. Batched lines are not
+			 * recorded.
+			 */
+			lineStates?: Map<GeometryData | THREE.Object3D, boolean>;
 		},
 	): IIntersectionDefinition[] {
 		if (options?.selectionBox) {
@@ -228,6 +279,7 @@ export class IntersectionEngine implements IIntersectionEngine {
 					instanceSlotCache,
 					objectIntersectionCache,
 					options?.skipInvisibleLinesAndPointsBelow,
+					options?.lineStates,
 				);
 				if (currentIntersections)
 					intersections = intersections.concat(currentIntersections);
@@ -307,6 +359,7 @@ export class IntersectionEngine implements IIntersectionEngine {
 		instanceSlotCache: InstanceSlotCache = new Map(),
 		objectIntersectionCache?: ObjectIntersectionCache,
 		skipInvisibleBelow?: number,
+		lineStates?: Map<GeometryData | THREE.Object3D, boolean>,
 	): IRayTracingIntersection[] | undefined {
 		if (node.visible === false) return;
 
@@ -337,6 +390,7 @@ export class IntersectionEngine implements IIntersectionEngine {
 						instanceSlotCache,
 						objectIntersectionCache,
 						skipInvisibleBelow,
+						lineStates,
 					);
 			}
 		} else {
@@ -353,6 +407,7 @@ export class IntersectionEngine implements IIntersectionEngine {
 				instanceSlotCache,
 				objectIntersectionCache,
 				skipInvisibleBelow,
+				lineStates,
 			);
 		}
 	}
@@ -413,6 +468,7 @@ export class IntersectionEngine implements IIntersectionEngine {
 		object: THREE.Object3D,
 		output: THREE.Intersection[] = [],
 		skipInvisibleBelow?: number,
+		lineStates?: Map<GeometryData | THREE.Object3D, boolean>,
 	): THREE.Intersection[] {
 		// The raycast of `Object3D` (groups, the placeholders of instances)
 		// finds nothing: it is not called.
@@ -421,7 +477,13 @@ export class IntersectionEngine implements IIntersectionEngine {
 			object.raycast !== THREE.Object3D.prototype.raycast &&
 			!(
 				skipInvisibleBelow !== undefined &&
-				isInvisibleLineOrPoints(object, skipInvisibleBelow)
+				isInvisibleLineOrPoints(
+					object,
+					skipInvisibleBelow,
+					(id) => this.geometryDataById.get(id),
+					lineStates &&
+						((key, invisible) => lineStates.set(key, invisible)),
+				)
 			)
 		)
 			this.raycastObject(object, output);
@@ -430,6 +492,7 @@ export class IntersectionEngine implements IIntersectionEngine {
 				object.children[i],
 				output,
 				skipInvisibleBelow,
+				lineStates,
 			);
 		return output;
 	}
@@ -604,6 +667,22 @@ export class IntersectionEngine implements IIntersectionEngine {
 	}
 
 	/**
+	 * Every geometry data of the index by its id (not its version: a data that
+	 * gets a new version keeps its id, and the id on a scene object can lag).
+	 */
+	private get geometryDataById(): Map<string, GeometryData> {
+		const nodes = this.intersectNodes;
+		if (this._byIdVersion !== this._listVersion) {
+			this._byIdVersion = this._listVersion;
+			this._byId.clear();
+			for (const entry of nodes)
+				for (const data of Object.values(entry.geometryData))
+					this._byId.set(data.id, data);
+		}
+		return this._byId;
+	}
+
+	/**
 	 * The nodes that contain geometry data, in tree order, one entry for each
 	 * geometry data. Made again only when a node entered or left the index or
 	 * a geometry data changed; the bounds hierarchies are made again with it.
@@ -625,6 +704,8 @@ export class IntersectionEngine implements IIntersectionEngine {
 				})),
 			);
 			this._hierarchies.clear();
+			// do not keep removed geometry data until the next read
+			this._byId.clear();
 		}
 		return this._list;
 	}
@@ -657,6 +738,7 @@ export class IntersectionEngine implements IIntersectionEngine {
 		instanceSlotCache: InstanceSlotCache = new Map(),
 		objectIntersectionCache?: ObjectIntersectionCache,
 		skipInvisibleBelow?: number,
+		lineStates?: Map<GeometryData | THREE.Object3D, boolean>,
 	): IRayTracingIntersection[] | undefined {
 		installRaycastWorkCounters();
 		if (rayCasterParams) this._raycaster.params = rayCasterParams;
@@ -785,12 +867,23 @@ export class IntersectionEngine implements IIntersectionEngine {
 					node,
 					convertedNode,
 					skipInvisibleBelow,
+					lineStates,
 					objectIntersectionCache,
 				)
 			: undefined;
 		const batchedMeshes =
 			objectIntersections?.batchedMeshes ?? new Set<THREE.BatchedMesh>();
 		batchedMeshes.forEach((mesh) => {
+			// The members of a batch share its material: invisible batched
+			// lines are skipped like invisible line objects. Not recorded in
+			// `lineStates`: the batch material only changes with a rebuild of
+			// the batch, which invalidates the hits of a caller anyway.
+			if (
+				skipInvisibleBelow !== undefined &&
+				batchObjectType(mesh) !== "Mesh" &&
+				(mesh.material as THREE.Material).opacity <= skipInvisibleBelow
+			)
+				return;
 			let meshIntersections = batchedIntersectionCache.get(mesh);
 			if (!meshIntersections) {
 				meshIntersections = this._raycaster.intersectObject(
@@ -848,7 +941,14 @@ export class IntersectionEngine implements IIntersectionEngine {
 					node,
 					geometryData: hitGeometry,
 					type: "RayTracingIntersection",
-				});
+					// The members of a batch share its material (aside from
+					// color), so an invisible member does not occlude either.
+					occludePrimitive: {
+						objectType: batchObjectType(mesh),
+						materialOpacity: (mesh.material as THREE.Material)
+							.opacity,
+					},
+				} as IRayTracingIntersection);
 			});
 		});
 
@@ -928,6 +1028,7 @@ export class IntersectionEngine implements IIntersectionEngine {
 		node: ITreeNode,
 		object: THREE.Object3D,
 		skipInvisibleBelow: number | undefined,
+		lineStates: Map<GeometryData | THREE.Object3D, boolean> | undefined,
 		cache?: ObjectIntersectionCache,
 	): IObjectIntersections {
 		const cached = cache?.get(object);
@@ -937,6 +1038,7 @@ export class IntersectionEngine implements IIntersectionEngine {
 			object,
 			[],
 			skipInvisibleBelow,
+			lineStates,
 		).sort((a, b) => a.distance - b.distance);
 		const byKey = new Map<string, THREE.Intersection[]>();
 		const unmatched: THREE.Intersection[] = [];

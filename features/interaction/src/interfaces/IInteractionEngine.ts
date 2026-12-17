@@ -41,8 +41,10 @@ export interface IInteractionEngine extends IDomEventListener {
 	closed: boolean;
 
 	/**
-	 * Opacity at or below which scene geometry does not occlude interactions
-	 * when occludeBySceneGeometry is enabled. (Default: 0.01)
+	 * Opacity at or below which scene geometry is not hit by interactions.
+	 * Invisible lines and points are never hit. Invisible meshes do not occlude
+	 * other objects when occludeBySceneGeometry is enabled (an invisible mesh
+	 * of an interactive object is still hit). (Default: 0.01)
 	 */
 	intersectionOpacity: number;
 

@@ -228,6 +228,7 @@ export class GeometryData
 	private readonly _primitive: IPrimitiveData;
 
 	private _attributeMaterial: IMaterialAbstractData | null = null;
+	private _batchable: boolean = true;
 	private _boundingBox: IBox = new Box();
 	private _castShadow: boolean = true;
 	private _effectMaterials: IGeometryData["effectMaterials"] = [];
@@ -293,6 +294,14 @@ export class GeometryData
 
 	public get boundingBox(): IBox {
 		return this._boundingBox;
+	}
+
+	public get batchable(): boolean {
+		return this._batchable;
+	}
+
+	public set batchable(value: boolean) {
+		this._batchable = value;
 	}
 
 	public get castShadow(): boolean {
@@ -433,6 +442,7 @@ export class GeometryData
 			this._castShadow,
 			this._receiveShadow,
 		);
+		geometryData.batchable = this._batchable;
 		geometryData.instantiable = this._instantiable;
 		geometryData.instanceHash = this._instanceHash;
 		geometryData.instanceOffsetMatrix = this._instanceOffsetMatrix;

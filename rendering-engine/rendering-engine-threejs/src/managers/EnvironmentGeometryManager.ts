@@ -4,7 +4,7 @@ import {
 	EventEngine,
 	EVENTTYPE,
 } from "@shapediver/viewer.shared.services";
-import {type Color} from "@shapediver/viewer.shared.types";
+import {type Color, TONE_MAPPING} from "@shapediver/viewer.shared.types";
 import {vec3} from "gl-matrix";
 
 import {type IManager} from "@shapediver/viewer.rendering-engine.rendering-engine";
@@ -14,6 +14,7 @@ import {ContactShadow} from "./environmentGeometry/ContactShadow";
 import {Grid} from "./environmentGeometry/Grid";
 import {GroundPlane} from "./environmentGeometry/GroundPlane";
 import {GroundPlaneShadow} from "./environmentGeometry/GroundPlaneShadow";
+import {type HdrBackground} from "./environmentGeometry/HdrBackgroundShadow";
 import {type IEnvironmentGeometry} from "./environmentGeometry/IEnvironmentGeometry";
 
 export class EnvironmentGeometryManager implements IManager {
@@ -150,6 +151,25 @@ export class EnvironmentGeometryManager implements IManager {
 	// #endregion Public Getters And Setters (5)
 
 	// #region Public Methods (3)
+
+	/**
+	 * Sets the shadow planes up for the next frame: `background` is the
+	 * background as stored in the HDR buffer when the tone mapping maps it
+	 * like the scene (accumulationMode "hdr"), otherwise undefined. See
+	 * `HdrBackgroundShadow`.
+	 */
+	public updateHdrBackground(
+		background: HdrBackground | undefined,
+		mode: TONE_MAPPING,
+		exposure: number,
+	): void {
+		this._contactShadow?.updateHdrBackground(background, mode, exposure);
+		this._groundPlaneShadow?.updateHdrBackground(
+			background,
+			mode,
+			exposure,
+		);
+	}
 
 	/**
 	 * Switch the contact shadow on or off. It is created when it is first

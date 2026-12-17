@@ -5,7 +5,7 @@ export interface ISDObject {
 
 	SDid: string;
 	SDversion: string;
-	applyTransformation(transformation: mat4): void;
+	applyTransformation(transformation: mat4, exact?: boolean): void;
 
 	// #endregion Properties (2)
 }
