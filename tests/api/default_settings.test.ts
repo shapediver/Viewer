@@ -59,6 +59,7 @@ const readOptions = () => {
 		renderScaleFilter: viewport.renderScaleFilter,
 		renderScaleWhileMovingMin: viewport.renderScaleWhileMovingMin,
 		settleReflectionsOverFrames: viewport.settleReflectionsOverFrames,
+		smoothLines: viewport.smoothLines,
 		aoExcludeGems: [...properties("ssao"), ...properties("hbao")].map(
 			(p) => p.excludeGems === true,
 		),
@@ -124,6 +125,8 @@ const OLD_LOOK = {
 	renderScaleFilter: "bilinear",
 	renderScaleWhileMovingMin: 1,
 	settleReflectionsOverFrames: false,
+	// not part of the old look: settings don't store it and a missing value is true (SS-10875)
+	smoothLines: true,
 };
 
 /** Creates the viewport and applies a default settings object, as picking a preset on the platform does. */
@@ -311,6 +314,13 @@ test.describe("Default settings", () => {
 					false,
 				],
 				[
+					"smoothLines",
+					() => v.smoothLines,
+					(x) => (v.smoothLines = x),
+					false,
+					true,
+				],
+				[
 					"hdr",
 					() => v.postProcessing.hdr,
 					(x) => (v.postProcessing.hdr = x),
@@ -412,6 +422,7 @@ test.describe("Default settings", () => {
 			accumulationFrames: 8,
 			accumulationFramesMobile: 4,
 			settleReflectionsOverFrames: true,
+			smoothLines: false,
 			hdr: true,
 			antiAliasingOnAccumulation: false,
 			temporalAntiAliasing: true,
@@ -434,6 +445,7 @@ test.describe("Default settings", () => {
 			accumulationFrames: 0,
 			accumulationFramesMobile: 0,
 			settleReflectionsOverFrames: false,
+			smoothLines: true,
 			hdr: false,
 			antiAliasingOnAccumulation: true,
 			temporalAntiAliasing: false,
@@ -511,6 +523,7 @@ test.describe("Default settings", () => {
 						"accumulationMode",
 						"maximumRenderingSize",
 						"maximumRenderingSizeMobile",
+						"smoothLines",
 					]
 						.filter((k) => k in settings.rendering)
 						.map((k) => "rendering." + k),

@@ -2,6 +2,7 @@ import {expect, test} from "@playwright/test";
 import * as ShapeDiverViewer from "@shapediver/viewer";
 
 import {sdeuc1, sdr7euc1} from "../models.json";
+import {waitForSmoothFrames} from "../waitForSmoothFrames";
 
 const name = "screenshots";
 
@@ -50,6 +51,7 @@ test.describe("Screenshots", () => {
 					},
 					{ticket: modelTicket, modelViewUrl: backend},
 				);
+				await waitForSmoothFrames(page);
 				await expect(page).toHaveScreenshot(
 					name + "/" + modelDescription.name + "/" + model + ".png",
 				);

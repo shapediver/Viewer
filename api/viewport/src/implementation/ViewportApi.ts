@@ -355,6 +355,24 @@ export class ViewportApi implements IViewportApi {
 		this.#applyUpdate("settleReflectionsOverFrames");
 	}
 
+	public get smoothLines(): boolean {
+		return this.#renderingEngine.smoothLines;
+	}
+
+	public set smoothLines(value: boolean) {
+		const scope = "smoothLines";
+		this.#inputValidator.validateAndError(
+			`ViewportApi.${scope}`,
+			value,
+			"boolean",
+		);
+		this.#renderingEngine.smoothLines = value;
+		this.#logger.debug(
+			`ViewportApi.${scope}: ${scope} was set to: ${value}`,
+		);
+		this.#applyUpdate("smoothLines");
+	}
+
 	public get accumulationMode(): "display" | "hdr" {
 		return this.#renderingEngine.accumulationMode;
 	}

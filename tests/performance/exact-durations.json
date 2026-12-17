@@ -71,5 +71,6 @@
 	"exact/SS-10805.perf.ts": 7,
 	"exact/SS-10835.perf.ts": 23,
 	"exact/SS-10836.perf.ts": 73,
-	"exact/SS-10849.perf.ts": 5
+	"exact/SS-10849.perf.ts": 5,
+	"exact/SS-10875.perf.ts": 275
 }
