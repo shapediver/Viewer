@@ -290,6 +290,8 @@ let visibleLines: Scenario;
 let unmatched: Scenario;
 let unownedLine: THREE.Line;
 let ownInvisibleLine: Scenario;
+let invisibleSmoothBatch: Scenario;
+let visibleSmoothBatch: Scenario;
 
 test.beforeAll(() => {
 	invisibleLines = addNode(
@@ -333,9 +335,9 @@ test.beforeAll(() => {
 	addNode("behind visible batched lines", [plane(150, 0, 1)], true);
 	batchedPlane(150, -10, 1, true, true);
 	addNode("behind invisible smooth batched lines", [plane(200, 0, 1)], true);
-	batchedPlane(200, -10, 0, true, false, true);
+	invisibleSmoothBatch = batchedPlane(200, -10, 0, true, false, true);
 	addNode("behind visible smooth batched lines", [plane(210, 0, 1)], true);
-	batchedPlane(210, -10, 1, true, false, true);
+	visibleSmoothBatch = batchedPlane(210, -10, 1, true, false, true);
 	// an interactive node with an invisible line in front of its own plane
 	ownInvisibleLine = addNode(
 		"own invisible line",
@@ -559,6 +561,78 @@ test.describe("raycasts of lines and points (SS-10844)", () => {
 		} finally {
 			data.material = null;
 			delete ownInvisibleLine.objects[0].userData.SDid;
+		}
+	});
+
+	test("a batch of lines is recorded by the batch and the geometry data of the members hit", () => {
+		// a lone line is a batch of its own (SS-10875): an opacity change of
+		// its material must reach the query cache of the interaction engine
+		const batchOf = (scenario: Scenario) =>
+			scenario.objects[0].userData.batchedMesh as THREE.BatchedMesh;
+		const data = visibleSmoothBatch.data[0];
+		data.material = new MaterialBasicLineData({opacity: 1});
+		try {
+			const states = new Map<GeometryData | THREE.Object3D, boolean>();
+			for (const x of [200, 210])
+				IntersectionEngine.instance.intersect(
+					rayAt(x),
+					VIEWPORT,
+					undefined,
+					{
+						skipInvisibleLinesAndPointsBelow: THRESHOLD,
+						lineStates: states,
+					},
+				);
+			expect(states.get(batchOf(invisibleSmoothBatch))).toBe(true);
+			expect(states.get(batchOf(visibleSmoothBatch))).toBe(false);
+			// the member with a material is recorded by its geometry data
+			expect(states.get(data)).toBe(false);
+			// the member without one is recorded by the batch only
+			expect(states.has(invisibleSmoothBatch.data[0])).toBe(false);
+			// the material of the geometry data counts, as for a line object:
+			// made invisible in place, the member is no hit although the batch
+			// material is still opaque
+			const hitsBatch = () =>
+				IntersectionEngine.instance
+					.intersect(rayAt(210), VIEWPORT, undefined, {
+						skipInvisibleLinesAndPointsBelow: THRESHOLD,
+					})
+					.some(
+						(hit) =>
+							hit.type === "RayTracingIntersection" &&
+							hit.node === visibleSmoothBatch.node,
+					);
+			expect(hitsBatch()).toBe(true);
+			data.material.opacity = 0;
+			expect(hitsBatch()).toBe(false);
+			const after = new Map<GeometryData | THREE.Object3D, boolean>();
+			IntersectionEngine.instance.intersect(
+				rayAt(210),
+				VIEWPORT,
+				undefined,
+				{
+					skipInvisibleLinesAndPointsBelow: THRESHOLD,
+					lineStates: after,
+				},
+			);
+			expect(after.get(data)).toBe(true);
+			expect(after.get(batchOf(visibleSmoothBatch))).toBe(false);
+			// a batch of meshes is not recorded
+			const meshes = new Map<GeometryData | THREE.Object3D, boolean>();
+			IntersectionEngine.instance.intersect(
+				rayAt(130),
+				VIEWPORT,
+				undefined,
+				{
+					skipInvisibleLinesAndPointsBelow: THRESHOLD,
+					lineStates: meshes,
+				},
+			);
+			expect(
+				[...meshes.keys()].some((k) => k instanceof THREE.BatchedMesh),
+			).toBe(false);
+		} finally {
+			data.material = null;
 		}
 	});
 

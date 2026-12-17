@@ -230,8 +230,9 @@ export class IntersectionEngine implements IIntersectionEngine {
 			/**
 			 * Filled with what the skip rule judged lines and points by
 			 * (their geometry data, or the object if its three.js material
-			 * counted) and whether each was invisible. Batched lines are not
-			 * recorded.
+			 * counted) and whether each was invisible. A batch of lines is
+			 * recorded by the batch and, for the members the ray hits, by
+			 * their geometry data.
 			 */
 			lineStates?: Map<GeometryData | THREE.Object3D, boolean>;
 		},
@@ -875,15 +876,22 @@ export class IntersectionEngine implements IIntersectionEngine {
 			objectIntersections?.batchedMeshes ?? new Set<THREE.BatchedMesh>();
 		batchedMeshes.forEach((mesh) => {
 			// The members of a batch share its material: invisible batched
-			// lines are skipped like invisible line objects. Not recorded in
-			// `lineStates`: the batch material only changes with a rebuild of
-			// the batch, which invalidates the hits of a caller anyway.
-			if (
+			// lines are skipped like invisible line objects. A member hit by
+			// the ray is also judged by the material of its geometry data,
+			// like a line object: that material can change in place without a
+			// rebuild of the batch, and a lone line is a batch of its own
+			// (SS-10875). Not noticed until the batch is rebuilt: a member of
+			// an invisible batch made visible in place.
+			const judgeLines =
 				skipInvisibleBelow !== undefined &&
-				batchObjectType(mesh) !== "Mesh" &&
-				(mesh.material as THREE.Material).opacity <= skipInvisibleBelow
-			)
-				return;
+				batchObjectType(mesh) !== "Mesh";
+			if (judgeLines) {
+				const invisible =
+					(mesh.material as THREE.Material).opacity <=
+					skipInvisibleBelow!;
+				lineStates?.set(mesh, invisible);
+				if (invisible) return;
+			}
 			let meshIntersections = batchedIntersectionCache.get(mesh);
 			if (!meshIntersections) {
 				meshIntersections = this._raycaster.intersectObject(
@@ -930,6 +938,12 @@ export class IntersectionEngine implements IIntersectionEngine {
 				);
 				if (!hitGeometry || !geometryValues.includes(hitGeometry))
 					return;
+				const opacity = hitGeometry.material?.opacity;
+				if (judgeLines && typeof opacity === "number") {
+					const invisible = opacity <= skipInvisibleBelow!;
+					lineStates?.set(hitGeometry, invisible);
+					if (invisible) return;
+				}
 				intersections.push({
 					distance: intersection.distance,
 					point: [
