@@ -60,6 +60,7 @@ function install() {
 		mode: string,
 		color = "#336699",
 		options: {
+			batchable?: boolean;
 			castShadow?: boolean;
 			defaultMaterial?: boolean;
 			start?: number;
@@ -86,6 +87,7 @@ function install() {
 			if (!options.defaultMaterial)
 				geometry.material = new SDV.MaterialBasicLineData({color});
 			if (options.castShadow) geometry.castShadow = true;
+			if (options.batchable === false) geometry.batchable = false;
 			const node = new SDV.TreeNode(`line${i}`);
 			node.addData(geometry);
 			SDV.sceneTree.root.addChild(node);
@@ -1130,6 +1132,43 @@ test("SS-10875 a line object with castShadow stays a GL line", async ({
 	expect(result.kinds.find((k: any) => !k.smooth)?.castShadow, text).toBe(
 		true,
 	);
+});
+
+test("SS-10875 a line with batchable false stays a GL line outside every batch", async ({
+	page,
+}) => {
+	await start(page);
+	const result = await page.evaluate(async () => {
+		const perf = (window as any).__perf;
+		const h = (window as any).__ss10875;
+		perf.viewport.show = true;
+		// alone: no batch, not even a batch of one
+		const lone = h.add(1, "LINES", "#336699", {batchable: false});
+		const loneSummary = await h.summary(lone, 2);
+		// next to plain lines: those are the only batch
+		const plain = h.add(2, "LINES", "#336699", {start: 10});
+		const together = await h.summary(plain, 2);
+		const {batches} = h.objects();
+		const loneObject = lone[0].data[0].convertedObject[perf.viewport.id];
+		return {
+			loneSummary,
+			together,
+			batchCount: batches.length,
+			loneIsBatched: loneObject?.userData?.batchId !== undefined,
+		};
+	});
+	const text = JSON.stringify(result);
+	expect(result.loneSummary.batches, text).toBe(0);
+	expect(result.loneSummary.sourcesVisible, text).toBe(1);
+	expect(result.loneSummary.glLineDraws, text).toBeGreaterThan(0);
+	expect(result.together.batches, text).toBe(1);
+	expect(result.together.members, text).toBe(2);
+	expect(result.together.smooth, text).toBe(true);
+	// the plain sources are hidden, the one that is not batchable stays visible
+	expect(result.together.sourcesVisible, text).toBe(1);
+	expect(result.together.glLineDraws, text).toBeGreaterThan(0);
+	expect(result.batchCount, text).toBe(1);
+	expect(result.loneIsBatched, text).toBe(false);
 });
 
 /**

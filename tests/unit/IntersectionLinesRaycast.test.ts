@@ -246,6 +246,7 @@ function batchedPlane(
 	opacity: number,
 	interactive = false,
 	asLineSegments = false,
+	asSmoothLines = false,
 ): Scenario {
 	const source = plane(x, 0, opacity);
 	source.visible = false;
@@ -263,6 +264,13 @@ function batchedPlane(
 	// flags of `BatchedLines`; the plane geometry keeps the ray hit simple
 	if (asLineSegments)
 		Object.assign(batch, {isLine: true, isLineSegments: true});
+	// a smooth batch (SS-10875) is a mesh and a line, and not `isLineSegments`
+	if (asSmoothLines)
+		Object.assign(batch, {
+			isMesh: true,
+			isLine: true,
+			isLineSegments: false,
+		});
 	const geometryId = batch.addGeometry(new THREE.PlaneGeometry(2, 2));
 	const instanceId = batch.addInstance(geometryId);
 	batch.setMatrixAt(instanceId, new THREE.Matrix4().makeTranslation(x, 0, z));
@@ -324,6 +332,10 @@ test.beforeAll(() => {
 	batchedPlane(140, -10, 0, true, true);
 	addNode("behind visible batched lines", [plane(150, 0, 1)], true);
 	batchedPlane(150, -10, 1, true, true);
+	addNode("behind invisible smooth batched lines", [plane(200, 0, 1)], true);
+	batchedPlane(200, -10, 0, true, false, true);
+	addNode("behind visible smooth batched lines", [plane(210, 0, 1)], true);
+	batchedPlane(210, -10, 1, true, false, true);
 	// an interactive node with an invisible line in front of its own plane
 	ownInvisibleLine = addNode(
 		"own invisible line",
@@ -400,6 +412,15 @@ test.describe("raycasts of lines and points (SS-10844)", () => {
 		expect(
 			IntersectionManager.instance.closestSceneGeometryDistance(
 				rayAt(150),
+				VIEWPORT,
+			),
+		).toBeCloseTo(100);
+	});
+
+	test("visible smooth batched lines in front of an interactive mesh do not occlude", () => {
+		expect(
+			IntersectionManager.instance.closestSceneGeometryDistance(
+				rayAt(210),
 				VIEWPORT,
 			),
 		).toBeCloseTo(100);
@@ -638,6 +659,15 @@ test.describe("raycasts of lines and points (SS-10844)", () => {
 		expect(
 			IntersectionManager.instance.closestSceneGeometryDistance(
 				rayAt(140),
+				VIEWPORT,
+			),
+		).toBeCloseTo(100);
+	});
+
+	test("invisible smooth batched lines of an interactive node do not occlude", () => {
+		expect(
+			IntersectionManager.instance.closestSceneGeometryDistance(
+				rayAt(200),
 				VIEWPORT,
 			),
 		).toBeCloseTo(100);
