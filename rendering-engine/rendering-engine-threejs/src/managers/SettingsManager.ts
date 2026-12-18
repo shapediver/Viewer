@@ -507,6 +507,8 @@ export class SettingsManager implements IManager {
 			this._renderingEngine.accumulationFrames = 0;
 			this._renderingEngine.accumulationFramesMobile = 0;
 			this._renderingEngine.accumulationMode = "display";
+			// no settings version stores it yet; a missing value is true (SS-10875)
+			this._renderingEngine.smoothLines = true;
 
 			// Settings 7.1 don't carry a maximum rendering size, so they get the
 			// old size: on desktop the engine default is larger.

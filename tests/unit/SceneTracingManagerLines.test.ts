@@ -56,33 +56,35 @@ function rayTo(p: vec3): THREE.Raycaster {
 
 const ANCHOR = vec3.fromValues(0, 0, 0);
 
-test("a line next to the anchor does not hide it", () => {
-	const {manager, scene} = setup();
-	// the segment passes just in front of the anchor, as seen from the camera
-	const batch = new BatchedLines(
-		PRIMITIVE_MODE.LINES,
-		1,
-		2,
-		2,
-		new THREE.LineBasicMaterial(),
-	);
-	const geometry = new THREE.BufferGeometry();
-	geometry.setAttribute(
-		"position",
-		new THREE.Float32BufferAttribute([-1, 0, 0.5, 1, 0, 0.5], 3),
-	);
-	geometry.setIndex([0, 1]);
-	batch.addInstance(batch.addGeometry(geometry));
-	scene.add(batch);
-	scene.updateMatrixWorld(true);
+for (const smooth of [false, true])
+	test(`a ${smooth ? "smooth" : "GL"} line next to the anchor does not hide it`, () => {
+		const {manager, scene} = setup();
+		// the segment passes just in front of the anchor, as seen from the camera
+		const batch = new BatchedLines(
+			PRIMITIVE_MODE.LINES,
+			1,
+			smooth ? 4 : 2,
+			smooth ? 6 : 2,
+			new THREE.LineBasicMaterial(),
+			smooth,
+		);
+		const geometry = new THREE.BufferGeometry();
+		geometry.setAttribute(
+			"position",
+			new THREE.Float32BufferAttribute([-1, 0, 0.5, 1, 0, 0.5], 3),
+		);
+		geometry.setIndex([0, 1]);
+		batch.addInstance(batch.addGeometry(geometry));
+		scene.add(batch);
+		scene.updateMatrixWorld(true);
 
-	const distance = EYE.distanceTo(new THREE.Vector3(0, 0, 0));
-	const hits = rayTo(ANCHOR).intersectObject(batch);
-	expect(hits.length).toBeGreaterThan(0);
-	expect(hits[0].distance).toBeLessThan(distance - 0.0001);
+		const distance = EYE.distanceTo(new THREE.Vector3(0, 0, 0));
+		const hits = rayTo(ANCHOR).intersectObject(batch);
+		expect(hits.length).toBeGreaterThan(0);
+		expect(hits[0].distance).toBeLessThan(distance - 0.0001);
 
-	expect(manager.convert3Dto2D(ANCHOR).hidden).toBe(false);
-});
+		expect(manager.convert3Dto2D(ANCHOR).hidden).toBe(false);
+	});
 
 test("a triangle mesh in front of the anchor hides it", () => {
 	const {manager, scene} = setup();
